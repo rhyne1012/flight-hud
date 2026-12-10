@@ -48,7 +48,15 @@ versions to support.
 
 ## 4. HUD layout
 
-Conventions followed:
+The HUD is a set of independent elements. A layout file lists which elements
+are shown, where, how large, and in which style. Nothing is mandatory: a user
+who does not want an item on screen (for example the map, or coordinates)
+simply leaves it out. The intended workflow is that the user describes the
+look they want to an AI agent, and the agent writes the layout file and shows
+preview frames until the user is satisfied. A default layout is provided as a
+starting point.
+
+Conventions followed by the default layout:
 
 - Speed tape on the left, altitude tape on the right, each with a boxed readout
 - Heading tape along the top
@@ -88,7 +96,7 @@ Candidate presets (**OPEN**: terms of each to be verified before release):
 OpenStreetMap (ODbL), Sentinel-2 cloudless 2016 by EOX (CC BY 4.0),
 NASA GIBS, and Taiwan NLSC orthophoto.
 
-**OPEN**: an option to hide absolute position for public videos.
+The map background can be set to none, which leaves only the track line.
 
 ## 5. Horizon alignment
 
@@ -146,5 +154,5 @@ flight-hud render   config.yaml                # full video
 ## 10. Open questions
 
 - Supported PX4 versions
-- Tile source presets and position hiding
+- Tile source presets
 - Drawing library
