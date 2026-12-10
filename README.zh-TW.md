@@ -4,7 +4,8 @@
 
 [English](README.md)
 
-> **狀態：開發初期。** 紀錄檔讀取、HUD 和疊到影片上都已經可以用，正在準備第一個公開版本。
+> **狀態：0.1.0 版，第一個能完整使用的版本。** 讀紀錄檔、畫 HUD、對齊影片、輸出影片都可以用了。
+> 範例資料和真實影片的示範，等正式公開時再放。
 > 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。
 
 `flight-hud` 讀取 PX4 的 `.ulg` 飛行紀錄檔和同一次飛行的機上影片，把兩者的時間對齊，
@@ -51,7 +52,8 @@
 EGL 和 GL 函式庫（Debian、Ubuntu 的 `libegl1`、`libgl1`），一般桌面系統都已經有。
 
 ```bash
-uv sync
+uv sync                                         # 在這個 repository 的複本裡執行
+uv run flight-hud --version
 uv run flight-hud inspect flight.ulg            # 紀錄檔裡有什麼
 uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
 uv run flight-hud channels                      # 所有數值和它們在 PX4 裡的來源

@@ -100,7 +100,7 @@ accepted by the user: `tests/test_map.py`, and both presets rendered for the
 development flight from real tiles on the development machine (images kept
 there, not in the repository).
 
-## Stage 5 — Video (built; awaiting the user's acceptance)
+## Stage 5 — Video (done, released as 0.1.0 on 2026-12-10)
 
 1. Probe and decode, footage in several files joined in order — done
 2. Lens model: pinhole and fisheye (odd polynomial), principal point,
@@ -113,7 +113,7 @@ there, not in the repository).
    roll with the log shifted −2..+2 frames — done
 6. `flight-hud render`: finished MP4 with sound, output chosen by resolution
    and quality or by target file size (DESIGN.md section 7) — done
-7. Transparent layer — after acceptance
+7. Transparent layer — next, after 0.1.0
 
 Synthetic footage for the tests (`tests/fake_footage.py`): the simulated
 flight with continuous rolling and pitching, ray-traced through a known

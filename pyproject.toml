@@ -1,6 +1,6 @@
 [project]
 name = "flight-hud"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "HUD overlay for flight videos from PX4 ULog"
 readme = "README.md"
 license = "BSD-3-Clause"

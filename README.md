@@ -4,8 +4,9 @@ HUD overlay for flight videos from PX4 ULog.
 
 [繁體中文](README.zh-TW.md)
 
-> **Status: early development.** The log reader, the HUD and the overlay on
-> video work; the first release is being prepared.
+> **Status: version 0.1.0, the first working version.** Reading the log,
+> drawing the HUD, lining up the video and rendering it all work. Sample data
+> and a demo on real footage come with the public release.
 > See [docs/DESIGN.md](docs/DESIGN.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 `flight-hud` reads a PX4 `.ulg` flight log and an onboard video of the same
@@ -59,7 +60,8 @@ needs the EGL and GL system libraries (`libegl1`, `libgl1` on Debian and
 Ubuntu), which desktop systems usually have.
 
 ```bash
-uv sync
+uv sync                                         # in a clone of this repository
+uv run flight-hud --version
 uv run flight-hud inspect flight.ulg            # what the log contains
 uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
 uv run flight-hud channels                      # every channel and its PX4 source
