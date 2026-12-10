@@ -64,6 +64,9 @@ Accept:
   readouts; cyan for commands (tape bugs and readouts done in stage 2)
 - Strip chart of command against response (`strip_chart`, done early at the
   user's request; built-in layout `command-chart`)
+- Angle of attack and sideslip from the vanes: built-in layout `aoa-chart`
+  (done; the vane is the only series for now, the ESKF estimate is added once
+  its field is known)
 - Trend indicators where conventional (speed trend)
 
 Accept: a clip of a manoeuvre shows command and response moving separately

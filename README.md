@@ -56,7 +56,9 @@ uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # short vid
 `clip` needs [ffmpeg](https://ffmpeg.org/) on the `PATH`.
 
 Until the video stage exists, frames are drawn over a synthetic sky and
-ground. `--layout command-chart` adds a chart of command against response.
+ground. `--layout command-chart` adds a chart of command against response;
+`--layout aoa-chart` one of angle of attack and sideslip, when the profile
+gives them a source.
 
 `inspect` lists each channel with the topic it was read from, its rate and
 coverage, and flags logs from custom firmware. Topics that stock PX4 does not

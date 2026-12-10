@@ -51,7 +51,8 @@ uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # 一小段
 `clip` 需要先安裝 [ffmpeg](https://ffmpeg.org/)，而且要能在 `PATH` 裡找到。
 
 疊影片的功能完成前，HUD 會畫在合成的天空和地面上。加上
-`--layout command-chart` 會在下方多一張命令對實際響應的時間圖。
+`--layout command-chart` 會在下方多一張命令對實際響應的時間圖；
+`--layout aoa-chart` 則是攻角和側滑角的時間圖（profile 裡要先指定這兩個值的來源）。
 
 `inspect` 會列出每個數值是從哪個 topic 讀來的、頻率多少、涵蓋多少時間，
 也會標出來自自訂韌體的紀錄檔。原生 PX4 沒有的 topic，可以用 `--profile`

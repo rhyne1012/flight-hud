@@ -216,6 +216,8 @@ class StripChart(Element):
         hx, hy = px0 + s.px(8), py0 + s.text_small * 0.75
         size = s.text_small
         parts = [(panel.label, s.primary)]
+        if not series:  # no source for any channel of this panel
+            parts.append(("NO DATA", s.caution))
         for sr, v in series:
             now = v[now_i]
             value = "--" if not np.isfinite(now) else f"{now:.{panel.decimals}f}{unit}"

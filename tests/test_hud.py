@@ -28,7 +28,7 @@ def test_bundled_font():
 
 
 def test_builtin_layouts_load():
-    assert {"default", "command-chart"} <= set(builtin_layouts())
+    assert {"default", "command-chart", "aoa-chart"} <= set(builtin_layouts())
     default = load_layout()
     assert default.units == ["aviation", "metric"]
     assert [e.type for e in load_layout("command-chart").element][-1] == "strip_chart"
@@ -87,7 +87,7 @@ def _alpha(img):
     return img[..., 3].astype(int)
 
 
-@pytest.mark.parametrize("name", ["default", "command-chart"])
+@pytest.mark.parametrize("name", ["default", "command-chart", "aoa-chart"])
 def test_render_draws_over_transparent_canvas(flight, name):
     hud = Hud(load_layout(name), W, H)
     img = hud.render(flight.sample(12.0), None, flight=flight)
@@ -122,6 +122,28 @@ def test_chart_needs_the_log(flight):
     with_log = _alpha(hud.render(flight.sample(12.0), None, flight=flight)) > 0
     without = _alpha(hud.render(flight.sample(12.0), None)) > 0
     assert with_log.sum() > without.sum()
+
+
+def test_aoa_chart_draws_the_vane_or_says_no_data(flight_log, tmp_path):
+    hud = Hud(load_layout("aoa-chart"), W, H)
+    plain = load_flight(flight_log)
+    assert not plain.has("aoa")
+    profile = tmp_path / "vane.toml"
+    profile.write_text('name = "vane"\n[channel."aoa"]\nsource = "vehicle_attitude.q[1]"\n')
+    vane = load_flight(flight_log, [profile])
+    assert vane.has("aoa")
+    without = hud.render(plain.sample(12.0), None, flight=plain)
+    with_vane = hud.render(vane.sample(12.0), None, flight=vane)
+    # The panel's backing covers it either way; the vane line changes many pixels.
+    changed = np.abs(with_vane.astype(int) - without.astype(int)).max(axis=2) > 100
+    assert changed.sum() > 300
+
+    def amber(img):  # NO DATA is written in the caution colour
+        r, g, b, a = (img[..., i].astype(int) for i in range(4))
+        return ((r > 200) & (g > 140) & (g < 230) & (b < 80) & (a > 200)).sum()
+
+    assert amber(without) > amber(with_vane)  # alpha has data, sideslip still has none
+    assert amber(with_vane) > 0
 
 
 def test_frame_and_sheet_commands(flight_log, tmp_path):

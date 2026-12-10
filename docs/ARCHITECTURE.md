@@ -227,8 +227,10 @@ Boxes are fractions of the frame, so one layout works at any resolution.
 Line widths and text sizes are given for a 1080-pixel-high frame and scale
 with its height. Unit sets: `metric` (km/h, m, m/s) and `aviation` (kt, ft,
 fpm); an element's own `unit` option overrides the first set for it. Built-in
-layouts (`hud/layouts/`) can be named instead of a path: `default` and
-`command-chart` (the default plus a roll and pitch strip chart).
+layouts (`hud/layouts/`) can be named instead of a path: `default`,
+`command-chart` (the default plus a roll and pitch strip chart) and
+`aoa-chart` (the default plus angle of attack and sideslip; a panel without a
+source says NO DATA).
 
 ### Style
 
