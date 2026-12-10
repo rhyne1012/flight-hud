@@ -145,7 +145,6 @@ flight-hud render   config.yaml                # full video
 
 ## 10. Open questions
 
-- Licence (BSD-3-Clause proposed, matching PX4)
 - Supported PX4 versions
 - Tile source presets and position hiding
 - Drawing library

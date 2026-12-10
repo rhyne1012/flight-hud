@@ -24,4 +24,4 @@
 
 ## 授權
 
-尚未決定。
+BSD 3-Clause，見 [LICENSE](LICENSE)。

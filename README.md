@@ -26,4 +26,4 @@ editor; it is meant to be operated by a person or an AI agent from a terminal.
 
 ## License
 
-To be decided.
+BSD 3-Clause. See [LICENSE](LICENSE).
