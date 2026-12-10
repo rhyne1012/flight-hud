@@ -59,7 +59,7 @@ src/flight_hud/
     background.py        synthetic sky/ground background for previews
   preview.py             single frame and contact sheet
   # later stages
-  sync/                  time alignment (camera gyro log, horizon fallback)
+  sync/                  time alignment (horizon in the image against logged roll)
   camera/                lens profile, mounting angles, calibration
   map/                   tile download, cache, track drawing
   video/                 probe, decode, composite, encode (ffmpeg)
@@ -250,14 +250,12 @@ needed, but no general abstraction layer is built up front.
 
 ## 10. Later stages (outline only)
 
-- **Sync.** The development camera writes a Gyroflow `.gcsv` gyro log next
-  to each video. Primary method: cross-correlate camera gyro with log gyro
-  (`sensor_combined`), which also yields the camera-to-body rotation.
-  Fallback for cameras without gyro: horizon roll from the image against
-  logged roll.
-- **Camera.** Lens model from Gyroflow lens profiles where available;
-  mounting angles from the gyro alignment, refined against the visible
-  horizon.
+- **Sync.** Only the video image and the ULog are used; no camera-side
+  sensor file is required, so changing the camera changes nothing here.
+  Horizon roll measured in the image is cross-correlated with logged roll.
+- **Camera.** Field of view, lens distortion and mounting angles are
+  estimated from the visible horizon against the logged attitude, and saved
+  as a camera profile. A new camera needs a new profile, nothing else.
 - **Map.** Tiles for the flight bounding box downloaded once into the cache;
   attribution drawn on the map; background `none` draws the track only.
 - **Video.** Decode with ffmpeg, composite, encode; or write a transparent

@@ -112,10 +112,11 @@ the visible horizon against the logged attitude.
 
 ## 6. Time alignment
 
-1. If the camera wrote a gyro log (for example a Gyroflow `.gcsv`),
-   cross-correlate it with the gyro in the ULog to find the offset.
-2. Otherwise detect the horizon line in the video and correlate its roll
-   angle with the logged roll angle.
+Alignment uses only the video image and the ULog. It does not depend on
+any sensor file written by the camera, so it works the same for any camera.
+
+1. Detect the horizon line in the video and get its roll angle over time.
+2. Cross-correlate with the logged roll angle to find the offset.
 3. Render a few check frames for a person or an AI agent to confirm.
 
 A manual offset in the configuration file always overrides the automatic one.

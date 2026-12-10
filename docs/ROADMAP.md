@@ -73,8 +73,10 @@ Accept: the map element renders from cache with the network disabled.
 
 ## Stage 5 — Video
 
-- Probe and decode; time alignment from the camera gyro log, horizon fallback
-- Camera profile: lens model, mounting angles, calibration command
+- Probe and decode; time alignment from the horizon in the image against
+  logged roll (no camera-side sensor file)
+- Camera profile estimated from horizon and logged attitude: field of view,
+  lens distortion, mounting angles; calibration command
 - `render`: finished MP4, with output chosen by resolution and quality or by
   target file size (see DESIGN.md section 7); transparent layer after that
 - Check frames for an agent to confirm alignment
