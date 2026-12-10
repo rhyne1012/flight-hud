@@ -71,7 +71,7 @@ src/flight_hud/
   video/
     probe.py             ffprobe: size, rate, frames, sound; footage of several files
     decode.py            frames from ffmpeg as arrays, by exact frame time
-    encode.py            frames to H.264 through ffmpeg
+    encode.py            frames to H.264 through ffmpeg (x264 or NVENC)
     proxy.py             320-pixel analysis copy of each file, cached
     horizon.py           the horizon in one frame: best "up" direction
     sync.py              horizon over the footage, time offset and drift, sync file
@@ -385,11 +385,24 @@ that array (`Hud.render_into`) and the same array goes to the encoder, so a
 frame is never copied. `render_frames` does this for any frame source: the
 footage (`FootageSource`) or frames painted with the synthetic background
 or black (`SyntheticSource`, used by `clip`); a transparent layer would be
-another source. Workers run numpy on one thread each. The segments are joined without re-encoding and the
-sound of the same span is added. Output size follows DESIGN section 7;
-`--preset` picks the x264 speed (default `medium`). 10 s at 2560×1440 and 50
-fps take 24 s on 6 processes (15 s with `veryfast`, which looks the same:
-SSIM 0.991 against `medium`).
+another source. Workers run numpy on one thread each. The segments are
+joined without re-encoding and the sound of the same span is added. Output
+size follows DESIGN section 7.
+
+`--encoder` (`render`, `clip`) picks the H.264 encoder: `x264` on the CPU
+(default), with `--preset` for its speed (default `medium`), or `nvenc` on
+an NVIDIA GPU with fixed settings (preset p5, tune hq; constant quality
+CQ = CRF + 5, or the same bitrate rule as x264 for `--size-mb`). ffmpeg
+turns the frames into YUV on the CPU for both, so the colours are the same.
+Before an NVENC run one black frame is encoded; if that fails, the run
+stops with a message and does not fall back to x264. A GeForce card opens
+only a few NVENC encoders at once (12 on the development machine), so NVENC
+runs at most 8 workers; more would not help, since decoding and drawing on
+the CPU are then the limit. 30 s at 2560×1440 and 50 fps, default workers,
+while another program used 5 of the 13 CPUs: x264 `medium` 83 s (73 MB),
+`veryfast` 48 s (67 MB), NVENC 29 s (91 MB); against `medium`, the other
+two both have SSIM 0.991. Footage is decoded on the CPU (see "Analysis
+copy" for why not on the GPU).
 
 ## 8. Commands
 
@@ -400,13 +413,13 @@ SSIM 0.991 against `medium`).
 | `flight-hud channels` | 1 | every channel with unit, kind and stock source |
 | `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
 | `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
-| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--preset P]` | 2 | short H.264 video over the synthetic background |
+| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--encoder E] [--preset P]` | 2 | short H.264 video over the synthetic background |
 | `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
 | `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
 | `flight-hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | 5 | camera file, mask PNG, sync file, check frames |
 | `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
-| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--preset P]` | 5 | finished MP4 with sound |
+| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.
@@ -437,6 +450,9 @@ needed, but no general abstraction layer is built up front.
   carries no flight data.
 - A local development log can be pointed to with `FLIGHT_HUD_DEV_ULOG`;
   tests that need it are skipped when it is unset.
+- NVENC: the encoder options and the message when NVENC cannot work are
+  tested everywhere; the real NVENC encodes (colours against x264, a clip)
+  are skipped where NVENC is not available, as on CI.
 - Reference images (`tests/test_reference.py`): a few whole-frame scenes of
   the simulated flight in `tests/demo_flight.py` (level, turn, command chart,
   metric units first), rendered over a plain background and compared with

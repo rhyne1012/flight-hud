@@ -30,11 +30,19 @@ import numpy as np
 
 from flight_hud.hud.layout import Layout
 from flight_hud.video.decode import frames_between
-from flight_hud.video.encode import Encoder, FfmpegError, ffmpeg_path
+from flight_hud.video.encode import (
+    NVENC_CQ_OFFSET,
+    NVENC_SESSIONS,
+    Encoder,
+    FfmpegError,
+    check_nvenc,
+    codec_args,
+    ffmpeg_path,
+)
 from flight_hud.video.probe import Footage
 from flight_hud.video.sync import Sync, single_threaded
 
-QUALITY = {"high": 18, "good": 22, "small": 26}  # x264 constant-quality levels (CRF)
+QUALITY = {"high": 18, "good": 22, "small": 26}  # x264 constant quality (CRF); NVENC: CRF + 5
 MIN_BITS_PER_PIXEL = 0.05  # per frame; below this H.264 looks poor, so shrink the picture
 MIN_WIDTH = 320
 AUDIO_BITRATE = 128_000
@@ -48,11 +56,14 @@ class OutputPlan:
     crf: int | None  # constant quality, or
     bitrate: int | None  # bits/s for the video, aiming at a file size
 
-    def describe(self) -> str:
-        how = (
-            f"quality CRF {self.crf}" if self.crf is not None else f"{self.bitrate / 1e6:.1f} Mb/s"
-        )
-        return f"{self.width}x{self.height}, {how}"
+    def describe(self, encoder: str = "x264") -> str:
+        if self.crf is None:
+            how = f"{self.bitrate / 1e6:.1f} Mb/s"
+        elif encoder == "nvenc":
+            how = f"quality CQ {self.crf + NVENC_CQ_OFFSET}"
+        else:
+            how = f"quality CRF {self.crf}"
+        return f"{self.width}x{self.height}, {how}, {encoder}"
 
 
 def _even(x: float) -> int:
@@ -162,11 +173,13 @@ def _init_worker(log, profiles, layout, size, source) -> None:
 
 
 def _render_chunk(args) -> int:
-    k0, k1, path, crf, bitrate, preset = args
+    k0, k1, path, crf, bitrate, preset, encoder = args
     flight, hud, source = _worker["flight"], _worker["hud"], _worker["source"]
     w, h = _worker["size"]
     n = 0
-    with Encoder(path, w, h, source.rate, crf, preset, bitrate, WORKER_THREADS, rgba=True) as enc:
+    with Encoder(
+        path, w, h, source.rate, crf, preset, bitrate, WORKER_THREADS, rgba=True, encoder=encoder
+    ) as enc:
         # Each frame is one reused RGBA array: the HUD is drawn into it and the
         # same array goes to the encoder, with no copies.
         for t, frame in source.frames(k0, k1, (w, h)):
@@ -187,17 +200,24 @@ def render_frames(
     size: tuple[int, int],
     crf: int | None = 18,
     bitrate: int | None = None,
-    preset: str = "medium",
+    preset: str | None = None,
     jobs: int = 1,
     progress: Callable[[int, int], None] | None = None,
     sound: Callable[[Path], Path | None] | None = None,
+    encoder: str = "x264",
 ) -> int:
     """Frames k0..k1 of ``source`` with the HUD, as an MP4. Returns frames written.
 
     The frames are cut into chunks; each worker process draws its chunk and
     encodes its own piece, and the pieces are joined without re-encoding.
-    ``sound(tmp_dir)`` may return a sound file to add.
+    ``sound(tmp_dir)`` may return a sound file to add. ``encoder`` and
+    ``preset`` are as for ``Encoder``; with NVENC, at most ``NVENC_SESSIONS``
+    workers run, after one frame has shown that NVENC works here.
     """
+    codec_args(encoder, preset, crf, bitrate)  # an unknown encoder or preset, before any work
+    if encoder == "nvenc":
+        check_nvenc(crf, bitrate)
+        jobs = min(jobs, NVENC_SESSIONS)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     n = k1 - k0
@@ -206,7 +226,7 @@ def render_frames(
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".flight-hud-") as tmp:
         tmpd = Path(tmp)
         work = [
-            (int(a), int(b), str(tmpd / f"part{i:04d}.mp4"), crf, bitrate, preset)
+            (int(a), int(b), str(tmpd / f"part{i:04d}.mp4"), crf, bitrate, preset, encoder)
             for i, (a, b) in enumerate(pairwise(edges))
             if b > a
         ]
@@ -292,11 +312,12 @@ def render_video(
     audio: bool = True,
     jobs: int = 1,
     progress: Callable[[int, int], None] | None = None,
-    preset: str = "medium",
+    preset: str | None = None,
+    encoder: str = "x264",
 ) -> int:
     """Render log times t0..t1 of the footage with the HUD. Returns frames written.
 
-    ``preset`` is the x264 speed (``encode.PRESETS``)."""
+    ``encoder`` is x264 or nvenc; ``preset`` is the x264 speed (``encode.PRESETS``)."""
     k0, k1 = frame_range(footage, sync, t0, t1)
     fps = footage.fps
 
@@ -306,4 +327,5 @@ def render_video(
     return render_frames(
         log, profiles, layout, FootageSource(footage, sync), k0, k1, out,
         (plan.width, plan.height), plan.crf, plan.bitrate, preset, jobs, progress, sound,
+        encoder,
     )  # fmt: skip

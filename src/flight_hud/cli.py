@@ -320,17 +320,19 @@ def clip(
     size: SizeOpt = "1920x1080",
     units: UnitsOpt = None,
     fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 50.0,
-    preset: PresetOpt = "medium",
+    encoder: EncoderOpt = "x264",
+    preset: PresetOpt = None,
     jobs: Annotated[
         int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
     ] = None,
 ) -> None:
     """Render a short HUD video over a synthetic background (H.264 MP4)."""
     from flight_hud.preview import render_clip
-    from flight_hud.video.encode import ffmpeg_path
+    from flight_hud.video.encode import codec_args, ffmpeg_path
 
     with _errors():
         ffmpeg_path()
+        codec_args(encoder, preset)
         flight = load_flight(log, profile or [])
         if not 0.0 <= start < end <= flight.duration:
             raise ValueError(
@@ -340,6 +342,7 @@ def clip(
             log, profile or [], _layout(layout, units), start, end, out, _size(size),
             _background(background), fps, jobs,
             progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True), preset=preset,
+            encoder=encoder,
         )  # fmt: skip
     typer.echo(f"wrote {out} ({n} frames, {n / fps:.1f} s)", err=True)
 
@@ -359,11 +362,20 @@ HwaccelOpt = Annotated[
         "(`ffmpeg -hwaccels` lists them). The copy is the same; only the first run is faster."
     ),
 ]
-PresetOpt = Annotated[
+EncoderOpt = Annotated[
     str,
     typer.Option(
-        help="Encoder speed, ultrafast ... veryslow (x264 presets). Faster ones finish "
-        "sooner but give a larger file (or, with --size-mb, a slightly worse picture)."
+        help="Video encoder: x264 (on the CPU) or nvenc (on an NVIDIA GPU, at most 8 "
+        "workers; on the development machine about 3 times as fast as x264 medium, "
+        "with a file about a quarter larger at the same quality)."
+    ),
+]
+PresetOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="x264 speed, ultrafast ... veryslow (default medium). Faster ones finish "
+        "sooner but give a larger file (or, with --size-mb, a slightly worse picture). "
+        "Not for --encoder nvenc."
     ),
 ]
 JobsOpt = Annotated[
@@ -585,12 +597,15 @@ def render(
     width: Annotated[
         int | None, typer.Option(min=320, help="Output width (default: the footage's).")
     ] = None,
-    quality: Annotated[str, typer.Option(help="high, good or small (CRF 18/22/26).")] = "high",
+    quality: Annotated[
+        str, typer.Option(help="high, good or small (x264 CRF 18/22/26, NVENC CQ 23/27/31).")
+    ] = "high",
     size_mb: Annotated[
         float | None,
         typer.Option("--size-mb", help="Target file size in MB, instead of --quality."),
     ] = None,
-    preset: PresetOpt = "medium",
+    encoder: EncoderOpt = "x264",
+    preset: PresetOpt = None,
     audio: Annotated[bool, typer.Option("--audio/--no-audio", help="Keep the sound.")] = True,
     profile: ProfileOpt = None,
     layout: LayoutOpt = None,
@@ -599,10 +614,12 @@ def render(
 ) -> None:
     """Render the HUD over the footage as an H.264 MP4."""
     from flight_hud.video.check import overlap
+    from flight_hud.video.encode import codec_args
     from flight_hud.video.probe import Footage
     from flight_hud.video.render import frame_range, plan_output, render_video
 
     with _errors():
+        codec_args(encoder, preset)
         flight = load_flight(log, profile or [])
         footage = Footage(videos)
         s = _sync_for(videos, sync_path, offset)
@@ -617,10 +634,10 @@ def render(
         plan = plan_output(
             footage.size, footage.fps, (k1 - k0) / footage.fps, width, quality, size_mb, has_sound
         )
-        _say(f"{k1 - k0} frames, {plan.describe()}")
+        _say(f"{k1 - k0} frames, {plan.describe(encoder)}")
         n = render_video(
             footage, log, profile or [], lay, s, t0, t1, out, plan, has_sound, _jobs(jobs),
-            progress=lambda i, n: _say(f"frame {i}/{n}"), preset=preset,
+            progress=lambda i, n: _say(f"frame {i}/{n}"), preset=preset, encoder=encoder,
         )  # fmt: skip
     size = out.stat().st_size / 1e6
     typer.echo(f"wrote {out} ({n} frames, {n / footage.fps:.1f} s, {size:.1f} MB)", err=True)

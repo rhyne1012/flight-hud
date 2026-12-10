@@ -214,6 +214,17 @@ def test_unknown_preset_is_refused(setup, calibration):
     assert r.exit_code != 0 and "veryfast" in r.output
 
 
+def test_preset_is_refused_with_nvenc(setup, calibration):
+    d, log, video, cam, sync = _files(setup, calibration)
+    r = runner.invoke(
+        app,
+        ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+         "-o", str(d / "x.mp4"), "--encoder", "nvenc", "--preset", "veryfast"],
+    )  # fmt: skip
+    assert r.exit_code == 2 and "x264 speed" in r.output
+    assert not (d / "x.mp4").exists()
+
+
 def test_output_plans():
     p = plan_output((2560, 1440), 50, 30)
     assert (p.width, p.height, p.crf, p.bitrate) == (2560, 1440, 18, None)

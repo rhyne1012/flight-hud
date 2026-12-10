@@ -136,7 +136,9 @@ early and late. A `manual_offset` added to the sync file, or `--offset`,
 overrides the offset found. `render` keeps the sound; `--width` and
 `--quality high|good|small`, or `--size-mb`, choose the output size, and
 `--preset veryfast` encodes in about half the time for a picture that looks
-the same.
+the same. On a computer with an NVIDIA GPU, `--encoder nvenc` encodes on the
+GPU, about three times as fast as the default, for a file about a quarter
+larger.
 
 `inspect` lists each channel with the topic it was read from, its rate and
 coverage, and flags logs from custom firmware. Topics that stock PX4 does not

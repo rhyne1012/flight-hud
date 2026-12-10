@@ -102,12 +102,13 @@ def render_clip(
     fps: float = 50.0,
     jobs: int | None = None,
     progress=None,
-    preset: str = "medium",
+    preset: str | None = None,
+    encoder: str = "x264",
 ) -> int:
     """Render log time t0..t1 as an MP4 over a synthetic background (or black,
     with ``background`` None). Returns frames.
 
-    ``preset`` is the x264 speed (``encode.PRESETS``)."""
+    ``encoder`` is x264 or nvenc; ``preset`` is the x264 speed (``encode.PRESETS``)."""
     from flight_hud.video.render import SyntheticSource, render_frames
 
     n = round((t1 - t0) * fps)
@@ -116,5 +117,5 @@ def render_clip(
     source = SyntheticSource(t0, fps, background)
     return render_frames(
         log, profiles, layout, source, 0, n, out, size, preset=preset,
-        jobs=jobs or default_jobs(), progress=progress,
+        jobs=jobs or default_jobs(), progress=progress, encoder=encoder,
     )  # fmt: skip
