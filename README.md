@@ -28,7 +28,9 @@ editor; it is meant to be operated by a person or an AI agent from a terminal.
 
 ## Try it
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/). On Linux the drawing library also
+needs the EGL and GL system libraries (`libegl1`, `libgl1` on Debian and
+Ubuntu), which desktop systems usually have.
 
 ```bash
 uv sync

@@ -26,7 +26,8 @@
 
 ## 試用
 
-需要先安裝 [uv](https://docs.astral.sh/uv/)。
+需要先安裝 [uv](https://docs.astral.sh/uv/)。在 Linux 上，繪圖函式庫還需要系統的
+EGL 和 GL 函式庫（Debian、Ubuntu 的 `libegl1`、`libgl1`），一般桌面系統都已經有。
 
 ```bash
 uv sync
