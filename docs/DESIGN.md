@@ -131,7 +131,14 @@ video ─> probe ─> time alignment ─────────────┘
 
 - Python, with `pyulog` for parsing, a vector drawing library for the HUD,
   and `ffmpeg` for decoding and encoding. See ARCHITECTURE.md.
-- Outputs: finished video (HUD baked in), or a transparent layer.
+- Outputs: finished video (HUD baked in) as MP4 for now; a transparent layer
+  is a later option.
+- Output size is chosen in one of two ways:
+  - resolution first: the user gives a resolution (or keeps the source one)
+    and a quality level; file size follows
+  - file size first: the user gives a target file size; the tool picks the
+    bitrate, and lowers the resolution when the bitrate would be too low for
+    the source resolution
 - Every stage writes its result to a cache folder so a later stage can be
   rerun alone.
 

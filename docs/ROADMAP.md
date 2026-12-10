@@ -75,7 +75,8 @@ Accept: the map element renders from cache with the network disabled.
 
 - Probe and decode; time alignment from the camera gyro log, horizon fallback
 - Camera profile: lens model, mounting angles, calibration command
-- `render`: finished video and transparent layer
+- `render`: finished MP4, with output chosen by resolution and quality or by
+  target file size (see DESIGN.md section 7); transparent layer after that
 - Check frames for an agent to confirm alignment
 
 Accept: on the development footage the ladder stays on the real horizon
