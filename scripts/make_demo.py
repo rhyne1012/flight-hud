@@ -7,9 +7,6 @@ from the repository root:
     uv run python scripts/make_demo.py [--log-dir DIR]
 """
 
-# Chinese labels use full-width punctuation on purpose.
-# ruff: noqa: RUF001
-
 from __future__ import annotations
 
 import argparse
@@ -52,7 +49,8 @@ def save_jpeg(rgba: np.ndarray, path: Path, width: int, quality: int = 88) -> No
 
 # --- labelled image ----------------------------------------------------------
 
-# Label text: (title, subtitle) per language. Subtitles may be empty.
+# Label text: (title, subtitle). Subtitles may be empty. Images are in English
+# only; README.zh-TW.md uses the same images.
 LABELS = {
     "en": {
         "legend": ("White: measured", "Cyan: commanded"),
@@ -76,30 +74,7 @@ LABELS = {
         "bat": ("Battery voltage", ""),
         "wind": ("Wind", "from; speed"),
     },
-    "zh-TW": {
-        "legend": ("白色：實際值", "青色：命令值"),
-        "mode": ("飛行模式", "與解鎖狀態"),
-        "speed_cmd": ("速度命令", ""),
-        "speed": ("空速", "上：節　下：公里/時"),
-        "trend": ("速度趨勢", "10 秒後的速度"),
-        "fd": ("飛行指引", "控制器要的機頭與機翼姿態"),
-        "ladder": ("俯仰梯", "機頭上下的角度"),
-        "nose": ("機頭指向", ""),
-        "gs": ("地速", ""),
-        "g": ("G 值", ""),
-        "thr": ("油門", ""),
-        "heading": ("航向", "羅盤方位（度）"),
-        "bank": ("坡度", "左右傾斜的角度"),
-        "alt_cmd": ("高度命令", ""),
-        "horizon": ("地平線", ""),
-        "fpm": ("飛行方向", "實際往哪裡飛"),
-        "alt": ("高度", "上：英尺　下：公尺"),
-        "vs": ("垂直速度", "每分鐘幾英尺"),
-        "bat": ("電池電壓", ""),
-        "wind": ("風", "從哪來、風速"),
-    },
 }
-CJK_FONT = "Noto Sans CJK TC"  # system font, for the Chinese labels only
 
 
 def _anchors(hud: Hud, state, w: int, h: int) -> dict[str, tuple[str, float, float]]:
@@ -166,9 +141,9 @@ def _spread(items: list[tuple[str, float, float, float]], top: float, bottom: fl
     return [(key, y) for (key, _, _, _), y in zip(items, ys, strict=True)]
 
 
-def anatomy(flight, t: float, lang: str) -> np.ndarray:
+def anatomy(flight, t: float) -> np.ndarray:
     """The default HUD with every element labelled in the margins."""
-    labels = LABELS[lang]
+    labels = LABELS["en"]
     w, h = 1440, 810
     margin, top, bottom = 500, 120, 30
     width, height = w + 2 * margin, h + top + bottom
@@ -181,10 +156,7 @@ def anatomy(flight, t: float, lang: str) -> np.ndarray:
     canvas.clear(skia.ColorSetRGB(24, 24, 24))
     canvas.drawImage(hud_img, margin, top)
 
-    if lang == "en":
-        face = load_typeface("B612-Bold.ttf")
-    else:
-        face = skia.Typeface.MakeFromName(CJK_FONT, skia.FontStyle.Bold())
+    face = load_typeface("B612-Bold.ttf")
     title, sub = skia.Font(face, 38), skia.Font(face, 28)
     white, grey = skia.ColorSetRGB(240, 240, 240), skia.ColorSetRGB(170, 170, 170)
     cyan = skia.ColorSetRGB(40, 215, 255)
@@ -304,9 +276,7 @@ def main() -> None:
     )
     save_jpeg(sheet, OUT / "backgrounds.jpg", 1600)
 
-    for lang in LABELS:
-        suffix = "" if lang == "en" else f".{lang}"
-        save_jpeg(anatomy(flight, 16.1, lang), OUT / f"anatomy{suffix}.jpg", 1800)
+    save_jpeg(anatomy(flight, 16.1), OUT / "anatomy.jpg", 1800)
     save_jpeg(layout_sheet(flight, 15.0), OUT / "layouts.jpg", 1600)
 
 
