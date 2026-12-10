@@ -124,7 +124,8 @@ the true camera's and masks the wing and fuselage.
 On the development footage (three files, 671 s, 2560×1440 at 50 fps; kept
 off the repository):
 
-- Calibration took 6 minutes on 12 processes: fisheye, 202° across the
+- Calibration took 6 minutes on 12 processes in 0.1.0, about 4 minutes in
+  0.2.0 from an empty cache with `--hwaccel cuda`: fisheye, 202° across the
   width, horizon found within 1.2° of the logged one (median; 3.1° at the
   90th percentile).
 - Offset −3.676 s, drift −24 ppm, correlation 0.996 against 0.70 for the
