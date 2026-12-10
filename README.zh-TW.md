@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> **狀態：0.2.0 版。** 讀紀錄檔、畫 HUD、對齊影片、輸出影片都可以用了。
+> **狀態：0.3.0 版。** 讀紀錄檔、畫 HUD、對齊影片、輸出影片都可以用了。
 > 可以拿來試用的 30 秒真實飛行紀錄檔在
 > [`tests/anchors/stab-30s/`](tests/anchors/stab-30s/)（沒有位置資料）。
 > 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。

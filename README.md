@@ -4,7 +4,7 @@ HUD overlay for flight videos from PX4 ULog.
 
 [繁體中文](README.zh-TW.md)
 
-> **Status: version 0.2.0.** Reading the log, drawing the HUD, lining up
+> **Status: version 0.3.0.** Reading the log, drawing the HUD, lining up
 > the video and rendering it all work. A 30 s
 > real flight log to try it on is in
 > [`tests/anchors/stab-30s/`](tests/anchors/stab-30s/) (no position data).
