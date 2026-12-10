@@ -95,6 +95,16 @@ def resolve_source(value: str | TileSource) -> TileSource | None:
         raise ValueError(f"unknown map background {value!r}; known: {known}") from None
 
 
+def decode(data: bytes) -> skia.Image | None:
+    """Decode an image file's bytes now, into pixels skia owns; None if not an image.
+
+    ``skia.Image.MakeFromEncoded`` keeps a pointer to the Python buffer and
+    decodes later, after the buffer may be freed, which gives random pixels.
+    """
+    image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+    return None if image is None else image.makeRasterImage()
+
+
 def cache_dir() -> Path:
     """Tile cache: ``$FLIGHT_HUD_DATA/cache/tiles``, else the user's cache folder."""
     data = os.environ.get("FLIGHT_HUD_DATA")
@@ -140,7 +150,7 @@ def download(
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     data = response.read()
-                if skia.Image.MakeFromEncoded(data) is None:
+                if decode(data) is None:
                     raise ValueError("not an image")
             except (urllib.error.URLError, OSError, ValueError) as exc:
                 result.failed.append((zoom, x, y, str(exc)))
@@ -179,7 +189,7 @@ def mosaic(
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
             path = tile_path(source, zoom, x, y, root)
-            image = skia.Image.MakeFromEncoded(path.read_bytes()) if path.exists() else None
+            image = decode(path.read_bytes()) if path.exists() else None
             if image is None:
                 missing.append((x, y))
                 continue

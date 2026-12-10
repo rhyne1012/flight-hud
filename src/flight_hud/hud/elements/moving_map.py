@@ -104,24 +104,33 @@ class MovingMap(Element):
         lat = float(np.nanmean(ll["lat"]))
         mpp = geo.metres_per_pixel(lat, WORLD_ZOOM)
         lo, hi = xy.min(axis=0), xy.max(axis=0)
-        half_diag = math.hypot(w, h) / 2
+        # The map is centred in the content box but fills the whole box
+        # (under the credit too): how far the box reaches from that centre.
+        bx0, by0, bx1, by1 = self.box
+        mx0, my0 = (x0 + x1) / 2, (y0 + y1) / 2
+        reach = max(math.hypot(px - mx0, py - my0) for px in (bx0, bx1) for py in (by0, by1))
 
         if o.range is not None:  # follows the aircraft
             scale = min(w, h) / (o.range / mpp)
             centre = None
-            m = half_diag / scale
+            m = reach / scale
             region = (lo[0] - m, lo[1] - m, hi[0] + m, hi[1] + m)
         else:
             centre = (lo + hi) / 2
             span = np.maximum(hi - lo, MIN_SPAN / mpp)
             if o.orientation == "north_up":
                 scale = FIT * min(w / span[0], h / span[1])
-                mx, my = w / 2 / scale, h / 2 / scale
+                region = (
+                    centre[0] - (mx0 - bx0) / scale,
+                    centre[1] - (my0 - by0) / scale,
+                    centre[0] + (bx1 - mx0) / scale,
+                    centre[1] + (by1 - my0) / scale,
+                )
             else:  # the map turns about the centre: fit the circle around the track
                 radius = max(float(np.max(np.hypot(*(xy - centre).T))), MIN_SPAN / mpp / 2)
                 scale = FIT * min(w, h) / 2 / radius
-                mx = my = half_diag / scale
-            region = (centre[0] - mx, centre[1] - my, centre[0] + mx, centre[1] + my)
+                m = reach / scale
+                region = (centre[0] - m, centre[1] - m, centre[0] + m, centre[1] + m)
 
         plan = _Plan(t, xy, lat, scale, centre, region)
         if self.source is not None:

@@ -22,7 +22,7 @@ from flight_hud.hud.elements.moving_map import MapError, MovingMap, _nice
 from flight_hud.hud.layout import LayoutError, load_layout
 from flight_hud.hud.renderer import Hud
 from flight_hud.map import geo
-from flight_hud.map.tiles import PRESETS, TileSource, download, tile_path
+from flight_hud.map.tiles import PRESETS, TileSource, decode, download, tile_path
 from flight_hud.timeline import load_flight
 from tests.demo_flight import simulate
 from tests.ulogwriter import write_ulog
@@ -276,6 +276,18 @@ def test_tiles_command(demo_log, tmp_path, cache, server):
 def test_tiles_command_needs_a_tile_background(demo_log):
     result = runner.invoke(app, ["tiles", str(demo_log), "-l", "map"])
     assert result.exit_code == 2 and "no map with a tile background" in result.output
+
+
+def test_decoded_tiles_do_not_depend_on_freed_bytes():
+    # Regression: tiles were decoded lazily from a Python buffer that was
+    # already freed, and came out in random colours.
+    surface = skia.Surface(64, 64)
+    surface.getCanvas().clear(skia.Color(*TILE_RGB))
+    image = decode(bytes(surface.makeImageSnapshot().encodeToData()))
+    junk = [bytes([i % 256]) * 5000 for i in range(2000)]  # reuse freed memory
+    pixels = image.toarray(colorType=skia.kRGBA_8888_ColorType)
+    assert (pixels[..., :3] == TILE_RGB).all() and junk
+    assert decode(b"not an image") is None
 
 
 def test_source_names_are_safe_folder_names():
