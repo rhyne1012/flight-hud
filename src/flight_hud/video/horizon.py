@@ -60,9 +60,13 @@ def separation(rays: np.ndarray, colours: np.ndarray, ups: np.ndarray) -> np.nda
 
     ``rays`` (n, 3) are unit view directions of the pixels, ``colours`` (n, k).
     """
-    n = len(rays)
-    sky = (rays @ ups.T > 0).astype(np.float32)  # (n, m)
-    ns = sky.sum(axis=0)
+    return _scores((rays @ ups.T > 0).astype(np.float32), colours)
+
+
+def _scores(sky: np.ndarray, colours: np.ndarray, ns: np.ndarray | None = None) -> np.ndarray:
+    """``separation`` for a sky mask (n pixels, m candidates) already made."""
+    n = len(sky)
+    ns = sky.sum(axis=0) if ns is None else ns
     ng = n - ns
     sum_s = sky.T @ colours  # (m, k)
     sum_g = colours.sum(axis=0) - sum_s
@@ -102,7 +106,11 @@ class HorizonFinder:
         p = np.arange(-PITCH_LIMIT, PITCH_LIMIT + 1e-9, COARSE_STEP) * DEG
         rr, pp = np.meshgrid(r, p)
         self._grid = (rr.ravel(), pp.ravel())
-        self._grid_ups = up_vector(*self._grid).astype(np.float32)
+        # Which side of each coarse candidate every coarse pixel is on does
+        # not depend on the frame: made once (about 40 MB), used for every frame.
+        ups = up_vector(*self._grid).astype(np.float32)
+        self._coarse_sky = (self.rays[self._coarse] @ ups.T > 0).astype(np.float32)
+        self._coarse_ns = self._coarse_sky.sum(axis=0)
 
     def colours(self, frame: np.ndarray) -> np.ndarray:
         if frame.shape[:2] != self.valid.shape:
@@ -113,7 +121,7 @@ class HorizonFinder:
     def find(self, frame: np.ndarray) -> Horizon:
         """The horizon in one RGB frame (H, W, 3)."""
         c = self.colours(frame)
-        s = separation(self.rays[self._coarse], c[self._coarse], self._grid_ups)
+        s = _scores(self._coarse_sky, c[self._coarse], self._coarse_ns)
         k = int(s.argmax())
         if s[k] <= 0:
             return Horizon(up_vector(0.0, 0.0), 0.0)
