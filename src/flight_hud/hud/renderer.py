@@ -58,6 +58,18 @@ class Hud:
             element.draw(frame)
             pen.flush()
 
+    def draw_over(
+        self, frame: np.ndarray, state: FlightState, flight: FlightData | None = None
+    ) -> None:
+        """Draw the HUD straight into ``frame``, an opaque (H, W, 4) uint8 RGBA
+        array of this HUD's size: the fast path for video, with no copies."""
+        if frame.shape != (self.height, self.width, 4) or frame.dtype != np.uint8:
+            raise ValueError(f"frame must be uint8 ({self.height}, {self.width}, 4)")
+        # Blending rounds a little differently from render() (a few levels of
+        # 255 at the edges of lines), which cannot be seen.
+        surface = skia.Surface(frame)  # draws into the array itself
+        self.draw(surface.getCanvas(), state, flight=flight)
+
     def render(
         self,
         state: FlightState,

@@ -121,8 +121,11 @@ def render_clip(
     fps: float = 50.0,
     jobs: int | None = None,
     progress=None,
+    preset: str = "medium",
 ) -> int:
-    """Render log time t0..t1 as an MP4 over a synthetic background. Returns frames."""
+    """Render log time t0..t1 as an MP4 over a synthetic background. Returns frames.
+
+    ``preset`` is the x264 speed (``encode.PRESETS``)."""
     import multiprocessing as mp
 
     from flight_hud.video.encode import Encoder
@@ -134,7 +137,7 @@ def render_clip(
     args = (str(log), [str(p) for p in profiles], layout, size, background)
     jobs = jobs or default_jobs()
     w, h = size
-    with Encoder(out, w, h, fps) as enc:
+    with Encoder(out, w, h, fps, preset=preset) as enc:
         if jobs == 1:
             _init_worker(*args)
             frames = map(_render_rgb, times)

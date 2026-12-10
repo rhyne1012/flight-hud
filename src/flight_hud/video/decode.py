@@ -28,6 +28,18 @@ def output_size(info: VideoInfo, width: int | None) -> tuple[int, int]:
     return w, h
 
 
+def _fill(stream, frame: np.ndarray) -> bool:
+    """Read one frame's bytes from ``stream`` into ``frame``; False at the end."""
+    view = memoryview(frame).cast("B")
+    got = 0
+    while got < len(view):
+        n = stream.readinto(view[got:])
+        if not n:
+            return False
+        got += n
+    return True
+
+
 def _read(
     info: VideoInfo,
     first: int,
@@ -36,8 +48,15 @@ def _read(
     width: int | None = None,
     hwaccel: str | None = None,
     threads: int | None = None,
+    rgba: bool = False,
+    reuse: bool = False,
 ) -> Iterator[tuple[int, np.ndarray]]:
-    """Frames ``first``, ``first + step``, ... below ``stop`` of one file, by number."""
+    """Frames ``first``, ``first + step``, ... below ``stop`` of one file, by number.
+
+    ``rgba`` gives (H, W, 4) frames with an opaque alpha channel; ``reuse``
+    reads every frame into the same array, which the caller must be done
+    with before asking for the next one.
+    """
     count = -(-(stop - first) // step)
     if count <= 0:
         return
@@ -56,17 +75,19 @@ def _read(
     if filters:
         cmd += ["-vf", ",".join(filters)]
     cmd += ["-frames:v", str(count), "-fps_mode", "passthrough",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]  # fmt: skip
+            "-f", "rawvideo", "-pix_fmt", "rgba" if rgba else "rgb24", "-"]  # fmt: skip
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    size = w * h * 3
+    shape = (h, w, 4 if rgba else 3)
+    frame = np.empty(shape, np.uint8)
     k = 0
     try:
         assert proc.stdout is not None
         while k < count:
-            raw = proc.stdout.read(size)
-            if len(raw) < size:
+            if not reuse and k:
+                frame = np.empty(shape, np.uint8)
+            if not _fill(proc.stdout, frame):
                 break
-            yield first + k * step, np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+            yield first + k * step, frame
             k += 1
     finally:
         proc.kill()
@@ -108,15 +129,18 @@ def frames_between(
     width: int | None = None,
     hwaccel: str | None = None,
     threads: int | None = None,
+    rgba: bool = False,
+    reuse: bool = False,
 ) -> Iterator[tuple[int, np.ndarray]]:
-    """Footage frames ``first``, ``first + step``, ... below ``stop``, across the files."""
+    """Footage frames ``first``, ``first + step``, ... below ``stop``, across the
+    files (``rgba`` and ``reuse`` as for one file)."""
     stop = min(stop, footage.frames)
     for info, o in zip(footage.parts, footage.first_frames, strict=True):
         a, b = max(first, o), min(stop, o + info.frames)
         a += -(a - first) % step  # keep the step across the join
         if a >= b:
             continue
-        for k, frame in _read(info, a - o, b - o, step, width, hwaccel, threads):
+        for k, frame in _read(info, a - o, b - o, step, width, hwaccel, threads, rgba, reuse):
             yield o + k, frame
 
 

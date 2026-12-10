@@ -320,6 +320,7 @@ def clip(
     size: SizeOpt = "1920x1080",
     units: UnitsOpt = None,
     fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 50.0,
+    preset: PresetOpt = "medium",
     jobs: Annotated[
         int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
     ] = None,
@@ -338,7 +339,7 @@ def clip(
         n = render_clip(
             log, profile or [], _layout(layout, units), start, end, out, _size(size),
             _background(background), fps, jobs,
-            progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
+            progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True), preset=preset,
         )  # fmt: skip
     typer.echo(f"wrote {out} ({n} frames, {n / fps:.1f} s)", err=True)
 
@@ -351,6 +352,13 @@ CameraOpt = Annotated[
     typer.Option("--camera", "-c", help="Camera file from `flight-hud calibrate`."),
 ]
 LensOpt = Annotated[str, typer.Option(help="Lens model: fisheye or pinhole.")]
+PresetOpt = Annotated[
+    str,
+    typer.Option(
+        help="Encoder speed, ultrafast ... veryslow (x264 presets). Faster ones finish "
+        "sooner but give a larger file (or, with --size-mb, a slightly worse picture)."
+    ),
+]
 JobsOpt = Annotated[
     int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
 ]
@@ -573,6 +581,7 @@ def render(
         float | None,
         typer.Option("--size-mb", help="Target file size in MB, instead of --quality."),
     ] = None,
+    preset: PresetOpt = "medium",
     audio: Annotated[bool, typer.Option("--audio/--no-audio", help="Keep the sound.")] = True,
     profile: ProfileOpt = None,
     layout: LayoutOpt = None,
@@ -602,7 +611,7 @@ def render(
         _say(f"{k1 - k0} frames, {plan.describe()}")
         n = render_video(
             footage, log, profile or [], lay, s, t0, t1, out, plan, has_sound, _jobs(jobs),
-            progress=lambda i, n: _say(f"frame {i}/{n}"),
+            progress=lambda i, n: _say(f"frame {i}/{n}"), preset=preset,
         )  # fmt: skip
     size = out.stat().st_size / 1e6
     typer.echo(f"wrote {out} ({n} frames, {n / footage.fps:.1f} s, {size:.1f} MB)", err=True)

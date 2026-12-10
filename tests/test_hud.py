@@ -102,6 +102,21 @@ def test_render_with_background_is_opaque(flight):
     assert _alpha(img).min() == 255
 
 
+def test_drawing_into_a_video_frame_matches_render(flight):
+    """The fast path for video draws into the decoded frame itself."""
+    hud = Hud(load_layout("default"), 640, 360)
+    rng = np.random.default_rng(1)
+    rgb = rng.integers(0, 256, (360, 640, 3), np.uint8)
+    state = flight.sample(5.0)
+    want = hud.render(state, rgb, flight=flight)[..., :3]
+    frame = np.dstack([rgb, np.full((360, 640), 255, np.uint8)])
+    hud.draw_over(frame, state, flight)
+    diff = np.abs(frame[..., :3].astype(int) - want.astype(int))
+    assert diff.max() <= 4 and (diff > 0).mean() < 0.1  # blending rounds a little differently
+    with pytest.raises(ValueError, match="frame must be"):
+        hud.draw_over(rgb, state)
+
+
 def test_layout_scales_with_resolution(flight):
     state = flight.sample(12.0)
     small = _alpha(Hud(load_layout(), W, H).render(state, None)) > 0

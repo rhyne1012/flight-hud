@@ -376,9 +376,13 @@ is refused for other video files than the ones it was made for.
 
 **Render.** The frames from `--from` to `--to` are split into chunks; each
 worker decodes its own frames, draws the HUD and encodes its own segment.
-The segments are joined without re-encoding and the sound of the same span is
-added. Output size follows DESIGN section 7. A 30 s clip at 2560×1440 and 50
-fps renders in about a minute on 12 processes.
+Each frame is decoded as RGBA into one reused array, the HUD is drawn into
+that array (`Hud.draw_over`) and the same array goes to the encoder, so a
+frame is never copied. The segments are joined without re-encoding and the
+sound of the same span is added. Output size follows DESIGN section 7;
+`--preset` picks the x264 speed (default `medium`). 10 s at 2560×1440 and 50
+fps take 24 s on 6 processes (15 s with `veryfast`, which looks the same:
+SSIM 0.991 against `medium`).
 
 ## 8. Commands
 
@@ -389,13 +393,13 @@ fps renders in about a minute on 12 processes.
 | `flight-hud channels` | 1 | every channel with unit, kind and stock source |
 | `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
 | `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
-| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N]` | 2 | short H.264 video over the synthetic background |
+| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--preset P]` | 2 | short H.264 video over the synthetic background |
 | `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
 | `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
 | `flight-hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | 5 | camera file, mask PNG, sync file, check frames |
 | `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
-| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb]` | 5 | finished MP4 with sound |
+| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--preset P]` | 5 | finished MP4 with sound |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.

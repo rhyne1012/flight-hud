@@ -108,18 +108,21 @@ def _init_worker(log, profiles, layout, size, sync_fields, paths) -> None:
 
 
 def _render_chunk(args) -> int:
-    k0, k1, path, crf, bitrate = args
+    k0, k1, path, crf, bitrate, preset = args
     flight, hud, sync, footage = (_worker[k] for k in ("flight", "hud", "sync", "footage"))
     w, h = _worker["size"]
     fps = footage.fps
     n = 0
-    with Encoder(path, w, h, footage.rate, crf=crf, bitrate=bitrate, threads=WORKER_THREADS) as enc:
-        for k, frame in frames_between(footage, k0, k1, width=w, threads=WORKER_THREADS):
+    with Encoder(path, w, h, footage.rate, crf, preset, bitrate, WORKER_THREADS, rgba=True) as enc:
+        # Each frame is decoded into one reused RGBA array, the HUD is drawn
+        # into it and the same array goes to the encoder: no copies.
+        for k, frame in frames_between(
+            footage, k0, k1, width=w, threads=WORKER_THREADS, rgba=True, reuse=True
+        ):
             if frame.shape[:2] != (h, w):
                 raise FfmpegError(f"decoded {frame.shape[1]}x{frame.shape[0]}, expected {w}x{h}")
-            state = flight.sample(float(sync.log_time(k / fps)))
-            rgba = hud.render(state, frame, flight=flight)
-            enc.write(np.ascontiguousarray(rgba[..., :3]))
+            hud.draw_over(frame, flight.sample(float(sync.log_time(k / fps))), flight)
+            enc.write(frame)
             n += 1
     return n
 
@@ -172,8 +175,11 @@ def render_video(
     audio: bool = True,
     jobs: int = 1,
     progress: Callable[[int, int], None] | None = None,
+    preset: str = "medium",
 ) -> int:
-    """Render log times t0..t1 of the footage with the HUD. Returns frames written."""
+    """Render log times t0..t1 of the footage with the HUD. Returns frames written.
+
+    ``preset`` is the x264 speed (``encode.PRESETS``)."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     k0, k1 = frame_range(footage, sync, t0, t1)
@@ -184,7 +190,7 @@ def render_video(
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".flight-hud-") as tmp:
         tmpd = Path(tmp)
         work = [
-            (int(a), int(b), str(tmpd / f"part{i:04d}.mp4"), plan.crf, plan.bitrate)
+            (int(a), int(b), str(tmpd / f"part{i:04d}.mp4"), plan.crf, plan.bitrate, preset)
             for i, (a, b) in enumerate(pairwise(edges))
             if b > a
         ]

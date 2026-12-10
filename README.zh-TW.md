@@ -109,7 +109,8 @@ uv run flight-hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml 
 `check` 會把 HUD 畫在幾張真實畫面上，確認結果對不對；`--offsets` 會挑滾轉最快的那一刻，
 並排顯示紀錄檔提早、延後一格和兩格的樣子。在同步檔裡加上 `manual_offset`，或用 `--offset`，
 可以蓋過自動找到的時間差。`render` 會保留聲音；輸出大小用 `--width` 和
-`--quality high|good|small` 指定，或用 `--size-mb` 指定檔案大小。
+`--quality high|good|small` 指定，或用 `--size-mb` 指定檔案大小；加
+`--preset veryfast` 編碼時間大約減半，畫面看起來一樣。
 
 `inspect` 會列出每個數值是從哪個 topic 讀來的、頻率多少、涵蓋多少時間，
 也會標出來自自訂韌體的紀錄檔。原生 PX4 沒有的 topic，可以用 `--profile`

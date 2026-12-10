@@ -168,7 +168,8 @@ def test_render_command(setup, calibration):
     r = runner.invoke(
         app,
         ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
-         "--from", str(t0), "--to", str(t0 + 2.0), "-o", str(out), "--jobs", "2"],
+         "--from", str(t0), "--to", str(t0 + 2.0), "-o", str(out), "--jobs", "2",
+         "--preset", "veryfast"],
     )  # fmt: skip
     assert r.exit_code == 0, r.output
     info = probe(out)
@@ -200,6 +201,16 @@ def test_render_keeps_the_sound(tmp_path, setup):
     info = probe(out)
     assert info.audio and info.frames == 30
     assert out.stat().st_size < 0.5e6 * 1.3
+
+
+def test_unknown_preset_is_refused(setup, calibration):
+    d, log, video, cam, sync = _files(setup, calibration)
+    r = runner.invoke(
+        app,
+        ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+         "-o", str(d / "x.mp4"), "--preset", "quick"],
+    )  # fmt: skip
+    assert r.exit_code != 0 and "veryfast" in r.output
 
 
 def test_output_plans():

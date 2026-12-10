@@ -23,8 +23,15 @@ def ffmpeg_path() -> str:
     return path
 
 
+# x264 presets, fastest first: faster ones encode sooner, but at the same
+# quality setting the file is a little larger or looks a little worse.
+PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast",
+           "medium", "slow", "slower", "veryslow")  # fmt: skip
+
+
 class Encoder:
-    """H.264 MP4 writer. Use as a context manager; frames are (H, W, 3) uint8 RGB."""
+    """H.264 MP4 writer. Use as a context manager; frames are (H, W, 3) uint8
+    RGB, or (H, W, 4) RGBA with ``rgba`` (the alpha channel is ignored)."""
 
     def __init__(
         self,
@@ -36,19 +43,22 @@ class Encoder:
         preset: str = "medium",
         bitrate: int | None = None,
         threads: int | None = None,
+        rgba: bool = False,
     ) -> None:
         """``crf`` sets constant quality; ``bitrate`` (bits/s) instead aims at a
         file size. ``threads`` limits the encoder's threads. ``fps`` may be exact
         (``Fraction(30000, 1001)``)."""
+        if preset not in PRESETS:
+            raise ValueError(f"unknown preset {preset!r}; choose from {', '.join(PRESETS)}")
         if width % 2 or height % 2:
             raise ValueError(f"H.264 needs an even frame size, got {width}x{height}")
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.shape = (height, width, 3)
+        self.shape = (height, width, 4 if rgba else 3)
         self.frames = 0
         cmd = [
             ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
+            "-f", "rawvideo", "-pix_fmt", "rgba" if rgba else "rgb24", "-s", f"{width}x{height}",
             "-r", str(Fraction(fps).limit_denominator(100_000)), "-i", "-",
             "-c:v", "libx264", "-preset", preset,
         ]  # fmt: skip
@@ -67,7 +77,7 @@ class Encoder:
             raise ValueError(f"frame must be uint8 {self.shape}, got {frame.dtype} {frame.shape}")
         assert self._proc.stdin is not None
         try:
-            self._proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+            self._proc.stdin.write(np.ascontiguousarray(frame).data)
         except BrokenPipeError:
             self._fail()
         self.frames += 1
