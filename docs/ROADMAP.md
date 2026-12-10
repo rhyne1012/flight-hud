@@ -3,16 +3,15 @@
 Each stage ends with something that can be run and checked. A stage is done
 when its acceptance points pass; do not start the next one before that.
 
-## Stage 0 — Project skeleton
+## Stage 0 — Project skeleton (done)
 
 - `pyproject.toml` (package `flight_hud`, console script `flight-hud`), `uv`
   lock file, `src/` layout, `ruff`, `pytest`, GitHub Actions running lint and
   tests on Linux
-- Bundled font (B612) with its licence file
 
 Accept: `uv run flight-hud --help` works; CI is green.
 
-## Stage 1 — Log core
+## Stage 1 — Log core (done)
 
 1. `source/ulog.py`: load a `.ulg` into raw topics with multi-instance support
 2. `channels/registry.py`: channel list with units, kinds, descriptions
@@ -34,6 +33,7 @@ Accept:
 
 ## Stage 2 — HUD drawing
 
+0. Bundled font (B612) with its licence file
 1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling
 2. `hud/projection.py`: pinhole projection
 3. `hud/background.py`: synthetic sky/ground palettes
@@ -96,5 +96,6 @@ check within one frame.
 
 - Meaning of the custom topic fields in the development log (`debug_array`,
   `debug_vect`, `my_angle_data`), needed for the user profile in stage 3
+- Where the airspeed, altitude and vertical speed commands are in the
+  development log (it has no `tecs_status`)
 - Default units (m/s and m proposed)
-- Which stock PX4 release lines the built-in profile must cover beyond 1.15

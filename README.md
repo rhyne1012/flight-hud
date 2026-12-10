@@ -4,7 +4,8 @@ HUD overlay for flight videos from PX4 ULog.
 
 [繁體中文](README.zh-TW.md)
 
-> **Status: design draft.** Nothing is implemented yet. See [docs/DESIGN.md](docs/DESIGN.md).
+> **Status: early development.** The log reader works; the HUD drawing is next.
+> See [docs/DESIGN.md](docs/DESIGN.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 `flight-hud` reads a PX4 `.ulg` flight log and an onboard video of the same
 flight, lines the two up in time, and draws an aviation-style head-up display
@@ -23,6 +24,22 @@ editor; it is meant to be operated by a person or an AI agent from a terminal.
 - Corner map with the flown track and the current position
 - Automatic time alignment between video and log
 - Output as a finished video or as a transparent layer for a video editor
+
+## Try it
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run flight-hud inspect flight.ulg            # what the log contains
+uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
+uv run flight-hud channels                      # every channel and its PX4 source
+```
+
+`inspect` lists each channel with the topic it was read from, its rate and
+coverage, and flags logs from custom firmware. Topics that stock PX4 does not
+define can be mapped with a profile file passed as `--profile`; see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#mapping-profiles).
 
 ## License
 

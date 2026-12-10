@@ -42,11 +42,13 @@ src/flight_hud/
   config.py              configuration models and loading (one TOML file)
   source/
     ulog.py              read .ulg into raw topics (pyulog)
+    px4_topics.txt       topic names of stock PX4 1.14-1.18 (generated)
     report.py            what the log contains: topics, rates, gaps, flavour
   channels/
     registry.py          the fixed list of channels: name, unit, kind
-    mapping.py           apply a mapping profile to raw topics
-    profiles/            built-in mapping profiles, one TOML per PX4 line
+    series.py            one channel's samples; interpolation by kind
+    mapping.py           profiles: load, validate, merge, apply to raw topics
+    profiles/px4.toml    the stock PX4 profile, fallbacks across 1.14-1.18
     derive.py            derived channels (Euler angles, load factor, track ...)
   timeline.py            FlightData, sampling into FlightState
   hud/
@@ -72,45 +74,76 @@ The registry is the contract between the log side and the HUD side.
 
 | Group | Channels |
 |---|---|
-| Attitude | `attitude.q` (quaternion), derived `roll`, `pitch`, `heading` (rad) |
-| Rates | `rate.p`, `rate.q`, `rate.r` (rad/s) |
+| Group | Channels |
+|---|---|
+| Attitude | `attitude.q` (quaternion), derived `roll`, `pitch`, `heading` (rad); `rate.p`, `rate.q`, `rate.r` (rad/s) |
 | Position | `lat`, `lon` (deg), `alt.amsl`, `alt.rel` (m) |
 | Velocity | `vel.n`, `vel.e`, `vel.d` (m/s), derived `groundspeed`, `track`, `vs`, `fpa` |
 | Air data | `airspeed.ias`, `airspeed.tas` (m/s), `aoa`, `aos` (rad, reserved) |
 | Load | `accel.x/y/z` (m/s²), derived `nz` (g) |
-| Commands | `cmd.roll`, `cmd.pitch`, `cmd.heading`, `cmd.airspeed`, `cmd.alt`, `cmd.vs`, `cmd.throttle` |
-| Actuation | `throttle`, `surface.*` |
-| Status | `mode` (text), `armed`, `vtol_state`, `landed` |
-| Energy | `battery.v`, `battery.a`, `battery.pct` |
-| Environment | `wind.n`, `wind.e` |
-| Time | `utc` |
+| Commands | `cmd.q` (quaternion), `cmd.roll`, `cmd.pitch`, `cmd.heading`, `cmd.airspeed`, `cmd.alt`, `cmd.vs` |
+| Actuation | `throttle` (0 to 1) |
+| Status | `mode` (enumerated, with labels), `armed`, `vtol_state`, `landed` |
+| Energy | `battery.v`, `battery.a`, `battery.remaining` (0 to 1) |
+| Environment | `wind.n`, `wind.e`, derived `wind.speed`, `wind.from` |
+| Time | `utc` (s since 1970) |
+
+`flight-hud channels` prints the full list with units and stock sources.
+Conventions: SI units, angles in radians, body axes forward-right-down, earth
+axes north-east-down, quaternions [w, x, y, z] from body to earth.
 
 Each channel has a kind that fixes how it is sampled between log points:
-`linear`, `angle` (wraps), `quaternion` (slerp), `step` (hold last, for modes).
+`linear`, `angle` (shortest way round, then wrapped to [-pi, pi) or
+[0, 2 pi)), `quaternion` (slerp), `step` (last value holds; flight mode).
+
+Samples are cleaned when a channel is built: times sorted, duplicates
+removed, non-finite values dropped. Between two samples further apart than
+max(0.25 s, 3 × the nominal interval) there is no value, so a stretch of NaN
+in the log (PX4 writes NaN for inactive setpoints) becomes a gap instead of
+being bridged. Values are never extrapolated beyond the first or last sample;
+step channels hold to the end of the log.
+
+Sample times use `timestamp_sample` when a topic has it, else `timestamp`.
+
+Channels named `user.*` are declared by a user profile (with unit and kind)
+and are carried through like registry channels.
 
 ### Mapping profiles
 
 A mapping profile says where each channel comes from in a log:
 
 ```toml
-# profiles/px4-1.15.toml (illustrative)
-[channel."airspeed.ias"]
-source = "airspeed_validated.indicated_airspeed_m_s"
+name = "my-airframe"
 
 [channel."cmd.airspeed"]
-source = ["tecs_status.true_airspeed_sp", "tecs_status.airspeed_sp"]  # first that exists
+source = [
+    "fixed_wing_longitudinal_setpoint.equivalent_airspeed",  # first that exists
+    "tecs_status.equivalent_airspeed_sp",
+]
 
 [channel.aoa]
 source = "debug_array.data[12]"     # user profile for a custom build
-scale = 0.0174533                   # deg -> rad
+scale = 0.017453292519943295        # deg -> rad
+
+[channel."user.vane_left"]
+source = "my_topic.vane[0]"
+unit = "deg"
+kind = "angle"
 ```
 
-- Built-in profiles cover stock PX4. A user profile is merged on top and is
-  the place for custom topics.
-- `source` may be a list of fallbacks. `scale`, `offset` and `instance` are
-  the only transforms; anything more complex belongs in `derive.py`.
+- One stock profile (`profiles/px4.toml`) covers PX4 1.14 to 1.18 through
+  fallback lists. User profiles (`--profile`, repeatable) are merged on top;
+  a user rule replaces the stock rule for the same channel.
+- Rule options: `source` (one or a list), `instance`, `scale`, `offset`,
+  `valid` (a field of the same topic; samples where it is 0 are dropped),
+  `zero_is_invalid`, `labels` (a `[labels.*]` table for step channels).
+  Anything more complex belongs in `derive.py`.
+- A derived channel is computed only when no rule mapped it, so a logged
+  value always wins.
+- Unknown keys and channel names are errors that name the problem.
 - The mapping result records, per channel: the source actually used, the
-  sample rate, and time coverage. `flight-hud inspect` prints this table.
+  sources tried, the sample rate, and time coverage. `flight-hud inspect`
+  prints this table.
 
 ### Log flavour
 
@@ -118,14 +151,17 @@ Logs written by firmware that is not stock PX4 (for example code generated
 from Simulink) can differ: topics missing, extra custom topics, different
 rates. The reader does not try to guess meanings. It:
 
-- detects and reports the flavour as `stock` or `custom` (unknown topics,
-  expected topics missing) in the inspect report,
+- reports the flavour as `custom` when the log has topics that no stock PX4
+  release 1.14 to 1.18 defines (list in `source/px4_topics.txt`, regenerated
+  by `scripts/update_px4_topics.py`), and lists debug topics, whose content
+  is firmware specific,
 - never fails on a missing topic,
 - relies on a user mapping profile for custom topics.
 
-The development log is of this kind: PX4 1.15 line on FMU-v6C, attitude at
-20 Hz, no `tecs_status`, and custom topics `debug_array`, `debug_vect`,
-`my_angle_data`. Their field meanings come from the user profile.
+The development log is of this kind: PX4 1.15.4 (dev) on FMU-v6C, attitude
+at 20 Hz, no `tecs_status`, the custom topic `my_angle_data`, and the debug
+topics `debug_array` and `debug_vect`. Their field meanings come from a user
+profile.
 
 ## 5. Timeline
 
@@ -148,9 +184,10 @@ Every element is a class with the same small interface:
 
 ```python
 class Element:
-    name: str                       # used in layout files
-    needs: tuple[str, ...]          # channels; missing -> element not drawn
-    optional: tuple[str, ...]       # channels that add detail when present
+    name: str  # used in layout files
+    needs: tuple[str, ...]  # channels; missing -> element not drawn
+    optional: tuple[str, ...]  # channels that add detail when present
+
     def draw(self, canvas, state, box, style, projection): ...
 ```
 
@@ -210,8 +247,9 @@ how readability and horizon alignment are checked before any video exists.
 
 | Command | Stage | Output |
 |---|---|---|
-| `flight-hud inspect LOG` | 1 | channel table: source, rate, coverage; flavour; warnings |
+| `flight-hud inspect LOG [--json]` | 1 | channel table: source, rate, coverage; flavour; warnings |
 | `flight-hud export LOG --channels ... ` | 1 | CSV of sampled channels, for checking against other tools |
+| `flight-hud channels` | 1 | every channel with unit, kind and stock source |
 | `flight-hud frame CONFIG --at T` | 2 | one PNG |
 | `flight-hud sheet CONFIG --times ...` | 2 | contact sheet PNG across times and backgrounds |
 | `flight-hud clip CONFIG --from T0 --to T1` | 2 | short HUD-only video over the synthetic background |
@@ -229,7 +267,7 @@ next, so their output must be complete and stable.
 | Log parsing | `pyulog` | reference parser from the PX4 project |
 | Arrays | `numpy` | |
 | Drawing | `skia-python` | anti-aliased vector drawing, text, clipping, fast on CPU |
-| Config | TOML + `pydantic` | readable errors that tell an agent what to fix |
+| Config | TOML (`tomllib`) + `pydantic` | readable errors that tell an agent what to fix |
 | CLI | `typer` | |
 | Video (later) | `ffmpeg` through pipes | |
 | Tests | `pytest`, image comparison with tolerance | |
@@ -242,7 +280,8 @@ needed, but no general abstraction layer is built up front.
 
 - Unit tests build `FlightData` from synthetic arrays; no log file needed.
 - The log reader is tested with a tiny `.ulg` written by a test helper
-  (ULog is a simple format), so the test suite carries no flight data.
+  (`tests/ulogwriter.py`, following the ULog file format), so the test suite
+  carries no flight data.
 - A local development log can be pointed to with `FLIGHT_HUD_DEV_ULOG`;
   tests that need it are skipped when it is unset.
 - Each element has reference images at fixed states; comparison allows a

@@ -1,0 +1,109 @@
+import csv
+import io
+import json
+
+import numpy as np
+import pytest
+from typer.testing import CliRunner
+
+from flight_hud.cli import app
+from tests.conftest import UTC0
+
+runner = CliRunner()
+
+
+def test_help_and_version():
+    assert runner.invoke(app, ["--help"]).exit_code == 0
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0 and "flight-hud" in result.output
+
+
+def test_inspect_text(flight_log):
+    result = runner.invoke(app, ["inspect", flight_log])
+    assert result.exit_code == 0, result.output
+    out = result.output
+    assert "PX4 1.15.4 (dev)" in out
+    assert "fixed wing" in out
+    assert "Flavour    custom: my_custom_topic" in out
+    assert "cmd.airspeed" in out and "tecs_status.equivalent_airspeed_sp" in out
+    assert "battery.v" in out and "missing" in out
+
+
+def test_inspect_json(flight_log):
+    result = runner.invoke(app, ["inspect", flight_log, "--json"])
+    assert result.exit_code == 0
+    report = json.loads(result.output)
+    assert report["flavour"] == {
+        "kind": "custom",
+        "unknown_topics": ["my_custom_topic"],
+        "debug_topics": [],
+    }
+    channels = {c["name"]: c for c in report["channels"]}
+    assert channels["roll"]["status"] == "derived"
+    assert channels["roll"]["rate_hz"] == pytest.approx(20.0)
+    assert channels["aoa"]["status"] == "unmapped"
+    assert report["start_utc"].startswith("2026-05-28T")  # UTC0
+    assert not any("core HUD channels without data" in w for w in report["warnings"])
+
+
+def test_export(flight_log, tmp_path):
+    out = tmp_path / "out.csv"
+    result = runner.invoke(
+        app,
+        [
+            "export",
+            flight_log,
+            "--channels",
+            "roll,mode,utc,attitude.q",
+            "--rate",
+            "10",
+            "--start",
+            "1",
+            "--end",
+            "2",
+            "--degrees",
+            "-o",
+            str(out),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    rows = list(csv.reader(io.StringIO(out.read_text())))
+    assert rows[0] == [
+        "time_s",
+        "roll [deg]",
+        "mode",
+        "mode.label",
+        "utc [s]",
+        "attitude.q[0]",
+        "attitude.q[1]",
+        "attitude.q[2]",
+        "attitude.q[3]",
+    ]
+    assert len(rows) == 12
+    first = rows[1]
+    assert float(first[0]) == pytest.approx(1.0)
+    assert float(first[1]) == pytest.approx(np.degrees(0.5 * np.sin(0.5)), abs=0.2)
+    assert first[3] == "MANUAL"
+    assert float(first[4]) == pytest.approx(UTC0 + 1.0, abs=1e-3)
+
+
+def test_export_unknown_channel(flight_log):
+    result = runner.invoke(app, ["export", flight_log, "--channels", "rol"])
+    assert result.exit_code == 2
+    assert "unknown channel(s): rol" in result.output
+
+
+def test_errors_exit_2(tmp_path, flight_log):
+    assert runner.invoke(app, ["inspect", str(tmp_path / "missing.ulg")]).exit_code == 2
+    bad = tmp_path / "bad.toml"
+    bad.write_text('name = "x"\n[channel.nope]\nsource = "a.b"\n')
+    result = runner.invoke(app, ["inspect", flight_log, "--profile", str(bad)])
+    assert result.exit_code == 2
+    assert "unknown channel 'nope'" in result.output
+
+
+def test_channels_command():
+    result = runner.invoke(app, ["channels"])
+    assert result.exit_code == 0
+    assert "vehicle_attitude.q" in result.output
+    assert "(reserved: user profile)" in result.output

@@ -1,0 +1,194 @@
+# Stock PX4 mapping profile, releases 1.14 to 1.18.
+#
+# A list of sources is tried in order; the first topic and field present in
+# the log is used. Channels not listed here are either derived from other
+# channels (see channels/derive.py) or reserved for user profiles.
+
+name = "px4"
+description = "Stock PX4 topics, releases 1.14 to 1.18"
+
+# --- Attitude --------------------------------------------------------------
+
+[channel."attitude.q"]
+source = "vehicle_attitude.q"
+
+[channel."rate.p"]
+source = "vehicle_angular_velocity.xyz[0]"
+
+[channel."rate.q"]
+source = "vehicle_angular_velocity.xyz[1]"
+
+[channel."rate.r"]
+source = "vehicle_angular_velocity.xyz[2]"
+
+# --- Position --------------------------------------------------------------
+
+[channel.lat]
+source = "vehicle_global_position.lat"
+
+[channel.lon]
+source = "vehicle_global_position.lon"
+
+[channel."alt.amsl"]
+source = "vehicle_global_position.alt"
+
+[channel."alt.rel"]
+source = "vehicle_local_position.z"
+scale = -1.0
+valid = "z_valid"
+
+# --- Velocity --------------------------------------------------------------
+
+[channel."vel.n"]
+source = "vehicle_local_position.vx"
+valid = "v_xy_valid"
+
+[channel."vel.e"]
+source = "vehicle_local_position.vy"
+valid = "v_xy_valid"
+
+[channel."vel.d"]
+source = "vehicle_local_position.vz"
+valid = "v_z_valid"
+
+# --- Air data --------------------------------------------------------------
+
+[channel."airspeed.ias"]
+source = "airspeed_validated.indicated_airspeed_m_s"
+
+[channel."airspeed.tas"]
+source = "airspeed_validated.true_airspeed_m_s"
+
+# --- Load ------------------------------------------------------------------
+
+[channel."accel.x"]
+source = "vehicle_acceleration.xyz[0]"
+
+[channel."accel.y"]
+source = "vehicle_acceleration.xyz[1]"
+
+[channel."accel.z"]
+source = "vehicle_acceleration.xyz[2]"
+
+# --- Commands --------------------------------------------------------------
+
+[channel."cmd.q"]
+source = "vehicle_attitude_setpoint.q_d"
+
+# roll_body, pitch_body and yaw_body exist up to 1.15; later releases have
+# only q_d, from which cmd.roll, cmd.pitch and cmd.heading are derived.
+[channel."cmd.roll"]
+source = "vehicle_attitude_setpoint.roll_body"
+
+[channel."cmd.pitch"]
+source = "vehicle_attitude_setpoint.pitch_body"
+
+[channel."cmd.heading"]
+source = "vehicle_attitude_setpoint.yaw_body"
+
+[channel."cmd.airspeed"]
+source = [
+    "fixed_wing_longitudinal_setpoint.equivalent_airspeed",  # 1.17+
+    "tecs_status.equivalent_airspeed_sp",
+]
+
+[channel."cmd.alt"]
+source = [
+    "fixed_wing_longitudinal_setpoint.altitude",  # 1.17+
+    "tecs_status.altitude_sp",
+]
+
+[channel."cmd.vs"]
+source = [
+    "fixed_wing_longitudinal_setpoint.height_rate",  # 1.17+
+    "tecs_status.height_rate_setpoint",
+]
+
+# --- Actuation -------------------------------------------------------------
+
+# Forward thrust of a fixed-wing vehicle (body x).
+[channel.throttle]
+source = "vehicle_thrust_setpoint.xyz[0]"
+
+# --- Status ----------------------------------------------------------------
+
+[channel.mode]
+source = "vehicle_status.nav_state"
+labels = "nav_state"
+
+[channel.armed]
+source = ["actuator_armed.armed", "vehicle_control_mode.flag_armed"]
+
+[channel.vtol_state]
+source = "vtol_vehicle_status.vehicle_vtol_state"
+labels = "vtol_state"
+
+[channel.landed]
+source = "vehicle_land_detected.landed"
+
+# --- Energy ----------------------------------------------------------------
+
+[channel."battery.v"]
+source = "battery_status.voltage_v"
+
+[channel."battery.a"]
+source = "battery_status.current_a"
+
+[channel."battery.remaining"]
+source = "battery_status.remaining"
+
+# --- Environment -----------------------------------------------------------
+
+[channel."wind.n"]
+source = ["wind.windspeed_north", "estimator_wind.windspeed_north"]
+
+[channel."wind.e"]
+source = ["wind.windspeed_east", "estimator_wind.windspeed_east"]
+
+# --- Time ------------------------------------------------------------------
+
+[channel.utc]
+source = ["vehicle_gps_position.time_utc_usec", "sensor_gps.time_utc_usec"]
+scale = 1e-6
+zero_is_invalid = true
+
+# --- Labels ----------------------------------------------------------------
+
+# vehicle_status.nav_state; names as in 1.18, short for the HUD annunciator.
+[labels.nav_state]
+0 = "MANUAL"
+1 = "ALTCTL"
+2 = "POSCTL"
+3 = "MISSION"
+4 = "HOLD"
+5 = "RTL"
+6 = "POSCTL SLOW"
+7 = "GUIDED COURSE"
+8 = "ALT CRUISE"
+10 = "ACRO"
+12 = "DESCEND"
+13 = "TERMINATION"
+14 = "OFFBOARD"
+15 = "STAB"
+17 = "TAKEOFF"
+18 = "LAND"
+19 = "FOLLOW"
+20 = "PRECLAND"
+21 = "ORBIT"
+22 = "VTOL TAKEOFF"
+23 = "EXTERNAL 1"
+24 = "EXTERNAL 2"
+25 = "EXTERNAL 3"
+26 = "EXTERNAL 4"
+27 = "EXTERNAL 5"
+28 = "EXTERNAL 6"
+29 = "EXTERNAL 7"
+30 = "EXTERNAL 8"
+
+# vtol_vehicle_status.vehicle_vtol_state
+[labels.vtol_state]
+0 = "UNDEFINED"
+1 = "TRANSITION TO FW"
+2 = "TRANSITION TO MC"
+3 = "MC"
+4 = "FW"

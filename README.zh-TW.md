@@ -4,7 +4,8 @@
 
 [English](README.md)
 
-> **狀態：設計草案。** 目前還沒有任何功能。請看 [docs/DESIGN.md](docs/DESIGN.md)（英文）。
+> **狀態：開發初期。** 紀錄檔讀取已經完成，下一步是畫 HUD。
+> 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。
 
 `flight-hud` 讀取 PX4 的 `.ulg` 飛行紀錄檔和同一次飛行的機上影片，把兩者的時間對齊，
 再把航空儀表樣式的抬頭顯示器畫在影片上：對齊地平線的俯仰梯、速度帶、高度帶、航向、
@@ -21,6 +22,22 @@
 - 角落地圖：飛過的航跡和目前位置
 - 影片和紀錄檔的時間自動對齊
 - 輸出成完成的影片，或透明圖層（給剪輯軟體用）
+
+## 試用
+
+需要先安裝 [uv](https://docs.astral.sh/uv/)。
+
+```bash
+uv sync
+uv run flight-hud inspect flight.ulg            # 紀錄檔裡有什麼
+uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
+uv run flight-hud channels                      # 所有數值和它們在 PX4 裡的來源
+```
+
+`inspect` 會列出每個數值是從哪個 topic 讀來的、頻率多少、涵蓋多少時間，
+也會標出來自自訂韌體的紀錄檔。原生 PX4 沒有的 topic，可以用 `--profile`
+指定一份對照檔來對應；寫法請看
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#mapping-profiles)（英文）。
 
 ## 授權
 

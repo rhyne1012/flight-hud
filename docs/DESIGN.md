@@ -43,8 +43,8 @@ Out of scope for the first version:
 | UTC time | `vehicle_gps_position` |
 
 A missing topic hides its HUD item; it never stops the run. Topic names vary
-between PX4 versions, so each item has a list of fallbacks. **OPEN**: which PX4
-versions to support.
+between PX4 versions, so each item has a list of fallbacks. Supported: PX4 1.14
+to 1.18.
 
 ## 4. HUD layout
 
@@ -163,5 +163,4 @@ flight-hud render   config.yaml                # full video
 
 ## 10. Open questions
 
-- Supported PX4 versions beyond the 1.15 line
 - Tile source presets
