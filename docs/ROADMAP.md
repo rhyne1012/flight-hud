@@ -142,6 +142,9 @@ check within one frame.
 
 ## Stage 6 — Public release
 
+The repository is public since 2026-12-11, at version 0.1.0. Still open:
+the sample log and footage, and the items below not marked done.
+
 - Publishable sample log and footage, example configurations
 - README demo from real footage — done in 0.1.0: the user agreed to show the
   development flight's 210–240 s segment (the stage 3 acceptance clip) with
