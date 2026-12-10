@@ -391,7 +391,7 @@ fps renders in about a minute on 12 processes.
 | `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
 | `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
 | `flight-hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | 5 | camera file, mask PNG, sync file, check frames |
-| `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA]` | 5 | sync file; prints offset, drift and how sure it is |
+| `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
 | `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb]` | 5 | finished MP4 with sound |
 

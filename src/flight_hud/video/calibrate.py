@@ -306,6 +306,29 @@ def horizon_errors(track: Track, sync: Sync, expected: Expected) -> np.ndarray:
     return np.degrees(np.arccos(cos))
 
 
+@dataclass
+class FirstAlignment:
+    camera: Camera  # the guessed lens, mounted straight
+    border: np.ndarray  # (h, w) bool, outside the picture
+    track: Track
+    sync: Sync
+
+
+def first_alignment(
+    proxy: Footage, flight: FlightData, lens: str = "fisheye", step: int = 1, jobs: int = 1
+) -> FirstAlignment:
+    """Align footage and log without a calibrated camera: a guessed lens of
+    the given model, the picture's dark border masked, the bank alone."""
+    if lens not in ("fisheye", "pinhole"):
+        raise ValueError("the lens must be fisheye or pinhole")
+    w, h = proxy.size
+    cam = CameraConfig(lens=lens, hfov=180.0 if lens == "fisheye" else 100.0).camera(w, h)
+    sample = np.stack([f for _, f in footage_frames(proxy, step=max(1, round(proxy.fps * 5)))])
+    border = border_mask(sample)
+    track = scan(proxy, cam, ~border, step=step, jobs=jobs)
+    return FirstAlignment(cam, border, track, align(track, flight))
+
+
 def calibrate(
     footage: Footage,
     flight: FlightData,
@@ -319,15 +342,11 @@ def calibrate(
     say("making the analysis copy of the footage (once per file)")
     proxy = proxy_footage(footage)
     w, h = proxy.size
-    guess = CameraConfig(lens=lens, hfov=180.0 if lens == "fisheye" else 100.0)
-    guess_cam = guess.camera(w, h)
+    coarse_step = max(1, round(proxy.fps / 5))  # about 5 frames a second
 
     say("finding the horizon with a guessed lens")
-    coarse_step = max(1, round(proxy.fps / 5))  # about 5 frames a second
-    sample = np.stack([f for _, f in footage_frames(proxy, step=max(1, round(proxy.fps * 5)))])
-    border = border_mask(sample)
-    track0 = scan(proxy, guess_cam, ~border, step=coarse_step, jobs=jobs)
-    sync0 = align(track0, flight)
+    first = first_alignment(proxy, flight, lens, coarse_step, jobs)
+    guess_cam, border, track0, sync0 = first.camera, first.border, first.track, first.sync
     say(f"first alignment: log time = footage time {sync0.offset:+.3f} s "
         f"(correlation {sync0.correlation:.3f})")  # fmt: skip
     if sync0.correlation < 0.5:

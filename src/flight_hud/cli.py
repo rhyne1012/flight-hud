@@ -62,12 +62,16 @@ def _size(text: str) -> tuple[int, int]:
     return w, h
 
 
-def _layout(path: Path | None, units: str | None):
+def _layout(path: Path | None, units: str | None, camera: Path | None = None):
+    """The layout, with ``--units`` and the lens and mounting of a camera file."""
     layout = load_layout(path)
     if units is not None:
         names = [u.strip() for u in units.split(",") if u.strip()]
         check_unit_sets(names)
         layout = layout.model_copy(update={"units": names})
+    cam_file = _camera_file(camera)
+    if cam_file is not None:
+        layout = layout.model_copy(update={"camera": cam_file.camera})
     return layout
 
 
@@ -346,6 +350,7 @@ CameraOpt = Annotated[
     Path | None,
     typer.Option("--camera", "-c", help="Camera file from `flight-hud calibrate`."),
 ]
+LensOpt = Annotated[str, typer.Option(help="Lens model: fisheye or pinhole.")]
 JobsOpt = Annotated[
     int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
 ]
@@ -391,12 +396,14 @@ def sync(
     out: Annotated[Path, typer.Option("--out", "-o", help="Sync file (TOML) to write.")],
     profile: ProfileOpt = None,
     camera: CameraOpt = None,
+    lens: LensOpt = "fisheye",
     jobs: JobsOpt = None,
 ) -> None:
-    """Find the time offset between footage and log from the horizon in the picture."""
-    from flight_hud.hud.layout import CameraConfig
-    from flight_hud.video.calibrate import border_mask
-    from flight_hud.video.decode import footage_frames
+    """Find the time offset between footage and log from the horizon in the picture.
+
+    Without --camera the lens is guessed (--lens) and only the bank is used.
+    """
+    from flight_hud.video.calibrate import first_alignment
     from flight_hud.video.probe import Footage
     from flight_hud.video.proxy import proxy_footage
     from flight_hud.video.sync import SyncError, align, save_sync, scan
@@ -408,17 +415,15 @@ def sync(
             _say("making the analysis copy of the footage (once per file)")
             proxy = proxy_footage(footage)
             w, h = proxy.size
+            step = max(1, round(proxy.fps / 10))  # about 10 frames a second
             cam_file = _camera_file(camera)
+            _say("finding the horizon")
             if cam_file is not None:
                 cam = cam_file.camera.camera(w, h)
-                valid = cam_file.valid_at(w, h)
+                track = scan(proxy, cam, cam_file.valid_at(w, h), step=step, jobs=_jobs(jobs))
+                result = align(track, flight, camera=cam)
             else:
-                cam = CameraConfig(lens="fisheye", hfov=180.0).camera(w, h)
-                step = max(1, round(proxy.fps * 5))
-                valid = ~border_mask(np.stack([f for _, f in footage_frames(proxy, step=step)]))
-            _say("finding the horizon")
-            track = scan(proxy, cam, valid, step=max(1, round(proxy.fps / 10)), jobs=_jobs(jobs))
-            result = align(track, flight, camera=cam if cam_file is not None else None)
+                result = first_alignment(proxy, flight, lens, step, _jobs(jobs)).sync
         except SyncError as e:
             raise ValueError(str(e)) from None
         result.files = [v.name for v in videos]
@@ -451,7 +456,7 @@ def calibrate(
         Path | None,
         typer.Option("--sync", help="Sync file to write (default: sync.toml beside --out)."),
     ] = None,
-    lens: Annotated[str, typer.Option(help="Lens model: fisheye or pinhole.")] = "fisheye",
+    lens: LensOpt = "fisheye",
     layout: LayoutOpt = None,
     jobs: JobsOpt = None,
 ) -> None:
@@ -529,10 +534,7 @@ def check(
         flight = load_flight(log, profile or [])
         footage = Footage(videos)
         s = _sync_for(videos, sync_path, offset)
-        lay = _layout(layout, units)
-        cam_file = _camera_file(camera)
-        if cam_file is not None:
-            lay = lay.model_copy(update={"camera": cam_file.camera})
+        lay = _layout(layout, units, camera)
         if offsets:
             minimal = lay.model_copy(
                 update={"element": [e for e in lay.element if e.type == "pitch_ladder"]}
@@ -586,10 +588,7 @@ def render(
         flight = load_flight(log, profile or [])
         footage = Footage(videos)
         s = _sync_for(videos, sync_path, offset)
-        lay = _layout(layout, units)
-        cam_file = _camera_file(camera)
-        if cam_file is not None:
-            lay = lay.model_copy(update={"camera": cam_file.camera})
+        lay = _layout(layout, units, camera)
         a, b = overlap(footage, flight, s)
         t0 = a if start is None else start
         t1 = b if end is None else end
