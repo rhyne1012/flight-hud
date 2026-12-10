@@ -223,7 +223,9 @@ flight-hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o h
 - Documentation is in English. Only the README has a Traditional Chinese
   translation (`README.zh-TW.md`).
 - Development footage and logs are not committed. Tests use synthetic data
-  until publishable samples are added.
+  until publishable samples are added. The one exception is the README demo
+  approved by the user: a still from the development flight's log 210–240 s
+  in the repository and that 30 s clip attached to the release.
 - No code is copied from other overlay tools.
 - Every HUD element is selectable from the layout, listed with all its
   options by `flight-hud elements`, and new ones can be added as extensions

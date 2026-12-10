@@ -14,7 +14,13 @@
 
 它是用設定檔操作的指令工具，沒有圖形編輯介面，由人或 AI 在終端機裡操作。
 
+[![真實飛行：HUD 疊在機上影片，向左壓坡度](docs/images/real-flight.jpg)](https://github.com/rhyne1012/flight-hud/releases/download/v0.1.0/flight-hud-demo-210-240s.mp4)
+
+*真實飛行：HUD 疊在機上的魚眼影片上，向左壓 34° 坡度。點圖片可以看 30 秒的影片（紀錄檔 210–240 秒，有聲音）。*
+
 ![35° 轉彎中的 HUD，下方是滾轉和俯仰的命令對實際響應圖](docs/images/demo.jpg)
+
+*同樣的版面，用模擬的飛行資料畫在合成背景上。*
 
 ## 畫面上有什麼
 
@@ -32,7 +38,7 @@
 
 ![同一個畫面疊在四種合成背景上](docs/images/backgrounds.jpg)
 
-這裡的圖都是用模擬的飛行資料畫在合成背景上（`scripts/make_demo.py`）。
+除了第一張，這裡的圖都是用模擬的飛行資料畫在合成背景上（`scripts/make_demo.py`）。
 
 ## 功能
 
@@ -74,7 +80,7 @@ uv run flight-hud tiles flight.ulg -l my-map.toml   # 先下載一次地圖圖�
 
 ![map 版面，以及地圖的三種選項](docs/images/map.jpg)
 
-*模擬飛行用 `--layout map` 畫出的畫面，下面是地圖的三種選項。只畫航跡：這個 repository 裡的圖都不會出現真實地點。*
+*模擬飛行用 `--layout map` 畫出的畫面，下面是地圖的三種選項。只畫航跡：這個 repository 裡的圖都不會出現真實飛行的地圖或座標。*
 
 每個元件和選項都可以在版面設定檔裡選；也可以用一個 Python 檔加入新的元件，不用改 `flight-hud` 本身。
 請看 [`examples/`](examples/) 和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 “Adding an element”（英文）。

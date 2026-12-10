@@ -17,7 +17,14 @@ commanded-versus-actual markers, and a corner map.
 It is a command-line tool driven by a configuration file. It has no graphical
 editor; it is meant to be operated by a person or an AI agent from a terminal.
 
+[![The HUD over the onboard video of a real flight, in a left bank](docs/images/real-flight.jpg)](https://github.com/rhyne1012/flight-hud/releases/download/v0.1.0/flight-hud-demo-210-240s.mp4)
+
+*A real flight: the HUD over the onboard fisheye video, banked 34° to the left.
+Click the picture for the 30 s clip (log 210–240 s, with sound).*
+
 ![HUD in a 35° turn, with a chart of commanded against actual roll and pitch](docs/images/demo.jpg)
+
+*The same layout on the simulated flight over a synthetic background.*
 
 ## What is on the screen
 
@@ -38,8 +45,8 @@ bright sky, cloud, fields and dusk alike:
 
 ![The same frame over four synthetic backgrounds](docs/images/backgrounds.jpg)
 
-All images here are drawn from a simulated flight over a synthetic background
-(`scripts/make_demo.py`).
+Apart from the first picture, the images here are drawn from a simulated
+flight over a synthetic background (`scripts/make_demo.py`).
 
 ## Features
 
@@ -88,7 +95,8 @@ The terms of each source are in [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md).
 ![The map layout, and three map options](docs/images/map.jpg)
 
 *The simulated flight with `--layout map`, and below three of the map's
-options. Track only: images in this repository never show a real place.*
+options. Track only: no image in this repository shows a real flight's
+map or coordinates.*
 
 Every element and option can be chosen in a layout file, and new elements can
 be added from a Python file without changing `flight-hud`; see

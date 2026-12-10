@@ -6,8 +6,12 @@
   only translation is `README.zh-TW.md`; update it when `README.md` changes.
 - Never commit flight logs, footage, map tiles or anything derived from them
   that shows real positions. Tests use synthetic data. Images in the
-  repository (README, docs) are illustrations from the simulated flight and
-  never show a real place: maps in them are track only.
+  repository (README, docs) are illustrations from the simulated flight:
+  maps in them are track only. The one exception, approved by the user on
+  2026-12-11, is the README demo from the development flight's log 210–240 s
+  (HUD over the onboard video, no map, no coordinates): one still in
+  `docs/images/real-flight.jpg` and the clip attached to the GitHub release.
+  Nothing else from the real footage, and never the whole flight.
 - Use this project's own environment (`uv sync`, `uv run ...`). Do not borrow
   another project's environment.
 - Regenerable working files (inputs copied for development, caches, renders)
