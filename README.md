@@ -80,6 +80,11 @@ gives them a source.
 downloads the tiles for that flight once; rendering never uses the network.
 The terms of each source are in [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md).
 
+![The map layout, and three map options](docs/images/map.jpg)
+
+*The simulated flight with `--layout map`, and below three of the map's
+options. Track only: images in this repository never show a real place.*
+
 Every element and option can be chosen in a layout file, and new elements can
 be added from a Python file without changing `flight-hud`; see
 [`examples/`](examples/) and "Adding an element" in

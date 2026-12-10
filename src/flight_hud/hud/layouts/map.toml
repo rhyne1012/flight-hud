@@ -110,7 +110,7 @@ align = "right"
 
 [[element]]
 type = "map"
-box = [0.775, 0.035, 0.97, 0.225]
+box = [0.775, 0.03, 0.97, 0.2]
 # background = "none"         # or a preset (flight-hud tiles --sources) or a source table
 # orientation = "north_up"    # north_up, track_up or heading_up
 # range = 1000.0              # metres across the map, centred on the aircraft

@@ -22,7 +22,7 @@ import skia
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from flight_hud.hud.layout import Layout, load_layout  # noqa: E402
+from flight_hud.hud.layout import ElementConfig, Layout, load_layout  # noqa: E402
 from flight_hud.hud.projection import earth_direction  # noqa: E402
 from flight_hud.hud.renderer import Hud  # noqa: E402
 from flight_hud.hud.style import load_typeface  # noqa: E402
@@ -253,6 +253,49 @@ def layout_sheet(flight, t: float) -> np.ndarray:
     return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)
 
 
+def map_sheet(flight, t: float) -> np.ndarray:
+    """The ``map`` layout, then three map options side by side, captioned.
+
+    Track only, no map tiles: the README never shows a real place.
+    """
+    variants = [
+        ("north up, whole flight (default)", {}),
+        ('heading up, range = 600 m, circle', {
+            "orientation": "heading_up", "range": 600.0, "shape": "circle"}),
+        ("track up, range = 400 m, ahead = true", {
+            "orientation": "track_up", "range": 400.0, "ahead": True}),
+    ]  # fmt: skip
+    full_w, full_h, cell, caption, gap = 1920, 1080, 630, 40, 5
+    width = full_w
+    height = full_h + gap + caption + cell
+    surface = skia.Surface(width, height)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.ColorSetRGB(24, 24, 24))
+    font = skia.Font(load_typeface("B612-Bold.ttf"), 26)
+    text = skia.Paint(Color=skia.ColorSetRGB(230, 230, 230), AntiAlias=True)
+    state = flight.sample(t)
+    frame = Hud(load_layout("map"), full_w, full_h).render(state, "clear", flight=flight)
+    canvas.drawImage(to_image(frame), 0, 0)
+    # Each panel is drawn as part of a big frame in which the map has its size
+    # in the `map` layout (17 % of the height), so lines and text keep the
+    # proportions they have on a real frame; then the map is cut out.
+    base = load_layout()
+    side = cell - 40
+    big = round(side / 0.17)
+    frac = side / big
+    for i, (label, options) in enumerate(variants):
+        element = ElementConfig.model_validate(
+            {"type": "map", "box": [0.0, 0.0, frac, frac], **options}
+        )
+        layout = base.model_copy(update={"element": [element]})
+        img = Hud(layout, big, big).render(state, None, flight=flight)[: side + 4, : side + 4]
+        x = i * (cell + gap)
+        y = full_h + gap
+        canvas.drawImage(to_image(np.ascontiguousarray(img)), x + 18, y + caption + 18)
+        canvas.drawString(label, x + 8, y + caption * 0.75, font, text)
+    return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--log-dir", type=Path, default=os.environ.get("FLIGHT_HUD_DATA"))
@@ -278,6 +321,7 @@ def main() -> None:
 
     save_jpeg(anatomy(flight, 16.1), OUT / "anatomy.jpg", 1800)
     save_jpeg(layout_sheet(flight, 15.0), OUT / "layouts.jpg", 1600)
+    save_jpeg(map_sheet(flight, 40.0), OUT / "map.jpg", 1600)
 
 
 if __name__ == "__main__":

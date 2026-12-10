@@ -261,7 +261,10 @@ class MovingMap(Element):
             self._north(f, theta)
         credit = self._attribution(f) if self.source is not None else 0.0
         if o.scale_bar:
-            self._scale_bar(f, p, credit)
+            if o.shape == "circle":  # centred in the lower part of the circle
+                self._scale_bar(f, p, y=c[1] + 0.6 * radius, centre=c[0])
+            else:
+                self._scale_bar(f, p, y=y1 - credit - s.px(12))
 
     def _attribution(self, f: Frame) -> float:
         """The source's required credit, wrapped to the map's width; returns its height."""
@@ -290,21 +293,22 @@ class MovingMap(Element):
         s, pen = f.style, f.pen
         _, y0, x1, _ = self.box
         a = s.px(11)
-        c = (x1 - 1.8 * a, y0 + 2.2 * a)
+        c = (x1 - 2.8 * a, y0 + 2.8 * a)  # arrow and "N" stay inside at any angle
         arrow = np.array([(0, -a), (0.45 * a, 0.5 * a), (0, 0.15 * a), (-0.45 * a, 0.5 * a)]) + c
         pen.shape(rotate(arrow, theta, c), fill=s.primary)
         tip = rotate(np.array([[c[0], c[1] - 1.75 * a]]), theta, c)[0]
         pen.text(tip[0], tip[1], "N", s.px(15), align="center")
 
-    def _scale_bar(self, f: Frame, p: _Plan, above: float = 0.0) -> None:
+    def _scale_bar(self, f: Frame, p: _Plan, y: float, centre: float | None = None) -> None:
+        """A distance bar on the line ``y``: at the left, or centred on ``centre``."""
         s, pen = f.style, f.pen
-        x0, _, x1, y1 = self.box
-        y1 -= above
+        x0, _, x1, _ = self.box
         metres_per_px = geo.metres_per_pixel(p.lat, WORLD_ZOOM) / p.scale
         target = 0.3 * (x1 - x0) * metres_per_px
         length = _nice(target)
         px = length / metres_per_px
-        bx, by = x0 + s.px(10), y1 - s.px(12)
+        bx = x0 + s.px(10) if centre is None else centre - px / 2
+        by = y
         tick = s.px(5)
         pen.polyline(
             [(bx, by - tick), (bx, by), (bx + px, by), (bx + px, by - tick)], s.primary, s.thin

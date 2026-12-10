@@ -69,6 +69,10 @@ uv run flight-hud tiles flight.ulg -l my-map.toml   # 先下載一次地圖圖�
 
 `--layout map` 會在角落加上這趟飛行的地圖。要在航跡下面放地圖時，在版面設定檔裡設定 `background`（內建的來源用 `flight-hud tiles --sources` 列出），再用 `flight-hud tiles` 為這趟飛行下載一次圖磚；之後繪製都不用網路。各來源的使用條款整理在 [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md)（英文）。
 
+![map 版面，以及地圖的三種選項](docs/images/map.jpg)
+
+*模擬飛行用 `--layout map` 畫出的畫面，下面是地圖的三種選項。只畫航跡：這個 repository 裡的圖都不會出現真實地點。*
+
 每個元件和選項都可以在版面設定檔裡選；也可以用一個 Python 檔加入新的元件，不用改 `flight-hud` 本身。
 請看 [`examples/`](examples/) 和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 “Adding an element”（英文）。
 

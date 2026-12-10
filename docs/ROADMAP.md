@@ -79,7 +79,7 @@ Accept: a clip of a manoeuvre shows command and response moving separately
 and legibly. — accepted by the user on the development log, 210–240 s (STAB,
 roll commands to ±35°, pitch to ±30°, `command-chart` layout).
 
-## Stage 4 — Map
+## Stage 4 — Map (done)
 
 - Tile sources as presets with attribution; download for the flight bounding
   box into the cache; offline afterwards — done: `flight-hud tiles`,
@@ -92,10 +92,13 @@ roll commands to ±35°, pitch to ±30°, `command-chart` layout).
   [MAP_SOURCES.md](MAP_SOURCES.md) (OpenStreetMap's tile servers forbid
   downloading ahead, so they are not a preset)
 - README image with the map (the user asked for one): the simulated flight's
-  track, never a real one, with the tile source's attribution in the image
+  track, never a real one — done (`docs/images/map.jpg`), track only: the
+  user wants no real place on GitHub, only illustrations
 
 Accept: the map element renders from cache with the network disabled. —
-covered by `tests/test_map.py`; still to be seen with real tiles.
+accepted by the user: `tests/test_map.py`, and both presets rendered for the
+development flight from real tiles on the development machine (images kept
+there, not in the repository).
 
 ## Stage 5 — Video
 

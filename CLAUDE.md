@@ -5,7 +5,9 @@
 - All documentation, code comments and commit messages are in English. The
   only translation is `README.zh-TW.md`; update it when `README.md` changes.
 - Never commit flight logs, footage, map tiles or anything derived from them
-  that shows real positions. Tests use synthetic data.
+  that shows real positions. Tests use synthetic data. Images in the
+  repository (README, docs) are illustrations from the simulated flight and
+  never show a real place: maps in them are track only.
 - Use this project's own environment (`uv sync`, `uv run ...`). Do not borrow
   another project's environment.
 - Regenerable working files (inputs copied for development, caches, renders)
