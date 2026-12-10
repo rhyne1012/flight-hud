@@ -9,8 +9,10 @@ Status: stages 0 to 5 built. Read together with [DESIGN.md](DESIGN.md)
    and testable without any video. Video is only the last stage that puts
    pixels behind the HUD.
 2. **The HUD never reads a log.** Elements draw from a `FlightState`, a plain
-   snapshot of named values at one instant. Where the values came from is not
-   their concern.
+   snapshot of named values at one instant; elements that show history (strip
+   chart, map track, trend arrows) also read channels from `FlightData`.
+   Both are channels, independent of the log format; no element touches the
+   log source.
 3. **Nothing is mandatory.** A missing value hides the element that needs it.
    A layout lists only what the user wants on screen.
 4. **Operable by an agent.** Every step is a command with text or image
@@ -181,9 +183,9 @@ profile.
   its own timestamps. No global resampling at load time.
 - `FlightData.sample(t) -> FlightState`: interpolates each channel by its
   kind. A channel with no data within a configurable gap of `t` is `None`.
-- `FlightState` also carries short histories where an element needs a trend
-  (speed trend arrow, vertical speed), provided by the timeline, not computed
-  by elements.
+- Elements that need a history or a trend (strip chart, map track, speed
+  trend arrow) sample the channels they need from `FlightData`, which the
+  frame carries; they never read the log source.
 - The mapping from video time to log time is one number (offset) plus an
   optional rate factor, held in the configuration. Until the sync stage
   exists it is set by hand or left at zero.
