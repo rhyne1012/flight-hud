@@ -1,6 +1,8 @@
 # Development footage and logs are never committed
 *.ulg
 *.ulog
+# except the anchors: short pieces with no position (tests/anchors/README.md)
+!tests/anchors/*/flight.ulg
 *.mp4
 *.mov
 *.mkv

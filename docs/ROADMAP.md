@@ -142,8 +142,12 @@ check within one frame.
 
 ## Stage 6 — Public release
 
-The repository is public since 2026-12-11, at version 0.1.0. Still open:
-the sample log and footage, and the items below not marked done.
+The repository is public since 2026-12-11, at version 0.1.0. A sample log
+is in `tests/anchors/stab-30s/` (30 s of real flight, no position), which is
+also the first anchor: every version is compared with it in CI. Still open:
+sample footage, and the items below not marked done. When a flight with
+stock PX4 firmware and onboard video is available, a new anchor with footage
+replaces it.
 
 - Publishable sample log and footage, example configurations
 - README demo from real footage — done in 0.1.0: the user agreed to show the

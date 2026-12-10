@@ -13,6 +13,10 @@
   (`docs/images/real-flight.jpg`) and a GIF of the log over the synthetic
   background (`docs/images/real-flight-data.gif`). No video of the real
   footage anywhere on GitHub, nothing else from it, never the whole flight.
+  Anchor logs (`tests/anchors/`, approved by the user on 2026-12-11) are the
+  only flight logs in the repository: a few tens of seconds cut with
+  `scripts/make_anchor.py`, which keeps no latitude, longitude, GPS or home
+  position. See `tests/anchors/README.md`.
 - Use this project's own environment (`uv sync`, `uv run ...`). Do not borrow
   another project's environment.
 - Regenerable working files (inputs copied for development, caches, renders)

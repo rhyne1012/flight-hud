@@ -1,0 +1,73 @@
+System     PX4 1.18.0 (dev), CUBEPILOT_CUBEORANGEPLUS, fixed wing
+Duration   30.0 s, log start time unknown (no GPS time)
+Topics     15 instances, 0 dropouts
+Flavour    stock
+Profile    px4
+
+attitude
+  attitude.q         1      mapped   vehicle_attitude.q                              246.2 Hz      0.0 to 30.0 s  100%
+  roll               rad    derived  derived from attitude.q                         246.2 Hz      0.0 to 30.0 s  100%
+  pitch              rad    derived  derived from attitude.q                         246.2 Hz      0.0 to 30.0 s  100%
+  heading            rad    derived  derived from attitude.q                         246.2 Hz      0.0 to 30.0 s  100%
+  rate.p             rad/s  mapped   vehicle_angular_velocity.xyz[0]                 245.2 Hz      0.0 to 30.0 s  100%
+  rate.q             rad/s  mapped   vehicle_angular_velocity.xyz[1]                 245.2 Hz      0.0 to 30.0 s  100%
+  rate.r             rad/s  mapped   vehicle_angular_velocity.xyz[2]                 245.2 Hz      0.0 to 30.0 s  100%
+
+position
+  lat                deg    missing  tried vehicle_global_position.lat (vehicle_global_position has no field lat)
+  lon                deg    missing  tried vehicle_global_position.lon (vehicle_global_position has no field lon)
+  alt.amsl           m      mapped   vehicle_global_position.alt                       5.0 Hz      0.2 to 30.0 s   99%
+  alt.rel            m      mapped   vehicle_local_position.z                         10.0 Hz      0.1 to 30.0 s  100%
+
+velocity
+  vel.n              m/s    mapped   vehicle_local_position.vx                        10.0 Hz      0.1 to 30.0 s  100%
+  vel.e              m/s    mapped   vehicle_local_position.vy                        10.0 Hz      0.1 to 30.0 s  100%
+  vel.d              m/s    mapped   vehicle_local_position.vz                        10.0 Hz      0.1 to 30.0 s  100%
+  groundspeed        m/s    derived  derived from vel.n, vel.e                        10.0 Hz      0.1 to 30.0 s  100%
+  track              rad    derived  derived from vel.n, vel.e                        10.0 Hz      0.1 to 30.0 s  100%
+  vs                 m/s    derived  derived from vel.d                               10.0 Hz      0.1 to 30.0 s  100%
+  fpa                rad    derived  derived from vel.n, vel.e, vel.d                 10.0 Hz      0.1 to 30.0 s  100%
+
+air data
+  airspeed.ias       m/s    mapped   airspeed_validated.indicated_airspeed_m_s         5.0 Hz      0.1 to 29.9 s   99%
+  airspeed.tas       m/s    mapped   airspeed_validated.true_airspeed_m_s              5.0 Hz      0.1 to 29.9 s   99%
+  aoa                rad    unmapped reserved; map it in a user profile
+  aos                rad    unmapped reserved; map it in a user profile
+
+load
+  accel.x            m/s^2  mapped   vehicle_acceleration.xyz[0]                      20.0 Hz      0.0 to 30.0 s  100%
+  accel.y            m/s^2  mapped   vehicle_acceleration.xyz[1]                      20.0 Hz      0.0 to 30.0 s  100%
+  accel.z            m/s^2  mapped   vehicle_acceleration.xyz[2]                      20.0 Hz      0.0 to 30.0 s  100%
+  nz                 g      derived  derived from accel.z                             20.0 Hz      0.0 to 30.0 s  100%
+
+commands
+  cmd.q              1      mapped   vehicle_attitude_setpoint.q_d                   246.2 Hz      0.0 to 30.0 s  100%
+  cmd.roll           rad    derived  derived from cmd.q                              246.2 Hz      0.0 to 30.0 s  100%
+  cmd.pitch          rad    derived  derived from cmd.q                              246.2 Hz      0.0 to 30.0 s  100%
+  cmd.heading        rad    derived  derived from cmd.q                              246.2 Hz      0.0 to 30.0 s  100%
+  cmd.airspeed       m/s    missing  tried fixed_wing_longitudinal_setpoint.equivalent_airspeed, tecs_status.equivalent_airspeed_sp
+  cmd.alt            m      missing  tried fixed_wing_longitudinal_setpoint.altitude, tecs_status.altitude_sp
+  cmd.vs             m/s    missing  tried fixed_wing_longitudinal_setpoint.height_rate, tecs_status.height_rate_setpoint
+
+actuation
+  throttle           1      mapped   vehicle_thrust_setpoint.xyz[0]                  245.2 Hz      0.0 to 30.0 s  100%
+
+status
+  mode               -      mapped   vehicle_status.nav_state                          2.1 Hz      0.3 to 29.9 s   99%
+  armed              -      mapped   actuator_armed.armed                              2.1 Hz      0.3 to 29.9 s   99%
+  vtol_state         -      missing  tried vtol_vehicle_status.vehicle_vtol_state
+  landed             -      mapped   vehicle_land_detected.landed                      1.0 Hz      0.2 to 29.4 s   99%
+
+energy
+  battery.v          V      mapped   battery_status.voltage_v                          5.0 Hz      0.2 to 30.0 s   99%
+  battery.a          A      mapped   battery_status.current_a                          5.0 Hz      0.2 to 30.0 s   99%
+  battery.remaining  1      mapped   battery_status.remaining                          5.0 Hz      0.2 to 30.0 s   99%
+
+environment
+  wind.n             m/s    mapped   wind.windspeed_north                              1.0 Hz      0.4 to 29.4 s   97%
+  wind.e             m/s    mapped   wind.windspeed_east                               1.0 Hz      0.4 to 29.4 s   97%
+  wind.speed         m/s    derived  derived from wind.n, wind.e                       1.0 Hz      0.4 to 29.4 s   97%
+  wind.from          rad    derived  derived from wind.n, wind.e                       1.0 Hz      0.4 to 29.4 s   97%
+
+time
+  utc                s      missing  tried vehicle_gps_position.time_utc_usec, sensor_gps.time_utc_usec

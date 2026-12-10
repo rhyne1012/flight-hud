@@ -440,6 +440,13 @@ needed, but no general abstraction layer is built up front.
   that calibration places the horizon and pitch lines like the true camera
   and masks the aircraft, and that `check` and `render` write what they
   should. Development footage is never used in tests.
+- Anchors (`tests/test_anchor.py`, `tests/anchors/`): short pieces of real
+  flight, cut with `scripts/make_anchor.py` so that only the fields flight-hud
+  reads remain and nothing gives a position. Every version is compared with
+  each anchor's expected inspect report, channel values and HUD frames, so a
+  change in behaviour on real data shows up in CI. Regenerate after a
+  deliberate change with `FLIGHT_HUD_UPDATE_ANCHOR=1`. An anchor can be
+  replaced by another, later one with footage.
 
 ## 11. Later
 

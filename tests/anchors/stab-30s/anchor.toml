@@ -1,0 +1,17 @@
+# An anchor: a fixed piece of real flight that every version is compared with
+# (tests/test_anchor.py). See tests/anchors/README.md.
+
+description = "30 s in Stabilized: bank from -63 to +43 deg, pitch from -26 to +29 deg"
+source = "test flight of 2026-12-06, log 14, 138-168 s; cut with scripts/make_anchor.py"
+log = "flight.ulg"
+size = [960, 540]          # HUD frames, width x height
+values_step = 0.5          # channel values are compared every this many seconds
+
+# HUD frames: log time (s) and layout.
+frames = [
+  { at = 1.2,  layout = "command-chart" },   # nose up 29 deg
+  { at = 8.3,  layout = "command-chart" },   # left bank 63 deg
+  { at = 14.3, layout = "command-chart" },   # nose down 26 deg
+  { at = 21.3, layout = "default" },         # near level
+  { at = 26.4, layout = "default" },         # right bank 43 deg
+]
