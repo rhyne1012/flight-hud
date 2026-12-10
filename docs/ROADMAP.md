@@ -1,0 +1,97 @@
+# flight-hud roadmap
+
+Each stage ends with something that can be run and checked. A stage is done
+when its acceptance points pass; do not start the next one before that.
+
+## Stage 0 — Project skeleton
+
+- `pyproject.toml` (package `flight_hud`, console script `flight-hud`), `uv`
+  lock file, `src/` layout, `ruff`, `pytest`, GitHub Actions running lint and
+  tests on Linux
+- Bundled font (B612) with its licence file
+
+Accept: `uv run flight-hud --help` works; CI is green.
+
+## Stage 1 — Log core
+
+1. `source/ulog.py`: load a `.ulg` into raw topics with multi-instance support
+2. `channels/registry.py`: channel list with units, kinds, descriptions
+3. `channels/mapping.py` and the built-in stock PX4 profile; user profile
+   merged on top; fallbacks, `scale`, `offset`, array indexing
+4. `channels/derive.py`: Euler angles from the quaternion, ground speed,
+   track, flight path angle, vertical speed, load factor
+5. `timeline.py`: `FlightData`, `sample(t)`, interpolation by kind, gaps
+6. `source/report.py` and `flight-hud inspect`: channel table and flavour
+7. `flight-hud export`: sampled channels to CSV
+8. Test helper that writes a minimal `.ulg`; unit tests for all of the above
+
+Accept:
+- `inspect` on the development log lists every channel as found (with source
+  and rate) or missing, reports the flavour as custom, and does not fail
+- Roll, pitch and heading exported at 50 Hz are smooth (no steps from the
+  20 Hz source, no wrap jumps)
+- Tests pass with no flight data in the repository
+
+## Stage 2 — HUD drawing
+
+1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling
+2. `hud/projection.py`: pinhole projection
+3. `hud/background.py`: synthetic sky/ground palettes
+4. Elements, in this order: `pitch_ladder` with horizon line, `roll_scale`,
+   `speed_tape`, `altitude_tape`, `heading_tape`, `vertical_speed`,
+   `flight_path_marker`, `mode_annunciator`, `readout`
+5. `hud/layout.py` and a default layout following DESIGN.md section 4
+6. `flight-hud frame`, `sheet`, `clip`
+7. Reference-image tests per element
+
+Accept:
+- A contact sheet of the default layout over all background palettes is
+  readable everywhere (the user reviews and approves the look)
+- The horizon line of the ladder coincides with the synthetic horizon at any
+  roll and pitch
+- A 30 s clip from the development log plays smoothly at 50 fps
+
+## Stage 3 — Commanded versus actual
+
+- Command channels in the stock profile and in a user profile for the
+  development log
+- Bugs on speed and altitude tapes, flight director on the ladder, command
+  readouts; magenta for commands
+- Trend indicators where conventional (speed trend)
+
+Accept: a clip of a manoeuvre shows command and response moving separately
+and legibly.
+
+## Stage 4 — Map
+
+- Tile sources as presets with attribution; download for the flight bounding
+  box into the cache; offline afterwards
+- `map` element: track, current position, heading, north-up or track-up
+- Verify and document the terms of each preset source
+
+Accept: the map element renders from cache with the network disabled.
+
+## Stage 5 — Video
+
+- Probe and decode; time alignment from the camera gyro log, horizon fallback
+- Camera profile: lens model, mounting angles, calibration command
+- `render`: finished video and transparent layer
+- Check frames for an agent to confirm alignment
+
+Accept: on the development footage the ladder stays on the real horizon
+through a full turn, and the offset found automatically matches a manual
+check within one frame.
+
+## Stage 6 — Public release
+
+- Publishable sample log and footage, example configurations
+- User documentation, README translation updated
+- Review of names, licences (font, tiles), and repository history for data
+  that must not be published
+
+## Open points to settle with the user
+
+- Meaning of the custom topic fields in the development log (`debug_array`,
+  `debug_vect`, `my_angle_data`), needed for the user profile in stage 3
+- Default units (m/s and m proposed)
+- Which stock PX4 release lines the built-in profile must cover beyond 1.15

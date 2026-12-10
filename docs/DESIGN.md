@@ -112,8 +112,10 @@ the visible horizon against the logged attitude.
 
 ## 6. Time alignment
 
-1. Detect the horizon line in the video and get its roll angle over time.
-2. Cross-correlate with the logged roll angle to find the offset.
+1. If the camera wrote a gyro log (for example a Gyroflow `.gcsv`),
+   cross-correlate it with the gyro in the ULog to find the offset.
+2. Otherwise detect the horizon line in the video and correlate its roll
+   angle with the logged roll angle.
 3. Render a few check frames for a person or an AI agent to confirm.
 
 A manual offset in the configuration file always overrides the automatic one.
@@ -128,7 +130,7 @@ video ─> probe ─> time alignment ─────────────┘
 ```
 
 - Python, with `pyulog` for parsing, a vector drawing library for the HUD,
-  and `ffmpeg` for decoding and encoding. **OPEN**: drawing library.
+  and `ffmpeg` for decoding and encoding. See ARCHITECTURE.md.
 - Outputs: finished video (HUD baked in), or a transparent layer.
 - Every stage writes its result to a cache folder so a later stage can be
   rerun alone.
@@ -153,6 +155,5 @@ flight-hud render   config.yaml                # full video
 
 ## 10. Open questions
 
-- Supported PX4 versions
+- Supported PX4 versions beyond the 1.15 line
 - Tile source presets
-- Drawing library
