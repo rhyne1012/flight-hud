@@ -63,6 +63,17 @@ at the user's own responsibility for its terms.
 - **NASA GIBS.** The finest layers (HLS, 30 m, zoom 12) show a 1–3 km flight
   as a few dozen pixels and are daily scenes, not cloud-free mosaics. The
   data use policy pages could not be read.
+- **Google Maps and Google satellite imagery** (checked 2026-12-10, the
+  user asked). The Map Tiles API policies forbid pre-fetching, bulk
+  downloading and offline use, allow caching only as the service terms
+  permit, and allow videos only as promotional clips of up to 30 s. Google's
+  geo guidelines allow screenshots made in Google's own products in
+  educational or entertainment online videos with attribution, which does
+  not cover software that downloads tiles. Tile URLs fetched without the API
+  are not an option. The Google Maps Platform Terms and Service Specific
+  Terms pages could not be read.
+  https://developers.google.com/maps/documentation/tile/policies,
+  https://about.google/brand-resource-center/products-and-services/geo-guidelines/
 - **Esri World Imagery.** Not openly licensed; its terms exclude exporting
   tiles for offline use.
 - **OpenAerialMap.** CC BY 4.0, but coverage is patchy and tiles are per
