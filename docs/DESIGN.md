@@ -56,6 +56,18 @@ look they want to an AI agent, and the agent writes the layout file and shows
 preview frames until the user is satisfied. A default layout is provided as a
 starting point.
 
+Every instrument stays selectable and extendable, so a person or an AI agent
+taking over can choose and add without changing the package:
+
+- Every element is optional and is chosen in the layout file.
+- Variants of an instrument (for example the flight director's V-bar,
+  crossbars or ghost-aircraft styles) are options of one element, not
+  separate copies; unchosen variants are kept as options.
+- `flight-hud elements` lists every element type with a summary, the
+  channels it needs, and every option with its default and a one-line help.
+- New element types can be added from a Python file that a layout names
+  under `extensions`, with the same interface as the built-in ones.
+
 Conventions followed by the default layout:
 
 - Speed tape on the left, altitude tape on the right, each with a boxed readout
@@ -75,7 +87,11 @@ Commanded versus actual:
   Garmin displays), actual values are white
 - Speed and altitude commands are bugs on the tapes, with the commanded value
   above the tape
-- Attitude command is a flight director symbol on the pitch ladder
+- Attitude command is a flight director around the aircraft symbol: by
+  default a cyan V-bar that tilts with the bank still to be made and moves up
+  or down with the pitch still to be made (crossbars and a ghost aircraft are
+  options); it sits on the symbol when the aircraft does what is commanded
+- Speed trend: an arrow beside the speed tape to the speed expected in 10 s
 - Optional strip chart (`strip_chart`): command against response over the last
   and the next few seconds, with a line at the current moment
 
@@ -168,6 +184,9 @@ flight-hud render   config.yaml                # full video
 - Development footage and logs are not committed. Tests use synthetic data
   until publishable samples are added.
 - No code is copied from other overlay tools.
+- Every HUD element is selectable from the layout, listed with all its
+  options by `flight-hud elements`, and new ones can be added as extensions
+  (section 4).
 
 ## 10. Open questions
 

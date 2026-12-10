@@ -108,7 +108,7 @@ class StripChart(Element):
         future: float = Field(6.0, ge=0)  # seconds shown after now; 0 hides them
         rate: float = Field(25.0, gt=0, le=200)  # samples per second
         tick: float = Field(2.0, gt=0)  # seconds between time labels
-        panels: list[PanelConfig] = Field(default_factory=_default_panels)
+        panels: list[PanelConfig] = Field(default_factory=_default_panels)  # roll, pitch
 
     def missing(self, state) -> list[str]:
         return []

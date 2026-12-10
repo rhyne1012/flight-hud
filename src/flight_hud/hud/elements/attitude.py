@@ -3,6 +3,9 @@ aircraft reference, roll scale."""
 
 from __future__ import annotations
 
+import math
+from typing import Literal
+
 import numpy as np
 
 from flight_hud.hud.draw import rotate
@@ -27,12 +30,12 @@ class PitchLadder(Element):
     needs = ("attitude.q",)
 
     class Options(Options):
-        step: float = 5.0
-        label_every: float = 10.0
+        step: float = 5.0  # degrees between pitch bars
+        label_every: float = 10.0  # degrees between labelled bars
         bar_half_width: float = 95.0  # reference pixels, labelled bars
         short_half_width: float = 26.0  # reference pixels, unlabelled bars (no gap)
         gap: float = 34.0  # half gap in the middle of a labelled bar, reference pixels
-        end_tick: float = 14.0
+        end_tick: float = 14.0  # reference pixels, the turned-down ends of the bars
         radius: float = 290.0  # bars are drawn within this distance of the centre
         horizon_half_width: float = 0.0  # 0 = across the whole element box
 
@@ -118,7 +121,7 @@ class AircraftReference(Element):
     name = "aircraft_reference"
 
     class Options(Options):
-        size: float = 26.0
+        size: float = 26.0  # reference pixels, half the width of the symbol's centre part
 
     def draw(self, f: Frame) -> None:
         s, pen = f.style, f.pen
@@ -138,6 +141,61 @@ class AircraftReference(Element):
 
 
 @register
+class FlightDirector(Element):
+    """Where the controller wants the nose and the wings, relative to now.
+
+    Drawn in the command colour around the aircraft symbol: up or down by the
+    pitch the controller asks for beyond the present pitch, and tilted (or, as
+    crossbars, shifted sideways) by the bank it asks for beyond the present
+    bank. When the aircraft does what is commanded, it sits on the symbol.
+    """
+
+    name = "flight_director"
+    needs = ("roll", "pitch", "cmd.roll", "cmd.pitch")
+
+    class Options(Options):
+        style: Literal["vbar", "crossbars", "aircraft"] = "vbar"  # V-bar; bars; ghost
+        size: float = 26.0  # as the aircraft symbol
+        roll_gain: float = 4.0  # crossbars: reference pixels per degree of bank error
+        limit: float = 120.0  # reference pixels the director may move from the symbol
+
+    def draw(self, f: Frame) -> None:
+        st, s, pen, o = f.state, f.style, f.pen, self.opt
+        cx, cy = f.width / 2, f.height / 2
+        a = s.px(o.size)
+        lim = s.px(o.limit)
+        focal = f.view.camera.focal if f.view is not None else f.height
+        dpitch = _wrap(st["cmd.pitch"] - st["pitch"])
+        droll = _wrap(st["cmd.roll"] - st["roll"])
+        dy = float(np.clip(-focal * math.tan(dpitch), -lim, lim))  # up on screen = nose up
+        c = s.command
+
+        if o.style == "crossbars":
+            dx = float(np.clip(s.px(o.roll_gain) * math.degrees(droll), -lim, lim))
+            half = 2.6 * a
+            pen.line((cx - half, cy + dy), (cx + half, cy + dy), c, width=s.line)
+            pen.line((cx + dx, cy - half), (cx + dx, cy + half), c, width=s.line)
+            pen.flush()
+            return
+
+        if o.style == "aircraft":
+            pts = [
+                (-2.0 * a, 0.0), (-0.9 * a, 0.0), (-0.45 * a, 0.5 * a), (0.0, 0.0),
+                (0.45 * a, 0.5 * a), (0.9 * a, 0.0), (2.0 * a, 0.0),
+            ]  # fmt: skip
+        else:  # vbar: a shallow inverted V over the symbol
+            pts = [(-2.4 * a, 0.85 * a), (0.0, 0.0), (2.4 * a, 0.85 * a)]
+        origin = (cx, cy + dy)
+        shape = np.asarray(pts) + origin
+        pen.polyline(rotate(shape, droll, origin), c, width=s.line)  # clockwise = right bank
+        pen.flush()
+
+
+def _wrap(angle: float) -> float:
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+@register
 class FlightPathMarker(Element):
     """Where the aircraft is going: the velocity vector projected into the
     image. Hidden at low speed or when outside the element box."""
@@ -146,10 +204,10 @@ class FlightPathMarker(Element):
     needs = ("attitude.q", "vel.n", "vel.e", "vel.d")
 
     class Options(Options):
-        radius: float = 11.0
-        wing: float = 22.0
-        fin: float = 13.0
-        min_speed: float = 3.0
+        radius: float = 11.0  # reference pixels, the circle
+        wing: float = 22.0  # reference pixels, length of each wing
+        fin: float = 13.0  # reference pixels, length of the fin
+        min_speed: float = 3.0  # m/s; slower than this the marker is hidden
 
     def draw(self, f: Frame) -> None:
         if f.view is None:
@@ -182,9 +240,9 @@ class RollScale(Element):
 
     class Options(Options):
         radius: float = 330.0  # reference pixels from the image centre
-        marks: tuple[float, ...] = (10, 20, 30, 45, 60)
-        long_marks: tuple[float, ...] = (30, 60)
-        show_value: bool = True
+        marks: tuple[float, ...] = (10, 20, 30, 45, 60)  # ticked bank angles, each side
+        long_marks: tuple[float, ...] = (30, 60)  # bank angles with a long tick
+        show_value: bool = True  # print the bank angle under the scale
         slip_gain: float = 9.0  # reference pixels per m/s^2 of lateral acceleration
 
     def draw(self, f: Frame) -> None:

@@ -213,6 +213,35 @@ def list_channels() -> None:
         typer.echo("")
 
 
+@app.command(name="elements")
+def list_elements(
+    layout: LayoutOpt = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """List every HUD element type and its options (with --layout: its extensions too)."""
+    from flight_hud.hud.catalogue import catalogue
+
+    with _errors():
+        if layout is not None:
+            load_layout(layout)  # loads the layout's extensions
+    items = catalogue()
+    if as_json:
+        typer.echo(json.dumps(items, indent=2, ensure_ascii=False, default=str))
+        return
+    for item in items:
+        origin = "" if item["module"].startswith("flight_hud.") else "  (extension)"
+        typer.echo(f"{item['type']}{origin}")
+        if item["summary"]:
+            typer.echo(f"  {item['summary']}")
+        if item["needs"]:
+            typer.echo(f"  needs: {', '.join(item['needs'])}")
+        for o in item["options"]:
+            default = json.dumps(o["default"], ensure_ascii=False, default=str)
+            line = f"    {o['name']} = {default}"
+            typer.echo(f"{line:<40} {o['type']:<22} {o['help']}".rstrip())
+        typer.echo("")
+
+
 @app.command()
 def frame(
     log: LogArg,

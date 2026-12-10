@@ -27,6 +27,11 @@ type = "flight_path_marker"
 box = [0.21, 0.20, 0.79, 0.88]
 
 [[element]]
+type = "flight_director"
+box = [0.21, 0.2, 0.79, 0.88]
+# style = "vbar"      # vbar (default), crossbars, or aircraft (a ghost symbol)
+
+[[element]]
 type = "aircraft_reference"
 box = [0.45, 0.45, 0.55, 0.55]
 

@@ -197,14 +197,45 @@ class Element:
 for elements that show history, the whole `FlightData`.
 
 Done: `pitch_ladder`, `roll_scale`, `flight_path_marker`,
-`aircraft_reference`, `speed_tape`, `altitude_tape`, `vertical_speed`,
-`heading_tape`, `mode_annunciator`, `readout` (generic value with label, used
-for g, throttle, battery, wind, log time), `strip_chart` (channels against
-time around the current moment). Later: `flight_director`, `aoa_indexer`
-(reserved), `map`.
+`aircraft_reference`, `flight_director` (styles `vbar`, `crossbars`,
+`aircraft`), `speed_tape` (with a trend arrow), `altitude_tape`,
+`vertical_speed`, `heading_tape`, `mode_annunciator`, `readout` (generic value
+with label, used for g, throttle, battery, wind, log time), `strip_chart`
+(channels against time around the current moment). Later: `aoa_indexer`
+(reserved), `map`. `flight-hud elements [--layout L] [--json]` prints the
+current list with every option; `hud/catalogue.py` builds it from the
+classes, taking each option's help from the comment after it.
 
 Commanded values are drawn by the element that owns the scale: bugs on the
-tapes, the flight director on the ladder. They are optional channels.
+tapes, the flight director around the aircraft symbol. They are optional
+channels.
+
+### Adding an element
+
+Rules, so the list stays complete for whoever chooses elements next:
+
+- One class per instrument; variants are options (e.g. `style`), not copies.
+- A docstring whose first paragraph says what it shows, `needs` listing the
+  channels, and an `Options` class with a short comment after every option
+  (a test fails if one is missing).
+- Draw only through the `Pen` in `frame.pen`, so every stroke has an outline;
+  sizes in reference pixels through `style.px`.
+- Built-in elements go in `hud/elements/` and into the layouts that should
+  show them. Others can stay outside the package as an extension: a Python
+  file with the class decorated by `@register`, named in a layout:
+
+```toml
+extensions = ["elements/throttle_bar.py"]   # relative to the layout file
+
+[[element]]
+type = "throttle_bar"
+box = [0.03, 0.62, 0.045, 0.76]
+```
+
+`examples/elements/throttle_bar.py` and `examples/layouts/throttle-bar.toml`
+are a complete example. Extensions run when the layout is loaded (also in
+each worker process of `clip`), so layouts with extensions must come from a
+trusted source. An extension cannot reuse the name of an existing element.
 
 ### Layout
 

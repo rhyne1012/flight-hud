@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 import flight_hud.hud.elements  # noqa: F401  (registers the elements)
-from flight_hud.hud.elements.base import REGISTRY, UNIT_SYSTEMS, Element
+from flight_hud.hud.elements.base import REGISTRY, UNIT_SYSTEMS, Element, load_extension
 from flight_hud.hud.projection import Camera
 from flight_hud.hud.style import StyleConfig
 
@@ -62,6 +62,9 @@ class Layout(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     units: str | list[str] = "metric"
+    # Python files that register more element types, relative to the layout
+    # file. They are run when the layout is loaded: use only files you trust.
+    extensions: list[str] = Field(default_factory=list)
     camera: CameraConfig = Field(default_factory=CameraConfig)
     style: StyleConfig = Field(default_factory=StyleConfig)
     element: list[ElementConfig] = Field(default_factory=list)
@@ -79,6 +82,8 @@ class Layout(BaseModel):
         return first, (dict(UNIT_SYSTEMS[names[1]]) if len(names) > 1 else None)
 
     def build(self, width: int, height: int) -> list[Element]:
+        for path in self.extensions:  # again in a new worker process, which has none yet
+            load_extension(path)
         out: list[Element] = []
         for i, e in enumerate(self.element):
             cls = REGISTRY[e.type]
@@ -98,6 +103,16 @@ def load_layout(path: str | Path | None = None) -> Layout:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise LayoutError(f"{where}: not valid TOML: {e}") from None
+    if isinstance(data.get("extensions"), list):
+        # Extensions register element types, so they run before the elements are
+        # checked; their paths are kept absolute for worker processes.
+        base = Path(where).parent if Path(where).is_file() else Path.cwd()
+        data["extensions"] = [str((base / str(p)).resolve()) for p in data["extensions"]]
+        for p in data["extensions"]:
+            try:
+                load_extension(p)
+            except Exception as e:
+                raise LayoutError(f"{where}: extension {p}: {e}") from None
     try:
         layout = Layout.model_validate(data)
         layout.build(1920, 1080)  # validates element options

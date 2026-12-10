@@ -17,8 +17,8 @@ class ModeAnnunciator(Element):
     needs = ("mode",)
 
     class Options(Options):
-        show_armed: bool = True
-        show_vtol: bool = True
+        show_armed: bool = True  # add ARMED or DISARMED
+        show_vtol: bool = True  # add the VTOL state on VTOL aircraft
 
     def draw(self, f: Frame) -> None:
         st, s, pen = f.state, f.style, f.pen
@@ -58,22 +58,22 @@ class Readout(Element):
     name = "readout"
 
     class Options(Options):
-        channel: str
-        label: str = ""
-        unit: str = ""
-        scale: float = 1.0
-        offset: float = 0.0
-        format: str = "{:.1f}"
+        channel: str  # channel to show, or @time for the log time
+        label: str = ""  # text before the value
+        unit: str = ""  # text after the value
+        scale: float = 1.0  # multiply the value (e.g. 100 for percent)
+        offset: float = 0.0  # add to the value after scaling
+        format: str = "{:.1f}"  # Python format for the value
         degrees: bool = False  # radians -> degrees, wrapped to 0..360
-        align: str = "left"
-        size: str = "normal"
-        quantity: str | None = None
+        align: str = "left"  # left or right, within the box
+        size: str = "normal"  # small, normal or large
+        quantity: str | None = None  # speed, altitude or vertical_speed: use the layout's units
         second: str | None = None  # optional second channel, e.g. wind speed
-        second_format: str = "{:.1f}"
-        second_unit: str = ""
-        second_quantity: str | None = None
-        caution_below: float | None = None
-        caution_above: float | None = None
+        second_format: str = "{:.1f}"  # Python format for the second value
+        second_unit: str = ""  # text after the second value
+        second_quantity: str | None = None  # speed, altitude or vertical_speed for the second value
+        caution_below: float | None = None  # show in amber below this value
+        caution_above: float | None = None  # show in amber above this value
 
         _quantity = field_validator("quantity", "second_quantity")(
             classmethod(lambda cls, v: check_quantity(v))

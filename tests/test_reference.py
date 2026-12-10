@@ -34,7 +34,7 @@ UPDATE = os.environ.get("FLIGHT_HUD_UPDATE_REFERENCE") == "1"
 SIZE = (960, 540)
 BACKGROUND = (58, 74, 92)  # plain blue-grey, so the image is about the HUD
 DIFF_LEVEL = 40  # a channel differing by more than this counts as changed
-ALLOWED = 0.0005  # fraction of changed pixels tolerated (anti-aliasing)
+ALLOWED = 0.0001  # fraction of changed pixels tolerated (anti-aliasing); ~50 px here
 
 # name: (layout, unit sets or None for the layout's own, log time)
 SCENES = {

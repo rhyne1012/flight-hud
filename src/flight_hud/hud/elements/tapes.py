@@ -12,7 +12,7 @@ import math
 from typing import ClassVar
 
 import numpy as np
-from pydantic import field_validator
+from pydantic import Field, field_validator
 
 from flight_hud.hud.elements.base import UNITS, Element, Frame, Options, check_unit, register
 
@@ -53,19 +53,21 @@ class VerticalTape(Element):
     quantity: ClassVar[str]
 
     class Options(Options):
-        source: str
-        command: str | None = None
+        source: str  # channel shown
+        command: str | None = None  # commanded value, drawn in cyan; null hides it
         unit: str | None = None  # default: from the layout's unit set
         span: float | None = None  # units shown over the tape height; default per unit
-        minor: float | None = None
-        major: float | None = None
-        decimals: int = 0
-        label: str = ""
+        minor: float | None = None  # units between small ticks; default per unit
+        major: float | None = None  # units between labelled ticks; default per unit
+        decimals: int = 0  # decimals in the readouts
+        label: str = ""  # text under the tape
         side: str = "left"  # left tape: scale faces right; right tape: mirrored
         secondary: str | None = None  # channel shown under the tape, e.g. groundspeed
-        secondary_label: str = ""
+        secondary_label: str = ""  # text before the secondary value
         dual: bool = True  # show the layout's second unit set, if any
         second_scale: bool = False  # second unit's scale on the outer edge
+        trend: float = Field(0.0, ge=0)  # arrow to the value this many seconds ahead; 0: off
+        trend_window: float = Field(1.5, gt=0)  # seconds of history the rate is fitted over
 
         _unit = field_validator("unit")(classmethod(lambda cls, v: check_unit(v)))
 
@@ -143,6 +145,25 @@ class VerticalTape(Element):
                         )
                     v2 += minor2
         pen.flush()
+
+        # Trend arrow just outside the scale: from the current value to the
+        # value expected ``trend`` seconds ahead at the present rate of change.
+        if o.trend > 0 and f.flight is not None:
+            rate = _rate(f.flight, o.source, st.t, o.trend_window)
+            if math.isfinite(rate):
+                end = float(np.clip(y_of(value + rate * o.trend * k), y0, y1))
+                head = s.px(9)
+                if abs(end - ym) > head * 1.5:
+                    x = line_x - out * s.px(17)  # clear of the scale line and command bug
+                    d = 1.0 if end > ym else -1.0  # down the screen = decreasing
+                    pen.line((x, ym), (x, end - d * head), width=s.line)
+                    tip = [
+                        (x, end),
+                        (x - head * 0.6, end - d * head),
+                        (x + head * 0.6, end - d * head),
+                    ]
+                    pen.shape(tip, fill=s.primary, width=s.thin)
+                    pen.flush()
 
         # Command bug and readout above the tape (second unit smaller, underneath).
         if o.command and o.command in st:
@@ -248,31 +269,50 @@ class VerticalTape(Element):
         pen.flush()
 
 
+def _rate(flight, channel: str, t: float, window: float) -> float:
+    """Rate of change (SI per second) from a straight-line fit over the last ``window`` s."""
+    times = np.linspace(max(0.0, t - window), t, 16)
+    if times[-1] - times[0] < window * 0.5:
+        return math.nan
+    values = flight.sample_many(times, [channel])[channel]
+    ok = np.isfinite(values)
+    if ok.sum() < 8:
+        return math.nan
+    return float(np.polyfit(times[ok], values[ok], 1)[0])
+
+
 @register
 class SpeedTape(VerticalTape):
+    """Airspeed tape: scale, readout in one or two units, command bug and
+    readout in cyan, trend arrow, and ground speed underneath."""
+
     name = "speed_tape"
     quantity = "speed"
 
     class Options(VerticalTape.Options):
-        source: str = "airspeed.ias"
-        command: str | None = "cmd.airspeed"
-        decimals: int = 0
-        label: str = "IAS"
+        source: str = "airspeed.ias"  # channel shown
+        command: str | None = "cmd.airspeed"  # commanded value, drawn in cyan; null hides it
+        decimals: int = 0  # decimals in the readouts
+        label: str = "IAS"  # text under the tape
         side: str = "left"
         secondary: str | None = "groundspeed"
-        secondary_label: str = "GS"
+        secondary_label: str = "GS"  # text before the secondary value
+        trend: float = 10.0  # arrow to the speed expected in 10 s, as on airliner tapes
 
 
 @register
 class AltitudeTape(VerticalTape):
+    """Altitude tape: scale, readout in one or two units, and the commanded
+    altitude in cyan."""
+
     name = "altitude_tape"
     quantity = "altitude"
 
     class Options(VerticalTape.Options):
-        source: str = "alt.amsl"
-        command: str | None = "cmd.alt"
-        decimals: int = 0
-        label: str = "ALT"
+        source: str = "alt.amsl"  # channel shown
+        command: str | None = "cmd.alt"  # commanded value, drawn in cyan; null hides it
+        decimals: int = 0  # decimals in the readouts
+        label: str = "ALT"  # text under the tape
         side: str = "right"
         secondary: str | None = None
 
@@ -286,12 +326,12 @@ class VerticalSpeed(Element):
     needs = ("vs",)
 
     class Options(Options):
-        source: str = "vs"
-        command: str | None = "cmd.vs"
+        source: str = "vs"  # channel shown
+        command: str | None = "cmd.vs"  # commanded value, drawn in cyan; null hides it
         unit: str | None = None  # default: from the layout's unit set
         range: float | None = None  # full-scale value; default per unit
-        marks: tuple[float, ...] | None = None
-        decimals: int | None = None
+        marks: tuple[float, ...] | None = None  # labelled values; default per unit
+        decimals: int | None = None  # decimals in the readouts
         dual: bool = True  # show the layout's second unit set, if any
 
         _unit = field_validator("unit")(classmethod(lambda cls, v: check_unit(v)))
@@ -368,10 +408,10 @@ class HeadingTape(Element):
 
     class Options(Options):
         span: float = 60.0  # degrees shown over the tape width
-        minor: float = 5.0
-        major: float = 10.0
-        track: bool = True
-        command: str | None = None
+        minor: float = 5.0  # degrees between small ticks
+        major: float = 10.0  # degrees between labelled ticks
+        track: bool = True  # show the ground track diamond
+        command: str | None = None  # commanded value, drawn in cyan; null hides it
 
     def draw(self, f: Frame) -> None:
         st, s, pen, o = f.state, f.style, f.pen, self.opt

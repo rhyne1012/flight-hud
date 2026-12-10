@@ -64,6 +64,7 @@ uv run flight-hud channels                      # every channel and its PX4 sour
 uv run flight-hud frame flight.ulg --at 120 -o hud.png          # one HUD frame
 uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # several moments
 uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # short video
+uv run flight-hud elements                      # every HUD element and its options
 ```
 
 `clip` needs [ffmpeg](https://ffmpeg.org/) on the `PATH`.
@@ -72,6 +73,11 @@ Until the video stage exists, frames are drawn over a synthetic sky and
 ground. `--layout command-chart` adds a chart of command against response;
 `--layout aoa-chart` one of angle of attack and sideslip, when the profile
 gives them a source.
+
+Every element and option can be chosen in a layout file, and new elements can
+be added from a Python file without changing `flight-hud`; see
+[`examples/`](examples/) and "Adding an element" in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 `inspect` lists each channel with the topic it was read from, its rate and
 coverage, and flags logs from custom firmware. Topics that stock PX4 does not

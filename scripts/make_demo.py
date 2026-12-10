@@ -59,6 +59,8 @@ LABELS = {
         "mode": ("Flight mode", "and armed state"),
         "speed_cmd": ("Commanded speed", ""),
         "speed": ("Airspeed", "knots; km/h below"),
+        "trend": ("Speed trend", "speed in 10 s"),
+        "fd": ("Flight director", "nose and wings as commanded"),
         "ladder": ("Pitch ladder", "degrees nose up / down"),
         "nose": ("Aircraft nose", ""),
         "gs": ("Ground speed", ""),
@@ -79,6 +81,8 @@ LABELS = {
         "mode": ("飛行模式", "與解鎖狀態"),
         "speed_cmd": ("速度命令", ""),
         "speed": ("空速", "上：節　下：公里/時"),
+        "trend": ("速度趨勢", "10 秒後的速度"),
+        "fd": ("飛行指引", "控制器要的機頭與機翼姿態"),
         "ladder": ("俯仰梯", "機頭上下的角度"),
         "nose": ("機頭指向", ""),
         "gs": ("地速", ""),
@@ -109,12 +113,25 @@ def _anchors(hud: Hud, state, w: int, h: int) -> dict[str, tuple[str, float, flo
 
     v = np.array([state["vel.n"], state["vel.e"], state["vel.d"]])
     fpm, _ = view.project_earth(v / np.linalg.norm(v))
-    r = 330 * h / 1080  # roll scale radius
+    px = h / 1080  # reference pixel
+    r = 330 * px  # roll scale radius
     bank = math.radians(35)
+    # Right end of the flight director's V-bar (as drawn by the element).
+    a = 26 * px
+    limit = 120 * px  # the element's default limit
+    dy = min(max(view.camera.focal * math.tan(state["pitch"] - state["cmd.pitch"]), -limit), limit)
+    droll = state["cmd.roll"] - state["roll"]
+    fx, fy = 2.4 * a, 0.85 * a
+    fd = (
+        w / 2 + fx * math.cos(droll) - fy * math.sin(droll),
+        h / 2 + dy + fx * math.sin(droll) + fy * math.cos(droll),
+    )
     return {
         "mode": ("L", 0.017 * w, 0.055 * h),
         "speed_cmd": ("L", 0.09 * w, 0.235 * h),
         "speed": ("L", 0.085 * w, 0.50 * h),
+        "trend": ("L", 0.15 * w + 17 * px, 0.50 * h + 34 * px),  # arrow pointing down
+        "fd": ("R", *fd),
         "ladder": ("L", *sky(2.0, 10.0)),  # on the +10 rung
         "nose": ("L", w / 2 - 0.03 * w, h / 2),
         "gs": ("L", 0.064 * w, 0.77 * h),
@@ -122,8 +139,8 @@ def _anchors(hud: Hud, state, w: int, h: int) -> dict[str, tuple[str, float, flo
         "thr": ("L", 0.022 * w, 0.87 * h),
         "heading": ("R", 0.64 * w, 0.075 * h),
         "bank": ("R", w / 2 + r * math.sin(bank), h / 2 - r * math.cos(bank)),
-        "alt_cmd": ("R", 0.91 * w, 0.235 * h),
-        "horizon": ("R", *sky(22.0, 0.0)),
+        "alt_cmd": ("R", 0.935 * w, 0.235 * h),
+        "horizon": ("R", *sky(34.0, 0.0)),
         "fpm": ("R", float(fpm[0]) + 0.012 * w, float(fpm[1])),
         "alt": ("R", 0.915 * w, 0.50 * h),
         "vs": ("R", 0.958 * w, 0.40 * h),
@@ -199,7 +216,7 @@ def anatomy(flight, t: float, lang: str) -> np.ndarray:
             _, ax, ay = anchors[key]
             ax, ay = ax + margin, ay + top
             text, subtext = labels[key]
-            color = cyan if key.endswith("_cmd") else white
+            color = cyan if key.endswith("_cmd") or key == "fd" else white
             if side == "L":
                 tx = margin - 28
                 canvas.drawString(text, tx - title.measureText(text), ly + 13, title, paint(color))
@@ -289,7 +306,7 @@ def main() -> None:
 
     for lang in LABELS:
         suffix = "" if lang == "en" else f".{lang}"
-        save_jpeg(anatomy(flight, 8.6, lang), OUT / f"anatomy{suffix}.jpg", 1800)
+        save_jpeg(anatomy(flight, 16.1, lang), OUT / f"anatomy{suffix}.jpg", 1800)
     save_jpeg(layout_sheet(flight, 15.0), OUT / "layouts.jpg", 1600)
 
 

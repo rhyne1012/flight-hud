@@ -68,7 +68,12 @@ Accept:
 - Angle of attack and sideslip from the vanes: built-in layout `aoa-chart`
   (done; the vane is the only series for now, the ESKF estimate is added once
   its field is known)
-- Trend indicators where conventional (speed trend)
+- Trend indicators where conventional (speed trend) — done: arrow to the
+  speed in 10 s, from a straight-line fit over the last 1.5 s
+- Flight director — done: `flight_director`, V-bar by default (the user's
+  choice), crossbars and ghost aircraft kept as styles
+- Every element listed with its options (`flight-hud elements`) and new ones
+  addable as extensions — done (the user's requirement)
 
 Accept: a clip of a manoeuvre shows command and response moving separately
 and legibly.
