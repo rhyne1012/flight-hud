@@ -79,6 +79,8 @@ and legibly.
   box into the cache; offline afterwards
 - `map` element: track, current position, heading, north-up or track-up
 - Verify and document the terms of each preset source
+- README image with the map (the user asked for one): the simulated flight's
+  track, never a real one, with the tile source's attribution in the image
 
 Accept: the map element renders from cache with the network disabled.
 
@@ -100,7 +102,7 @@ check within one frame.
 
 - Publishable sample log and footage, example configurations
 - README cover image: the HUD over real footage, once stage 5 works and the
-  user agrees to the footage being shown; the map once stage 4 works
+  user agrees to the footage being shown
 - User documentation, README translation updated
 - Review of names, licences (font, tiles), and repository history for data
   that must not be published
