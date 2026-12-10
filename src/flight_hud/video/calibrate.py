@@ -237,7 +237,7 @@ def fit_camera(
     def objective(px: np.ndarray, fr: np.ndarray):
         u, v = vx[px] + 0.5, vy[px] + 0.5
         c = colours[np.ix_(fr, px)]
-        total = c.sum(1)
+        total = c.sum(1, dtype=np.float64)
         ub = up_body[fr]
 
         def score(p: np.ndarray) -> float:
@@ -247,12 +247,19 @@ def fit_camera(
                 return 0.0
             r = cam.rays_optical(u, v)
             r /= np.linalg.norm(r, axis=-1, keepdims=True)
-            d = np.arcsin(np.clip(cam.body_to_optical(ub) @ r.T, -1, 1))
-            wgt = 1 / (1 + np.exp(-d / SOFT_EDGE))
-            ns = wgt.sum(1)
+            # Weight of each pixel on the sky side: a sigmoid of its angle above
+            # the log's horizon. The sine stands in for the angle (they differ
+            # only where the sigmoid is flat), in single precision, in place.
+            wgt = cam.body_to_optical(ub).astype(np.float32) @ r.T.astype(np.float32)
+            wgt *= -1 / SOFT_EDGE
+            with np.errstate(over="ignore"):  # far below the horizon: exp is inf, weight 0
+                np.exp(wgt, out=wgt)
+            wgt += 1
+            np.reciprocal(wgt, out=wgt)
+            ns = wgt.sum(1, dtype=np.float64)
             m = wgt.shape[1]
             ng = m - ns
-            ss = np.einsum("fp,fpk->fk", wgt, c)
+            ss = np.matmul(wgt[:, None, :], c)[:, 0, :].astype(np.float64)
             ms = ss / np.maximum(ns, 1e-6)[:, None]
             mg = (total - ss) / np.maximum(ng, 1e-6)[:, None]
             j = ns * ng / (m * m) * ((ms - mg) ** 2).sum(1)
