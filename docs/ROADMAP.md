@@ -146,10 +146,11 @@ check within one frame.
 - README demo from real footage — done in 0.1.0: the user agreed to show the
   development flight's 210–240 s segment (the stage 3 acceptance clip) with
   the HUD over the matching onboard video, next to the synthetic-background
-  version, and on 2026-12-11 that the real scenery may be seen. A still of
-  log 214 s is in the README; the 30 s clip is attached to the v0.1.0
-  release. Only that segment, never the whole flight; no map with the real
-  track in it, no coordinates.
+  version, and on 2026-12-11 that the real scenery may be seen in a still.
+  The README has a still of log 214 s over the onboard video and a GIF of
+  log 218–230 s over the synthetic background; no video of the real footage
+  is published. Only that segment, never the whole flight; no map with the
+  real track in it, no coordinates.
 - User documentation, README translation updated
 - Review of names, licences (font, tiles), and repository history for data
   that must not be published

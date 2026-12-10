@@ -17,10 +17,15 @@ commanded-versus-actual markers, and a corner map.
 It is a command-line tool driven by a configuration file. It has no graphical
 editor; it is meant to be operated by a person or an AI agent from a terminal.
 
-[![The HUD over the onboard video of a real flight, in a left bank](docs/images/real-flight.jpg)](https://github.com/rhyne1012/flight-hud/releases/download/v0.1.0/flight-hud-demo-210-240s.mp4)
+![The HUD over the onboard video of a real flight, in a left bank](docs/images/real-flight.jpg)
 
-*A real flight: the HUD over the onboard fisheye video, banked 34° to the left.
-Click the picture for the 30 s clip (log 210–240 s, with sound).*
+*A real flight: the HUD over the onboard fisheye video, banked 34° to the left
+(log 214 s).*
+
+![The same flight's data, from a left bank into a right bank, over a synthetic sky and ground](docs/images/real-flight-data.gif)
+
+*The same flight's data (log 218–230 s, from a left bank into a right bank)
+drawn over the synthetic sky and ground.*
 
 ![HUD in a 35° turn, with a chart of commanded against actual roll and pitch](docs/images/demo.jpg)
 
@@ -45,8 +50,9 @@ bright sky, cloud, fields and dusk alike:
 
 ![The same frame over four synthetic backgrounds](docs/images/backgrounds.jpg)
 
-Apart from the first picture, the images here are drawn from a simulated
-flight over a synthetic background (`scripts/make_demo.py`).
+Apart from the first two, which come from a real flight, the images here are
+drawn from a simulated flight over a synthetic background
+(`scripts/make_demo.py`).
 
 ## Features
 

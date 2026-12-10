@@ -224,8 +224,9 @@ flight-hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o h
   translation (`README.zh-TW.md`).
 - Development footage and logs are not committed. Tests use synthetic data
   until publishable samples are added. The one exception is the README demo
-  approved by the user: a still from the development flight's log 210–240 s
-  in the repository and that 30 s clip attached to the release.
+  approved by the user from the development flight's log 210–240 s: a still
+  of the HUD over the onboard video, and a GIF of the log over the synthetic
+  background. No video of the real footage is published.
 - No code is copied from other overlay tools.
 - Every HUD element is selectable from the layout, listed with all its
   options by `flight-hud elements`, and new ones can be added as extensions

@@ -9,9 +9,10 @@
   repository (README, docs) are illustrations from the simulated flight:
   maps in them are track only. The one exception, approved by the user on
   2026-12-11, is the README demo from the development flight's log 210–240 s
-  (HUD over the onboard video, no map, no coordinates): one still in
-  `docs/images/real-flight.jpg` and the clip attached to the GitHub release.
-  Nothing else from the real footage, and never the whole flight.
+  (no map, no coordinates): one still of the HUD over the onboard video
+  (`docs/images/real-flight.jpg`) and a GIF of the log over the synthetic
+  background (`docs/images/real-flight-data.gif`). No video of the real
+  footage anywhere on GitHub, nothing else from it, never the whole flight.
 - Use this project's own environment (`uv sync`, `uv run ...`). Do not borrow
   another project's environment.
 - Regenerable working files (inputs copied for development, caches, renders)

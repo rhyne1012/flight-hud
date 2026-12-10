@@ -14,9 +14,13 @@
 
 它是用設定檔操作的指令工具，沒有圖形編輯介面，由人或 AI 在終端機裡操作。
 
-[![真實飛行：HUD 疊在機上影片，向左壓坡度](docs/images/real-flight.jpg)](https://github.com/rhyne1012/flight-hud/releases/download/v0.1.0/flight-hud-demo-210-240s.mp4)
+![真實飛行：HUD 疊在機上影片，向左壓坡度](docs/images/real-flight.jpg)
 
-*真實飛行：HUD 疊在機上的魚眼影片上，向左壓 34° 坡度。點圖片可以看 30 秒的影片（紀錄檔 210–240 秒，有聲音）。*
+*真實飛行：HUD 疊在機上的魚眼影片上，向左壓 34° 坡度（紀錄檔 214 秒）。*
+
+![同一趟飛行的資料，從左坡度轉到右坡度，畫在合成的天空和地面上](docs/images/real-flight-data.gif)
+
+*同一趟飛行的資料（紀錄檔 218–230 秒，從左坡度轉到右坡度），畫在合成的天空和地面上。*
 
 ![35° 轉彎中的 HUD，下方是滾轉和俯仰的命令對實際響應圖](docs/images/demo.jpg)
 
@@ -38,7 +42,7 @@
 
 ![同一個畫面疊在四種合成背景上](docs/images/backgrounds.jpg)
 
-除了第一張，這裡的圖都是用模擬的飛行資料畫在合成背景上（`scripts/make_demo.py`）。
+除了前兩張來自真實飛行，這裡的圖都是用模擬的飛行資料畫在合成背景上（`scripts/make_demo.py`）。
 
 ## 功能
 
