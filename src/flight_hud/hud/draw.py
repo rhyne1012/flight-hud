@@ -27,7 +27,7 @@ def _color(c: RGBA) -> int:
 
 @dataclass
 class _Prim:
-    kind: str  # "stroke", "fill", "text", "backing"
+    kind: str  # "stroke", "fill", "text", "backing", "image"
     path: skia.Path | None
     color: RGBA
     width: float
@@ -37,6 +37,8 @@ class _Prim:
     blob: skia.TextBlob | None = None
     pos: Point = (0.0, 0.0)
     outlined: bool = True
+    image: skia.Image | None = None
+    matrix: skia.Matrix | None = None
 
 
 class Pen:
@@ -219,6 +221,23 @@ class Pen:
             )
         )
 
+    def image(self, image: skia.Image, matrix: skia.Matrix, opacity: float = 1.0) -> None:
+        """A picture (map tiles) placed by ``matrix``; drawn with the backings, under every mark."""
+        alpha = round(255 * min(max(opacity, 0.0), 1.0))
+        self._prims.append(
+            _Prim(
+                "image",
+                None,
+                (255, 255, 255, alpha),
+                0.0,
+                None,
+                self._clip,
+                outlined=False,
+                image=image,
+                matrix=matrix,
+            )
+        )
+
     def _stroke(
         self,
         path: skia.Path,
@@ -245,10 +264,19 @@ class Pen:
             return
         s = self.style
         canvas = self.canvas
-        for p in prims:  # backings first, under everything of this group
+        for p in prims:  # backings and pictures first, under everything of this group
             if p.kind == "backing":
                 with _clipped(canvas, p.clip):
                     canvas.drawPath(p.path, _fill_paint(p.color))
+            elif p.kind == "image":
+                with _clipped(canvas, p.clip):
+                    canvas.save()
+                    canvas.concat(p.matrix)
+                    sampling = skia.SamplingOptions(
+                        skia.FilterMode.kLinear, skia.MipmapMode.kLinear
+                    )
+                    canvas.drawImage(p.image, 0, 0, sampling, skia.Paint(Alphaf=p.color[3] / 255))
+                    canvas.restore()
         for p in prims:  # outlines
             if not p.outlined:
                 continue
@@ -267,7 +295,7 @@ class Pen:
                         p.path, _stroke_paint(s.outline, p.width + 2 * s.outline_width, p.dash)
                     )
         for p in prims:  # colours
-            if p.kind == "backing":
+            if p.kind in ("backing", "image"):
                 continue
             with _clipped(canvas, p.clip):
                 if p.kind == "text":

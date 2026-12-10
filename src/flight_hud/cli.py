@@ -16,6 +16,7 @@ from flight_hud import __version__
 from flight_hud.channels.mapping import ProfileError, stock_profile
 from flight_hud.channels.registry import CHANNELS, GROUPS, Kind
 from flight_hud.hud.background import PALETTES
+from flight_hud.hud.elements.moving_map import MapError, MovingMap
 from flight_hud.hud.layout import LayoutError, check_unit_sets, load_layout
 from flight_hud.source.report import build_report, format_report
 from flight_hud.source.ulog import load_ulog
@@ -338,6 +339,78 @@ def clip(
     typer.echo(f"wrote {out} ({n} frames, {n / fps:.1f} s)", err=True)
 
 
+@app.command(name="tiles")
+def get_tiles(
+    log: Annotated[Path | None, typer.Argument(help="PX4 ULog file (.ulg)")] = None,
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    size: SizeOpt = "1920x1080",
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Only count the tiles.")] = False,
+    max_tiles: Annotated[
+        int, typer.Option(min=1, help="Refuse to download more tiles than this at once.")
+    ] = 300,
+    user_agent: Annotated[
+        str | None,
+        typer.Option(help="HTTP User-Agent; add contact details if a source asks for them."),
+    ] = None,
+    sources: Annotated[
+        bool, typer.Option("--sources", help="List the built-in tile sources and stop.")
+    ] = False,
+) -> None:
+    """Download the map tiles a layout's map needs for one flight into the cache.
+
+    Rendering reads tiles only from the cache and never uses the network.
+    """
+    from flight_hud.map.tiles import PRESETS, USER_AGENT, cache_dir, download, tile_path
+
+    if sources:
+        for name, src in PRESETS.items():
+            typer.echo(f"{name:20} {src.licence}; zoom {src.min_zoom}-{src.max_zoom}")
+            typer.echo(f"{'':20} attribution: {src.attribution}")
+            typer.echo(f"{'':20} terms: {src.terms}")
+        if not PRESETS:
+            typer.echo("no built-in sources; give a source table as the map's background")
+        return
+    with _errors():
+        if log is None:
+            raise ValueError("give a log file (or --sources)")
+        flight = load_flight(log, profile or [])
+        w, h = _size(size)
+        maps = [e for e in _layout(layout, None).build(w, h) if isinstance(e, MovingMap)]
+        needs = [n for n in (m.tiles_needed(flight, h) for m in maps) if n is not None]
+        if not needs:
+            raise ValueError("the layout has no map with a tile background")
+        todo = []
+        for src, zoom, tiles in needs:
+            missing = [t for t in tiles if not tile_path(src, zoom, *t).exists()]
+            typer.echo(
+                f"{src.name}, zoom {zoom}: {len(tiles)} tiles, {len(missing)} not cached "
+                f"({cache_dir() / src.name})"
+            )
+            todo.append((src, zoom, missing))
+        total = sum(len(m) for _, _, m in todo)
+        if dry_run or total == 0:
+            return
+        if total > max_tiles:
+            raise ValueError(
+                f"{total} tiles to download, more than --max-tiles {max_tiles}; "
+                "use a smaller range or a lower zoom, or raise --max-tiles if the source allows"
+            )
+        failed = []
+        for src, zoom, missing in todo:
+            n = len(missing)
+            result = download(
+                src, zoom, missing, user_agent=user_agent or USER_AGENT,
+                progress=lambda i, n=n: typer.echo(f"tile {i}/{n}", err=True),
+            )  # fmt: skip
+            typer.echo(f"{src.name}, zoom {zoom}: downloaded {result.fetched}")
+            failed += result.failed
+        for z, x, y, why in failed[:10]:
+            typer.echo(f"failed: zoom {z} tile {x},{y}: {why}", err=True)
+        if failed:
+            raise typer.Exit(1)
+
+
 class _errors:
     """Turn expected failures into a one-line message and exit code 2."""
 
@@ -354,7 +427,8 @@ class _errors:
             | LayoutError
             | ValueError
             | ULogException
-            | FfmpegError,
+            | FfmpegError
+            | MapError,
         ):
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from None

@@ -82,13 +82,20 @@ roll commands to ±35°, pitch to ±30°, `command-chart` layout).
 ## Stage 4 — Map
 
 - Tile sources as presets with attribution; download for the flight bounding
-  box into the cache; offline afterwards
-- `map` element: track, current position, heading, north-up or track-up
-- Verify and document the terms of each preset source
+  box into the cache; offline afterwards — done: `flight-hud tiles`,
+  presets `eox-s2-2016`, `nlsc-emap`, `nlsc-emap-contours`; any other
+  source as a table in the layout
+- `map` element: track, current position, heading, north-up or track-up —
+  done, also heading-up, fixed range or whole flight, rectangle or circle,
+  trail and dashed rest of the flight; built-in layout `map`
+- Verify and document the terms of each preset source — done:
+  [MAP_SOURCES.md](MAP_SOURCES.md) (OpenStreetMap's tile servers forbid
+  downloading ahead, so they are not a preset)
 - README image with the map (the user asked for one): the simulated flight's
   track, never a real one, with the tile source's attribution in the image
 
-Accept: the map element renders from cache with the network disabled.
+Accept: the map element renders from cache with the network disabled. —
+covered by `tests/test_map.py`; still to be seen with real tiles.
 
 ## Stage 5 — Video
 

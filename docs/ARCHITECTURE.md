@@ -16,6 +16,8 @@ Status: plan, not yet implemented. Read together with [DESIGN.md](DESIGN.md)
 4. **Operable by an agent.** Every step is a command with text or image
    output that can be checked without a GUI. Errors say what to change.
 5. **No hidden data.** Footage, logs and map tiles stay outside the repository.
+6. **Rendering is offline.** Only `flight-hud tiles` uses the network; every
+   other command works with it switched off.
 
 ## 2. Data flow
 
@@ -59,12 +61,14 @@ src/flight_hud/
     elements/            one module per element, registered by name
     renderer.py          draw all elements for one FlightState -> RGBA array
     background.py        synthetic sky/ground background for previews
-  preview.py             single frame and contact sheet
+  map/
+    geo.py               Web Mercator: lat/lon -> pixels, tile ranges
+    tiles.py             tile sources and presets, cache, download, mosaic
+  preview.py             single frame, contact sheet, clip
+  video/                 ffmpeg encoding (clip); later probe, decode, composite
   # later stages
   sync/                  time alignment (horizon in the image against logged roll)
   camera/                lens profile, mounting angles, calibration
-  map/                   tile download, cache, track drawing
-  video/                 probe, decode, composite, encode (ffmpeg)
 ```
 
 ## 4. Channels
@@ -201,8 +205,8 @@ Done: `pitch_ladder`, `roll_scale`, `flight_path_marker`,
 `aircraft`), `speed_tape` (with a trend arrow), `altitude_tape`,
 `vertical_speed`, `heading_tape`, `mode_annunciator`, `readout` (generic value
 with label, used for g, throttle, battery, wind, log time), `strip_chart`
-(channels against time around the current moment). Later: `aoa_indexer`
-(reserved), `map`. `flight-hud elements [--layout L] [--json]` prints the
+(channels against time around the current moment), `map` (see below).
+Later: `aoa_indexer` (reserved). `flight-hud elements [--layout L] [--json]` prints the
 current list with every option; `hud/catalogue.py` builds it from the
 classes, taking each option's help from the comment after it.
 
@@ -281,6 +285,36 @@ image. Stage one ships a pinhole projection with a configurable field of view.
 The video stage adds a calibrated lens model and mounting angles behind the
 same interface, so elements do not change.
 
+### Map
+
+`map` (`hud/elements/moving_map.py`) draws the track flown so far, the
+aircraft as an arrow pointing along its heading, a scale bar and, unless the
+map is north up, a north arrow. Options choose north, track or heading up;
+the whole flight or a fixed `range` in metres around the aircraft; a
+rectangle or a circle; how much track to keep (`trail`) and whether to show
+the rest of the flight dashed (`ahead`).
+
+Positions are Web Mercator pixels at zoom 20, so the track and tiles of any
+zoom share one grid. What depends only on the flight (track at 0.5 s steps,
+scale, tiles) is prepared once per flight; each frame moves and rotates it.
+
+`background` is `"none"` (track only), a preset, or a source table (name,
+URL template, attribution, maximum zoom). Presets are only sources whose
+terms allow downloading a flight's area, rendering offline and publishing
+the video; [MAP_SOURCES.md](MAP_SOURCES.md) records what each source allows
+and why OpenStreetMap's own tiles are not offered. The zoom is chosen so that
+a tile pixel is about a pixel of a 1080-line frame, capped at the source's
+maximum. The source's attribution is always drawn, wrapped to the map's
+width, and the map is fitted above it.
+
+Tiles live in `$FLIGHT_HUD_DATA/cache/tiles/<source>/<z>/<x>/<y>.tile`
+(else `~/.cache/flight-hud/tiles`). Rendering only reads the cache: a
+missing tile stops the render with the command that downloads it.
+`flight-hud tiles LOG -l LAYOUT` works out the tiles each map of the layout
+needs for that flight (the same calculation the renderer makes), downloads
+the missing ones one request at a time with a `flight-hud/<version>`
+User-Agent, and refuses more than `--max-tiles` (300) at once.
+
 ### Preview background
 
 Without a video, frames are drawn over a synthetic background: sky and ground
@@ -298,6 +332,8 @@ how readability and horizon alignment are checked before any video exists.
 | `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
 | `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
 | `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N]` | 2 | short H.264 video over the synthetic background |
+| `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
+| `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
 | `flight-hud sync`, `calibrate`, `render` | later | see ROADMAP |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
@@ -333,12 +369,15 @@ needed, but no general abstraction layer is built up front.
   the simulated flight in `tests/demo_flight.py` (level, turn, command chart,
   metric units first), rendered over a plain background and compared with
   the committed PNGs in `tests/reference/`. A pixel counts as changed when a
-  channel differs by more than 40; up to 0.05 % changed pixels are tolerated
+  channel differs by more than 40; up to 0.01 % changed pixels are tolerated
   for anti-aliasing. A mismatch writes expected | actual | changed pixels to
   `build/reference-diff/` (uploaded by CI). After a deliberate change to the
   look, regenerate with `FLIGHT_HUD_UPDATE_REFERENCE=1 uv run pytest
   tests/test_reference.py` and review the new images. A few scenes rather
   than one per element, because the look is still changing.
+- Map tiles in tests come from a local HTTP server started by the test
+  (`tests/test_map.py`); rendering from the cache is checked with network
+  connections refused.
 
 ## 10. Later stages (outline only)
 
@@ -348,7 +387,5 @@ needed, but no general abstraction layer is built up front.
 - **Camera.** Field of view, lens distortion and mounting angles are
   estimated from the visible horizon against the logged attitude, and saved
   as a camera profile. A new camera needs a new profile, nothing else.
-- **Map.** Tiles for the flight bounding box downloaded once into the cache;
-  attribution drawn on the map; background `none` draws the track only.
 - **Video.** Decode with ffmpeg, composite, encode; or write a transparent
   layer.

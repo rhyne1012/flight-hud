@@ -58,6 +58,7 @@ uv run flight-hud frame flight.ulg --at 120 -o hud.png          # 畫一張 HUD
 uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # 幾個時刻並排
 uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # 一小段影片
 uv run flight-hud elements                      # 所有 HUD 元件和它們的選項
+uv run flight-hud tiles flight.ulg -l my-map.toml   # 先下載一次地圖圖磚
 ```
 
 `clip` 需要先安裝 [ffmpeg](https://ffmpeg.org/)，而且要能在 `PATH` 裡找到。
@@ -65,6 +66,8 @@ uv run flight-hud elements                      # 所有 HUD 元件和它們的�
 疊影片的功能完成前，HUD 會畫在合成的天空和地面上。加上
 `--layout command-chart` 會在下方多一張命令對實際響應的時間圖；
 `--layout aoa-chart` 則是攻角和側滑角的時間圖（profile 裡要先指定這兩個值的來源）。
+
+`--layout map` 會在角落加上這趟飛行的地圖。要在航跡下面放地圖時，在版面設定檔裡設定 `background`（內建的來源用 `flight-hud tiles --sources` 列出），再用 `flight-hud tiles` 為這趟飛行下載一次圖磚；之後繪製都不用網路。各來源的使用條款整理在 [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md)（英文）。
 
 每個元件和選項都可以在版面設定檔裡選；也可以用一個 Python 檔加入新的元件，不用改 `flight-hud` 本身。
 請看 [`examples/`](examples/) 和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 “Adding an element”（英文）。

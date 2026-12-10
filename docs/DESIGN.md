@@ -116,9 +116,13 @@ Map background:
   works offline afterwards
 - No tiles are bundled in the repository
 
-Candidate presets (**OPEN**: terms of each to be verified before release):
-OpenStreetMap (ODbL), Sentinel-2 cloudless 2016 by EOX (CC BY 4.0),
-NASA GIBS, and Taiwan NLSC orthophoto.
+Presets, after checking the terms (2026-12-10, [MAP_SOURCES.md](MAP_SOURCES.md)):
+Sentinel-2 cloudless 2016 by EOX (CC BY 4.0, 10 m imagery, worldwide) and
+the Taiwan e-Map open data of NLSC (Open Government Data License, Taiwan
+only). OpenStreetMap's own tile servers do not allow downloading ahead for
+offline use, and NLSC's aerial photographs are not open data, so neither is
+a preset. No openly licensed worldwide imagery finer than about 10 m was
+found.
 
 The map background can be set to none, which leaves only the track line.
 
@@ -190,4 +194,6 @@ flight-hud render   config.yaml                # full video
 
 ## 10. Open questions
 
-- Tile source presets
+- Finer imagery under the map: NLSC aerial photographs would need NLSC's
+  permission for published videos; no open worldwide source finer than
+  10 m is known

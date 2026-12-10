@@ -65,6 +65,7 @@ uv run flight-hud frame flight.ulg --at 120 -o hud.png          # one HUD frame
 uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # several moments
 uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # short video
 uv run flight-hud elements                      # every HUD element and its options
+uv run flight-hud tiles flight.ulg -l my-map.toml   # download map tiles once
 ```
 
 `clip` needs [ffmpeg](https://ffmpeg.org/) on the `PATH`.
@@ -73,6 +74,11 @@ Until the video stage exists, frames are drawn over a synthetic sky and
 ground. `--layout command-chart` adds a chart of command against response;
 `--layout aoa-chart` one of angle of attack and sideslip, when the profile
 gives them a source.
+
+`--layout map` adds a corner map of the flight. With a tile `background`
+(`flight-hud tiles --sources` lists the built-in ones), `flight-hud tiles`
+downloads the tiles for that flight once; rendering never uses the network.
+The terms of each source are in [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md).
 
 Every element and option can be chosen in a layout file, and new elements can
 be added from a Python file without changing `flight-hud`; see
