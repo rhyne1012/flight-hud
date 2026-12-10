@@ -106,10 +106,7 @@ def test_camera_and_sync_files(tmp_path, calibration):
     path = tmp_path / "cam.toml"
     save_camera(path, calibration.camera, note="test")
     back = load_camera(path)
-    assert back.camera.model_dump() == pytest.approx(
-        {k: round(v, 5) if isinstance(v, float) else v
-         for k, v in calibration.camera.camera.model_dump().items()}, abs=0.006
-    )  # fmt: skip
+    assert back.camera == calibration.camera.camera  # reads back exactly what was used
     assert np.array_equal(back.mask, calibration.camera.mask)
     assert back.valid_at(96, 54).shape == (54, 96)
     s = tmp_path / "sync.toml"
@@ -139,6 +136,16 @@ def _files(setup, calibration):
     save_camera(cam, calibration.camera)
     save_sync(calibration.sync, sync)
     return d, log, video, cam, sync
+
+
+def test_sync_with_the_camera_file_reuses_the_calibration_scan(setup, calibration):
+    d, log, video, cam, _ = _files(setup, calibration)
+    scans = d / "data" / "cache" / "horizon"
+    before = sorted(scans.iterdir())
+    r = runner.invoke(app, ["sync", str(log), str(video), "-c", str(cam), "-o", str(d / "s.toml")])
+    assert r.exit_code == 0, r.output
+    assert sorted(scans.iterdir()) == before  # no new scan
+    assert load_sync(d / "s.toml").offset == pytest.approx(calibration.sync.offset, abs=1e-4)
 
 
 def test_check_command(setup, calibration):

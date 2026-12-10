@@ -72,6 +72,17 @@ class CameraFile:
         return self.mask[np.ix_(ys, xs)]
 
 
+# Decimals a camera file keeps, far finer than a fit can tell apart.
+DECIMALS = {"hfov": 2, "k1": 5, "k2": 5, "center_x": 5, "center_y": 5,
+            "mount_pitch": 2, "mount_roll": 2, "mount_yaw": 2}  # fmt: skip
+
+
+def as_saved(c: CameraConfig) -> CameraConfig:
+    """The camera as its file will read back, so a scan made with it is found
+    in the cache again when the file is used."""
+    return c.model_copy(update={k: round(getattr(c, k), n) for k, n in DECIMALS.items()})
+
+
 def save_camera(path: str | Path, cam: CameraFile, note: str = "") -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -369,6 +380,7 @@ def calibrate(
     up_opt = expected_body.at(lt[pick])
     up_body = Camera(w, h).optical_to_body(up_opt)
     cfg, score = fit_camera(frames, up_body, valid, lens, pixels=fit_pixels)
+    cfg = as_saved(cfg)
     cam = cfg.camera(w, h)
 
     say("finding the horizon again with the fitted camera")
