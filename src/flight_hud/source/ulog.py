@@ -110,7 +110,13 @@ def _sample_times(data: Mapping[str, np.ndarray], start_us: int) -> np.ndarray:
 
 
 def load_ulog(path: str | Path, topics: Iterable[str] | None = None) -> RawLog:
-    """Load a ULog file. ``topics`` limits which topics are parsed."""
+    """Load a ULog file. ``topics`` limits which topics are parsed.
+
+    With ``topics`` the log ends at the last sample of those topics (pyulog
+    skips the others). The stock profile reads attitude, which PX4 logs to
+    the end, so this differs from the full log by milliseconds (20 ms on the
+    development log); parsing everything would cost a third more time.
+    """
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"log file not found: {path}")

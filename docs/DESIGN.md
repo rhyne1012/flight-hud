@@ -174,7 +174,10 @@ any sensor file written by the camera, so it works the same for any camera.
   The best and second-best peaks are reported.
 - Fine: offset, drift and a roll and pitch bias fitted by robust least
   squares, so frames where the horizon is found wrongly do not pull the
-  result.
+  result. Only frames the log covers are used (with half a second of log on
+  each side, read as the HUD reads it, so a gap in the log is a gap here);
+  the set is fixed before the fit, so footage recorded after the log stops
+  neither pulls the offset nor counts as agreement.
 - Check: the offset is fitted again in each minute of footage; the spread
   shows whether the alignment holds through the flight.
 

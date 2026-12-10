@@ -339,7 +339,7 @@ def calibrate(
     expected_body = Expected(flight, Camera(w, h))  # aligned camera: optical "up" of the body
     good = track0.good()
     lt = np.asarray(sync0.log_time(track0.t))
-    inside = good & (lt > expected_body.t0) & (lt < expected_body.t1)
+    inside = good & np.isfinite(expected_body.at(lt)).all(-1)
     cand = np.flatnonzero(inside)
     if len(cand) < 30:
         raise CalibrationError("fewer than 30 frames show the horizon while the log runs")

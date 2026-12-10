@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from flight_hud.cache import cache_root
-from flight_hud.hud.projection import Camera, quat_to_dcm
+from flight_hud.hud.projection import Camera
 from flight_hud.timeline import FlightData
 from flight_hud.video.fit import robust_lsq
 from flight_hud.video.horizon import HorizonFinder
@@ -38,6 +38,7 @@ SCAN_VERSION = 1  # bump when scan results change meaning
 MIN_OVERLAP = 30.0  # seconds of footage and log that must overlap
 HUBER = 3 * DEG  # residuals beyond this count linearly in the fine fit
 WINDOW = 60.0  # seconds, for the per-window offset check
+MARGIN = 0.5  # seconds of log needed on each side of a frame used in the fine fit
 
 
 class SyncError(RuntimeError):
@@ -157,25 +158,27 @@ def scan(
 
 
 class Expected:
-    """The horizon the log predicts for a camera, at any log time."""
+    """The horizon the log predicts for a camera, at any log time.
+
+    The attitude is read as the HUD reads it (the timeline's interpolation),
+    so a gap in the log is a gap here too.
+    """
 
     def __init__(self, flight: FlightData, camera: Camera) -> None:
         if not flight.has("attitude.q"):
             raise SyncError("the log has no attitude; footage cannot be aligned with it")
         s = flight["attitude.q"]
         self.t0, self.t1 = float(s.t[0]), float(s.t[-1])
-        down = np.array([0.0, 0.0, -1.0])
-        up_body = np.array([quat_to_dcm(q).T @ down for q in s.v])
-        self.t = s.t
-        self.up = camera.body_to_optical(up_body)
+        self._flight, self._camera = flight, camera
 
     def at(self, t: np.ndarray) -> np.ndarray:
-        """Unit "up" in camera axes at log times ``t`` (NaN outside the log)."""
+        """Unit "up" in camera axes at log times ``t``; NaN where the log has no attitude."""
         t = np.asarray(t, dtype=np.float64)
-        out = np.stack([np.interp(t, self.t, self.up[:, k]) for k in range(3)], axis=-1)
-        out /= np.linalg.norm(out, axis=-1, keepdims=True)
-        out[(t < self.t0) | (t > self.t1)] = np.nan
-        return out
+        q = self._flight.sample_many(t.ravel(), ["attitude.q"])["attitude.q"]
+        w, x, y, z = q.T
+        # Earth "up" in body axes: minus the last row of the body-to-earth matrix.
+        up_body = -np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)
+        return self._camera.body_to_optical(up_body).reshape(*t.shape, 3)
 
 
 def _roll_pitch(up: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -259,6 +262,8 @@ def align(
     dt = float(np.median(np.diff(t_img)))
     log_grid = np.arange(expected.t0, expected.t1, dt)
     roll_log, _ = _roll_pitch(expected.at(log_grid))
+    w_log = np.isfinite(roll_log).astype(float)  # no weight in a gap of the log
+    roll_log = np.where(np.isfinite(roll_log), roll_log, 0.0)
     feat_log = np.stack([np.sin(roll_log), np.cos(roll_log)], -1)
     feat_img = np.stack([np.sin(roll_img), np.cos(roll_img)], -1)
     idx = np.round((t_img - t_img[0]) / dt).astype(int)
@@ -266,7 +271,7 @@ def align(
     wa = np.zeros(idx[-1] + 1)
     a[idx], wa[idx] = feat_img, good.astype(float)
     min_n = int(min(MIN_OVERLAP / dt, 0.5 * min(len(a), len(log_grid))))
-    shifts, corr = _ncc_all_offsets(a, wa, feat_log, np.ones(len(log_grid)), min_n)
+    shifts, corr = _ncc_all_offsets(a, wa, feat_log, w_log, min_n)
     if np.all(np.isnan(corr)):
         raise SyncError("footage and log do not overlap by 30 s at any offset")
     k = int(np.nanargmax(corr))
@@ -274,8 +279,14 @@ def align(
     far = np.abs(shifts - shifts[k]) * dt > 2.0
     runner_up = float(np.nanmax(np.where(far, corr, np.nan))) if far.any() else math.nan
 
-    # Fine: robust fit of offset, drift and constant biases.
-    sel = good
+    # Fine: robust fit of offset, drift and constant biases. The frames are
+    # chosen once: those with log attitude within MARGIN around them at the
+    # coarse offset, so moving the offset cannot drop frames from the fit.
+    sel = good.copy()
+    for d in np.linspace(-MARGIN, MARGIN, 11):
+        sel &= np.isfinite(expected.at(offset0 + t_img + d)).all(-1)
+    if sel.sum() < 50:
+        raise SyncError("fewer than 50 frames with a clear horizon fall inside the log")
 
     def residuals(p: np.ndarray) -> np.ndarray:
         up = expected.at(p[0] + t_img[sel] * (1 + p[1] * 1e-6))
@@ -284,7 +295,7 @@ def align(
         if use_pitch:
             r.append(pitch_img[sel] - p_log - p[3])
         res = np.concatenate(r)
-        return np.where(np.isfinite(res), res, 0.0)
+        return np.where(np.isfinite(res), res, 0.0)  # only past MARGIN, not in practice
 
     x0 = np.array([offset0, 0.0, 0.0, 0.0])
     steps = np.array([1e-3, 1.0, 1e-3, 1e-3])

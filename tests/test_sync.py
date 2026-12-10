@@ -14,13 +14,23 @@ import pytest
 from typer.testing import CliRunner
 
 from flight_hud.cli import app
-from flight_hud.hud.projection import View, earth_direction
+from flight_hud.hud.projection import Camera, View, earth_direction
 from flight_hud.timeline import load_flight
 from flight_hud.video.calibrate import CameraFile, calibrate, load_camera, save_camera
 from flight_hud.video.probe import Footage, probe
 from flight_hud.video.render import plan_output
-from flight_hud.video.sync import Sync, load_sync, save_sync
+from flight_hud.video.sync import (
+    MARGIN,
+    Expected,
+    Sync,
+    Track,
+    align,
+    load_sync,
+    save_sync,
+)
 from tests import fake_footage as ff
+from tests.demo_flight import simulate
+from tests.ulogwriter import write_ulog
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 FRAME = 1 / ff.FPS
@@ -206,3 +216,32 @@ def test_camera_file_needs_its_mask(tmp_path):
     path.with_suffix(".mask.png").unlink()
     with pytest.raises(FileNotFoundError, match="mask"):
         load_camera(path)
+
+
+def test_footage_running_past_the_log_is_left_out_of_the_fit(setup):
+    """The camera often records on after the log stops; those frames must not
+    count as agreeing, and the offset must not move."""
+    flight = setup[2]
+    cam = Camera(640, 360)
+    expected = Expected(flight, cam)
+    t = np.arange(0.0, expected.t1 - ff.OFFSET + 10.0, 0.1)  # 10 s past the log's end
+    up = expected.at(ff.OFFSET + t)
+    past = ~np.isfinite(up).all(1)
+    up[past] = cam.body_to_optical(np.array([0.0, 0.0, -1.0]))  # a level horizon
+    sync = align(Track(t, up, np.ones(len(t))), flight)
+    assert abs(sync.offset - ff.OFFSET) < 1e-3 and abs(sync.drift_ppm) < 50
+    assert sync.samples == (ff.OFFSET + t < expected.t1 - MARGIN).sum()
+    assert sync.rms_deg < 0.1
+
+
+def test_a_gap_in_the_attitude_is_a_gap_for_the_sync_too(tmp_path):
+    spec = simulate()
+    for topic in spec.topics:
+        if topic.name == "vehicle_attitude":
+            t = (topic.fields["timestamp"] - topic.fields["timestamp"][0]) / 1e6
+            keep = ~((t > 20.0) & (t < 21.0))
+            topic.fields = {k: v[keep] for k, v in topic.fields.items()}
+    flight = load_flight(write_ulog(tmp_path / "gap.ulg", spec))
+    up = Expected(flight, Camera(640, 360)).at(np.array([10.0, 20.5]))
+    assert np.isfinite(up[0]).all() and np.isnan(up[1]).all()
+    assert "attitude.q" not in flight.sample(20.5)  # the HUD sees the same gap
