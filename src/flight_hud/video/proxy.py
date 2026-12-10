@@ -55,7 +55,11 @@ def make_proxy(info: VideoInfo, width: int = ANALYSIS_WIDTH, hwaccel: str | None
 def proxy_footage(
     footage: Footage, width: int = ANALYSIS_WIDTH, hwaccel: str | None = None
 ) -> Footage:
-    """The footage as small copies (made on first use, in parallel)."""
+    """The footage as small copies (made on first use, in parallel).
+
+    ``hwaccel`` (for example "cuda") lets ffmpeg decode on the GPU; at this
+    size the frames are the same as decoded on the CPU.
+    """
     with ThreadPoolExecutor(max_workers=min(4, len(footage.parts))) as pool:
         paths = list(pool.map(lambda p: make_proxy(p, width, hwaccel), footage.parts))
     small = Footage(paths)

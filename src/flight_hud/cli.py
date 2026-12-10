@@ -352,6 +352,13 @@ CameraOpt = Annotated[
     typer.Option("--camera", "-c", help="Camera file from `flight-hud calibrate`."),
 ]
 LensOpt = Annotated[str, typer.Option(help="Lens model: fisheye or pinhole.")]
+HwaccelOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="Decode on the GPU when making the analysis copy, for example cuda "
+        "(`ffmpeg -hwaccels` lists them). The copy is the same; only the first run is faster."
+    ),
+]
 PresetOpt = Annotated[
     str,
     typer.Option(
@@ -405,6 +412,7 @@ def sync(
     profile: ProfileOpt = None,
     camera: CameraOpt = None,
     lens: LensOpt = "fisheye",
+    hwaccel: HwaccelOpt = None,
     jobs: JobsOpt = None,
 ) -> None:
     """Find the time offset between footage and log from the horizon in the picture.
@@ -421,7 +429,7 @@ def sync(
             flight = load_flight(log, profile or [])
             footage = Footage(videos)
             _say("making the analysis copy of the footage (once per file)")
-            proxy = proxy_footage(footage)
+            proxy = proxy_footage(footage, hwaccel=hwaccel)
             w, h = proxy.size
             step = max(1, round(proxy.fps / 10))  # about 10 frames a second
             cam_file = _camera_file(camera)
@@ -465,6 +473,7 @@ def calibrate(
         typer.Option("--sync", help="Sync file to write (default: sync.toml beside --out)."),
     ] = None,
     lens: LensOpt = "fisheye",
+    hwaccel: HwaccelOpt = None,
     layout: LayoutOpt = None,
     jobs: JobsOpt = None,
 ) -> None:
@@ -481,7 +490,7 @@ def calibrate(
         try:
             flight = load_flight(log, profile or [])
             footage = Footage(videos)
-            cal = calibrate(footage, flight, lens, _jobs(jobs), progress=_say)
+            cal = calibrate(footage, flight, lens, _jobs(jobs), progress=_say, hwaccel=hwaccel)
         except (CalibrationError, SyncError) as e:
             raise ValueError(str(e)) from None
         save_camera(out, cal.camera, note=f"From {', '.join(v.name for v in videos)}.")

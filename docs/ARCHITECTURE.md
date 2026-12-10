@@ -355,6 +355,10 @@ chunks read across a join lose or repeat none.
 wide (`$FLIGHT_HUD_DATA/cache/proxy/`, keyed by path, size and modification
 time). The horizon search reads only these copies, so a full flight is
 analysed in minutes; the horizon found is cached too (`cache/horizon/`).
+`--hwaccel cuda` (calibrate, sync) decodes on the GPU for the copy: the
+frames are the same and the copy is made about 2.5 times faster. It is not
+offered for `render`: at full size the GPU decoder loses the footage's
+full colour range, which shifts colours.
 
 **Horizon.** For one frame, `HorizonFinder` scores candidate "up" directions
 in camera axes: each splits the frame's world pixels into a sky side and a

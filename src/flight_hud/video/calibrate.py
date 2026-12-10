@@ -355,10 +355,12 @@ def calibrate(
     progress: Callable[[str], None] | None = None,
     fit_frames: int = FIT_FRAMES,
     fit_pixels: tuple[int, int] = FIT_PIXELS,
+    hwaccel: str | None = None,
 ) -> Calibration:
+    """``hwaccel`` (for example "cuda") decodes on the GPU to make the analysis copy."""
     say = progress or (lambda _msg: None)
     say("making the analysis copy of the footage (once per file)")
-    proxy = proxy_footage(footage)
+    proxy = proxy_footage(footage, hwaccel=hwaccel)
     w, h = proxy.size
     coarse_step = max(1, round(proxy.fps / 5))  # about 5 frames a second
 
