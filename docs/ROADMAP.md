@@ -31,7 +31,7 @@ Accept:
   20 Hz source, no wrap jumps)
 - Tests pass with no flight data in the repository
 
-## Stage 2 — HUD drawing (in progress)
+## Stage 2 — HUD drawing (done)
 
 0. Bundled font (B612) with its licence file — done
 1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling — done
@@ -44,7 +44,8 @@ Accept:
 5. `hud/layout.py` and a default layout following DESIGN.md section 4 — done
 6. `flight-hud frame`, `sheet`, `clip` — done (clip renders frames in worker
    processes and pipes them to ffmpeg)
-7. Reference-image tests per element — to do (render tests exist)
+7. Reference-image tests — done, as four whole-frame scenes rather than one
+   per element (`tests/test_reference.py`)
 8. README demo images rendered from synthetic flight data — done
    (`scripts/make_demo.py`)
 

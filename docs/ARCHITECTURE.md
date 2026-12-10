@@ -296,8 +296,16 @@ needed, but no general abstraction layer is built up front.
   carries no flight data.
 - A local development log can be pointed to with `FLIGHT_HUD_DEV_ULOG`;
   tests that need it are skipped when it is unset.
-- Each element has reference images at fixed states; comparison allows a
-  small tolerance. Reference images are synthetic and are committed.
+- Reference images (`tests/test_reference.py`): a few whole-frame scenes of
+  the simulated flight in `tests/demo_flight.py` (level, turn, command chart,
+  metric units first), rendered over a plain background and compared with
+  the committed PNGs in `tests/reference/`. A pixel counts as changed when a
+  channel differs by more than 40; up to 0.05 % changed pixels are tolerated
+  for anti-aliasing. A mismatch writes expected | actual | changed pixels to
+  `build/reference-diff/` (uploaded by CI). After a deliberate change to the
+  look, regenerate with `FLIGHT_HUD_UPDATE_REFERENCE=1 uv run pytest
+  tests/test_reference.py` and review the new images. A few scenes rather
+  than one per element, because the look is still changing.
 
 ## 10. Later stages (outline only)
 

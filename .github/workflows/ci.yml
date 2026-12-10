@@ -22,3 +22,10 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      # On a reference-image mismatch: expected | actual | changed pixels.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-diff-${{ matrix.python }}
+          path: build/reference-diff/
+          if-no-files-found: ignore
