@@ -1,0 +1,146 @@
+"""Layout files: which elements are shown, where, and in which style."""
+
+from __future__ import annotations
+
+import tomllib
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+import flight_hud.hud.elements  # noqa: F401  (registers the elements)
+from flight_hud.hud.elements.base import REGISTRY, UNIT_SYSTEMS, Element
+from flight_hud.hud.projection import Camera
+from flight_hud.hud.style import StyleConfig
+
+DEFAULT_LAYOUT = "default.toml"
+
+
+class LayoutError(ValueError):
+    """A layout file is invalid; the message says what to change."""
+
+
+class CameraConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hfov: float = Field(90.0, gt=10, lt=170)
+    mount_pitch: float = 0.0
+    mount_roll: float = 0.0
+    mount_yaw: float = 0.0
+
+    def camera(self, width: int, height: int) -> Camera:
+        return Camera(width, height, self.hfov, self.mount_yaw, self.mount_pitch, self.mount_roll)
+
+
+class ElementConfig(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    type: str
+    box: tuple[float, float, float, float]
+
+    @field_validator("type")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        if v not in REGISTRY:
+            raise ValueError(f"unknown element type {v!r}; known: {', '.join(sorted(REGISTRY))}")
+        return v
+
+    @field_validator("box")
+    @classmethod
+    def _box(cls, v):
+        x0, y0, x1, y1 = v
+        if not (x0 < x1 and y0 < y1):
+            raise ValueError("box must be [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
+        return v
+
+    def options(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+class Layout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    units: str | list[str] = "metric"
+    camera: CameraConfig = Field(default_factory=CameraConfig)
+    style: StyleConfig = Field(default_factory=StyleConfig)
+    element: list[ElementConfig] = Field(default_factory=list)
+
+    @field_validator("units")
+    @classmethod
+    def _units(cls, v: str | list[str]) -> str | list[str]:
+        check_unit_sets(v)
+        return v
+
+    def unit_sets(self) -> tuple[dict[str, str], dict[str, str] | None]:
+        """The first unit set and the second one (shown smaller), or None."""
+        names = [self.units] if isinstance(self.units, str) else self.units
+        first = dict(UNIT_SYSTEMS[names[0]])
+        return first, (dict(UNIT_SYSTEMS[names[1]]) if len(names) > 1 else None)
+
+    def build(self, width: int, height: int) -> list[Element]:
+        out: list[Element] = []
+        for i, e in enumerate(self.element):
+            cls = REGISTRY[e.type]
+            try:
+                opts = cls.Options(**e.options())
+            except ValidationError as err:
+                raise LayoutError(_explain(f"element[{i}] ({e.type})", err)) from None
+            x0, y0, x1, y1 = e.box
+            out.append(cls((x0 * width, y0 * height, x1 * width, y1 * height), opts))
+        return out
+
+
+def load_layout(path: str | Path | None = None) -> Layout:
+    """Load a layout file, or a built-in layout by name (``default``, ``command-chart``)."""
+    text, where = _layout_text(path)
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise LayoutError(f"{where}: not valid TOML: {e}") from None
+    try:
+        layout = Layout.model_validate(data)
+        layout.build(1920, 1080)  # validates element options
+    except ValidationError as e:
+        raise LayoutError(_explain(where, e)) from None
+    except LayoutError as e:
+        raise LayoutError(f"{where}: {e}") from None
+    return layout
+
+
+def _explain(where: str, err: ValidationError) -> str:
+    lines = [f"{where}: invalid layout"]
+    for e in err.errors():
+        loc = ".".join(str(p) for p in e["loc"])
+        lines.append(f"  {loc}: {e['msg']}" if loc else f"  {e['msg']}")
+    return "\n".join(lines)
+
+
+def check_unit_sets(v: str | list[str]) -> None:
+    names = [v] if isinstance(v, str) else list(v)
+    if not 1 <= len(names) <= 2:
+        raise ValueError('units takes one unit set or two, e.g. ["metric", "aviation"]')
+    for n in names:
+        if n not in UNIT_SYSTEMS:
+            raise ValueError(f"unknown unit set {n!r}; choose from {', '.join(UNIT_SYSTEMS)}")
+    if len(names) == 2 and names[0] == names[1]:
+        raise ValueError("the two unit sets must differ")
+
+
+def builtin_layouts() -> list[str]:
+    files = resources.files("flight_hud.hud.layouts").iterdir()
+    return sorted(p.name[:-5] for p in files if p.name.endswith(".toml"))
+
+
+def _layout_text(path: str | Path | None) -> tuple[str, str]:
+    builtin = resources.files("flight_hud.hud.layouts")
+    if path is None:
+        return builtin.joinpath(DEFAULT_LAYOUT).read_text(), DEFAULT_LAYOUT
+    path = Path(path)
+    if not path.exists() and path.suffix == "" and path.name in builtin_layouts():
+        return builtin.joinpath(f"{path.name}.toml").read_text(), f"{path.name} (built-in)"
+    try:
+        return path.read_text(), str(path)
+    except FileNotFoundError:
+        names = ", ".join(builtin_layouts())
+        raise LayoutError(f"layout not found: {path} (built-in layouts: {names})") from None

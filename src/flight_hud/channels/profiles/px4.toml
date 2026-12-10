@@ -75,16 +75,9 @@ source = "vehicle_acceleration.xyz[2]"
 [channel."cmd.q"]
 source = "vehicle_attitude_setpoint.q_d"
 
-# roll_body, pitch_body and yaw_body exist up to 1.15; later releases have
-# only q_d, from which cmd.roll, cmd.pitch and cmd.heading are derived.
-[channel."cmd.roll"]
-source = "vehicle_attitude_setpoint.roll_body"
-
-[channel."cmd.pitch"]
-source = "vehicle_attitude_setpoint.pitch_body"
-
-[channel."cmd.heading"]
-source = "vehicle_attitude_setpoint.yaw_body"
+# cmd.roll, cmd.pitch and cmd.heading are derived from q_d, which every
+# release fills. roll_body, pitch_body and yaw_body (up to 1.15) are not used:
+# some firmware builds log them as zeros.
 
 [channel."cmd.airspeed"]
 source = [

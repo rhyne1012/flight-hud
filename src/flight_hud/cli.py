@@ -15,6 +15,8 @@ from pyulog.core import ULogException
 from flight_hud import __version__
 from flight_hud.channels.mapping import ProfileError, stock_profile
 from flight_hud.channels.registry import CHANNELS, GROUPS, Kind
+from flight_hud.hud.background import PALETTES
+from flight_hud.hud.layout import LayoutError, check_unit_sets, load_layout
 from flight_hud.source.report import build_report, format_report
 from flight_hud.source.ulog import load_ulog
 from flight_hud.timeline import build_flight, load_flight, resolve_profile
@@ -34,6 +36,43 @@ ProfileOpt = Annotated[
     ),
 ]
 LogArg = Annotated[Path, typer.Argument(help="PX4 ULog file (.ulg)")]
+LayoutOpt = Annotated[
+    Path | None, typer.Option("--layout", "-l", help="Layout file (default: built-in).")
+]
+SizeOpt = Annotated[str, typer.Option(help="Frame size WIDTHxHEIGHT.")]
+UnitsOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="Unit sets, overriding the layout: metric (km/h, m), aviation (kt, ft), "
+        "or two separated by a comma, the first shown large."
+    ),
+]
+BACKGROUNDS = [*PALETTES, "none"]
+
+
+def _size(text: str) -> tuple[int, int]:
+    try:
+        w, h = (int(x) for x in text.lower().split("x"))
+    except ValueError:
+        raise ValueError(f"size must look like 1920x1080, got {text!r}") from None
+    if not (16 <= w <= 8192 and 16 <= h <= 8192):
+        raise ValueError(f"size {w}x{h} is out of range")
+    return w, h
+
+
+def _layout(path: Path | None, units: str | None):
+    layout = load_layout(path)
+    if units is not None:
+        names = [u.strip() for u in units.split(",") if u.strip()]
+        check_unit_sets(names)
+        layout = layout.model_copy(update={"units": names})
+    return layout
+
+
+def _background(name: str) -> str | None:
+    if name not in BACKGROUNDS:
+        raise ValueError(f"unknown background {name!r}; choose from {', '.join(BACKGROUNDS)}")
+    return None if name == "none" else name
 
 
 def _version(value: bool) -> None:
@@ -173,6 +212,65 @@ def list_channels() -> None:
         typer.echo("")
 
 
+@app.command()
+def frame(
+    log: LogArg,
+    at: Annotated[float, typer.Option("--at", help="Log time in seconds.")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")],
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    background: Annotated[
+        str, typer.Option(help="Synthetic background: " + ", ".join(BACKGROUNDS))
+    ] = "clear",
+    size: SizeOpt = "1920x1080",
+    units: UnitsOpt = None,
+) -> None:
+    """Render one HUD frame at a log time to PNG."""
+    from flight_hud.preview import render_frame, save_png
+
+    with _errors():
+        flight = load_flight(log, profile or [])
+        rgba = render_frame(
+            flight, _layout(layout, units), at, _size(size), _background(background)
+        )
+        save_png(rgba, out)
+    typer.echo(f"wrote {out}", err=True)
+
+
+@app.command()
+def sheet(
+    log: LogArg,
+    times: Annotated[str, typer.Option(help="Comma-separated log times in seconds.")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")],
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    backgrounds: Annotated[
+        str, typer.Option(help="Comma-separated backgrounds (columns).")
+    ] = "clear,bright,overcast,dusk",
+    size: SizeOpt = "1920x1080",
+    cell_width: Annotated[int, typer.Option(min=160, help="Width of each cell in pixels.")] = 960,
+    columns: Annotated[
+        int | None, typer.Option(min=1, help="Cells per row (default: one per background).")
+    ] = None,
+    units: UnitsOpt = None,
+) -> None:
+    """Render a contact sheet: rows are times, columns are backgrounds."""
+    from flight_hud.preview import contact_sheet, save_png
+
+    with _errors():
+        flight = load_flight(log, profile or [])
+        ts = [float(x) for x in times.split(",") if x.strip()]
+        for t in ts:
+            if not 0.0 <= t <= flight.duration:
+                raise ValueError(f"time {t} s is outside the log (0 to {flight.duration:.1f} s)")
+        bgs = [_background(b.strip()) for b in backgrounds.split(",") if b.strip()]
+        rgba = contact_sheet(
+            flight, _layout(layout, units), ts, bgs, _size(size), cell_width, columns
+        )
+        save_png(rgba, out)
+    typer.echo(f"wrote {out}", err=True)
+
+
 class _errors:
     """Turn expected failures into a one-line message and exit code 2."""
 
@@ -182,7 +280,9 @@ class _errors:
     def __exit__(self, exc_type, exc, tb):
         if exc is None:
             return False
-        if isinstance(exc, FileNotFoundError | ProfileError | ValueError | ULogException):
+        if isinstance(
+            exc, FileNotFoundError | ProfileError | LayoutError | ValueError | ULogException
+        ):
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from None
         return False

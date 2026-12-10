@@ -67,6 +67,9 @@ def flight_spec() -> LogSpec:
     utc_us = np.round((UTC0 + t_gps) * 1e6).astype(np.uint64)
     utc_us[:2] = 0  # no GPS time yet
 
+    t_sp = _times(20)
+    q_d = euler_to_quat(np.full(len(t_sp), 0.3), np.full(len(t_sp), 0.05), true_yaw(t_sp))
+
     t_st = _times(2, first=0.0)
     nav_state = np.where(t_st < 10.0, 0, 15).astype(np.uint8)
 
@@ -123,6 +126,15 @@ def flight_spec() -> LogSpec:
                 "nav_state": nav_state,
                 "vehicle_type": np.full(len(t_st), 2, np.uint8),
                 "is_vtol": np.zeros(len(t_st), np.bool_),
+            },
+        ),
+        Topic(
+            # Some firmware builds fill only q_d and log the Euler fields as zeros.
+            "vehicle_attitude_setpoint",
+            {
+                "timestamp": _stamp(t_sp),
+                "q_d": q_d.astype(np.float32),
+                "roll_body": np.zeros(len(t_sp), np.float32),
             },
         ),
         Topic("tecs_status", {"timestamp": _stamp(t_tecs), "equivalent_airspeed_sp": eas_sp}),

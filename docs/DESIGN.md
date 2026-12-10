@@ -71,14 +71,22 @@ Conventions followed by the default layout:
 
 Commanded versus actual:
 
-- Commanded values are magenta, actual values are white or green
-- Speed and altitude commands are bugs on the tapes
+- Commanded values are cyan (the colour of selected values on Airbus and
+  Garmin displays), actual values are white
+- Speed and altitude commands are bugs on the tapes, with the commanded value
+  above the tape
 - Attitude command is a flight director symbol on the pitch ladder
+- Optional strip chart (`strip_chart`): command against response over the last
+  and the next few seconds, with a line at the current moment
 
 Readability:
 
 - Every line and character has a dark outline so it reads over sky and ground
-- One unit system per item (default: m/s and m); no dual scales
+- Viewers with and without an aviation background watch the same video, so
+  speed, altitude and vertical speed are shown in two unit sets at once:
+  by default kt, ft and fpm large, km/h, m and m/s small underneath. The
+  order can be swapped or one set dropped. Scales are drawn in the first set
+  only; no dual scales
 - Colours checked for colour-blind readers
 
 Map background:

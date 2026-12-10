@@ -4,7 +4,8 @@ HUD overlay for flight videos from PX4 ULog.
 
 [繁體中文](README.zh-TW.md)
 
-> **Status: early development.** The log reader works; the HUD drawing is next.
+> **Status: early development.** The log reader works and HUD frames can be
+> previewed over a synthetic background; overlaying on video comes later.
 > See [docs/DESIGN.md](docs/DESIGN.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 `flight-hud` reads a PX4 `.ulg` flight log and an onboard video of the same
@@ -34,7 +35,12 @@ uv sync
 uv run flight-hud inspect flight.ulg            # what the log contains
 uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
 uv run flight-hud channels                      # every channel and its PX4 source
+uv run flight-hud frame flight.ulg --at 120 -o hud.png          # one HUD frame
+uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # several moments
 ```
+
+Until the video stage exists, frames are drawn over a synthetic sky and
+ground. `--layout command-chart` adds a chart of command against response.
 
 `inspect` lists each channel with the topic it was read from, its rate and
 coverage, and flags logs from custom firmware. Topics that stock PX4 does not

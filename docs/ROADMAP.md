@@ -31,18 +31,20 @@ Accept:
   20 Hz source, no wrap jumps)
 - Tests pass with no flight data in the repository
 
-## Stage 2 — HUD drawing
+## Stage 2 — HUD drawing (in progress)
 
-0. Bundled font (B612) with its licence file
-1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling
-2. `hud/projection.py`: pinhole projection
-3. `hud/background.py`: synthetic sky/ground palettes
+0. Bundled font (B612) with its licence file — to do (system font for now)
+1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling — done
+2. `hud/projection.py`: pinhole projection — done
+3. `hud/background.py`: synthetic sky/ground palettes — done
 4. Elements, in this order: `pitch_ladder` with horizon line, `roll_scale`,
    `speed_tape`, `altitude_tape`, `heading_tape`, `vertical_speed`,
-   `flight_path_marker`, `mode_annunciator`, `readout`
-5. `hud/layout.py` and a default layout following DESIGN.md section 4
-6. `flight-hud frame`, `sheet`, `clip`
-7. Reference-image tests per element
+   `flight_path_marker`, `mode_annunciator`, `readout` — done; two unit sets
+   shown together
+5. `hud/layout.py` and a default layout following DESIGN.md section 4 — done
+6. `flight-hud frame`, `sheet` — done; `clip` — to do
+7. Reference-image tests per element — to do (render tests exist)
+8. README demo images rendered from synthetic flight data — to do
 
 Accept:
 - A contact sheet of the default layout over all background palettes is
@@ -56,7 +58,9 @@ Accept:
 - Command channels in the stock profile and in a user profile for the
   development log
 - Bugs on speed and altitude tapes, flight director on the ladder, command
-  readouts; magenta for commands
+  readouts; cyan for commands (tape bugs and readouts done in stage 2)
+- Strip chart of command against response (`strip_chart`, done early at the
+  user's request; built-in layout `command-chart`)
 - Trend indicators where conventional (speed trend)
 
 Accept: a clip of a manoeuvre shows command and response moving separately

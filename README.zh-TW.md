@@ -4,7 +4,8 @@
 
 [English](README.md)
 
-> **狀態：開發初期。** 紀錄檔讀取已經完成，下一步是畫 HUD。
+> **狀態：開發初期。** 紀錄檔讀取已經完成，HUD 畫面可以先疊在合成背景上預覽；
+> 疊到影片上是之後的事。
 > 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。
 
 `flight-hud` 讀取 PX4 的 `.ulg` 飛行紀錄檔和同一次飛行的機上影片，把兩者的時間對齊，
@@ -32,7 +33,12 @@ uv sync
 uv run flight-hud inspect flight.ulg            # 紀錄檔裡有什麼
 uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
 uv run flight-hud channels                      # 所有數值和它們在 PX4 裡的來源
+uv run flight-hud frame flight.ulg --at 120 -o hud.png          # 畫一張 HUD
+uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # 幾個時刻並排
 ```
+
+疊影片的功能完成前，HUD 會畫在合成的天空和地面上。加上
+`--layout command-chart` 會在下方多一張命令對實際響應的時間圖。
 
 `inspect` 會列出每個數值是從哪個 topic 讀來的、頻率多少、涵蓋多少時間，
 也會標出來自自訂韌體的紀錄檔。原生 PX4 沒有的 topic，可以用 `--profile`

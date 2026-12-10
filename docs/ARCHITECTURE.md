@@ -180,21 +180,28 @@ profile.
 
 ### Elements
 
-Every element is a class with the same small interface:
+Every element is a class with the same small interface
+(`hud/elements/base.py`):
 
 ```python
 class Element:
     name: str  # used in layout files
     needs: tuple[str, ...]  # channels; missing -> element not drawn
-    optional: tuple[str, ...]  # channels that add detail when present
+    Options: type[pydantic.BaseModel]  # the element's table in the layout
 
-    def draw(self, canvas, state, box, style, projection): ...
+    def draw(self, frame: Frame) -> None: ...
 ```
 
-First set: `pitch_ladder`, `roll_scale`, `flight_path_marker`,
-`flight_director`, `speed_tape`, `altitude_tape`, `vertical_speed`,
+`Frame` carries the pen, the `FlightState`, the resolved style, the view
+(projection with the current attitude), the frame size, the unit sets and,
+for elements that show history, the whole `FlightData`.
+
+Done: `pitch_ladder`, `roll_scale`, `flight_path_marker`,
+`aircraft_reference`, `speed_tape`, `altitude_tape`, `vertical_speed`,
 `heading_tape`, `mode_annunciator`, `readout` (generic value with label, used
-for g, throttle, battery, wind), `aoa_indexer` (reserved), `map` (later).
+for g, throttle, battery, wind, log time), `strip_chart` (channels against
+time around the current moment). Later: `flight_director`, `aoa_indexer`
+(reserved), `map`.
 
 Commanded values are drawn by the element that owns the scale: bugs on the
 tapes, the flight director on the ladder. They are optional channels.
@@ -202,26 +209,31 @@ tapes, the flight director on the ladder. They are optional channels.
 ### Layout
 
 ```toml
-[canvas]
-width = 2560
-height = 1440
+units = ["aviation", "metric"]   # first set large, second small; or one set
+
+[camera]
+hfov = 90.0                      # until the video stage calibrates it
+
+[style]
+command = [40, 215, 255]         # any StyleConfig field
 
 [[element]]
 type = "speed_tape"
-anchor = "left"          # named anchor or [x, y] in fractions of the canvas
-offset = [0.12, 0.0]
-size = [0.09, 0.55]
-source = "airspeed.ias"  # element options
-unit = "m/s"
+box = [0.085, 0.27, 0.15, 0.73] # [x0, y0, x1, y1], fractions of the frame
+source = "airspeed.ias"          # element options, checked per element
 ```
 
-Positions and sizes are fractions of the canvas, so one layout works at any
-resolution. Line widths and text sizes scale with canvas height.
+Boxes are fractions of the frame, so one layout works at any resolution.
+Line widths and text sizes are given for a 1080-pixel-high frame and scale
+with its height. Unit sets: `metric` (km/h, m, m/s) and `aviation` (kt, ft,
+fpm); an element's own `unit` option overrides the first set for it. Built-in
+layouts (`hud/layouts/`) can be named instead of a path: `default` and
+`command-chart` (the default plus a roll and pitch strip chart).
 
 ### Style
 
-One style object shared by all elements: primary colour, command colour
-(magenta), caution colour, outline colour and width, font, text sizes.
+One style object shared by all elements: primary colour (white), command
+colour (cyan), caution colour, outline colour and width, font, text sizes.
 Every stroke and glyph is drawn twice: dark outline first, colour on top.
 This is the single mechanism that keeps the HUD readable over sky and ground,
 so elements must use the helpers in `draw.py` and never stroke directly.
@@ -250,9 +262,9 @@ how readability and horizon alignment are checked before any video exists.
 | `flight-hud inspect LOG [--json]` | 1 | channel table: source, rate, coverage; flavour; warnings |
 | `flight-hud export LOG --channels ... ` | 1 | CSV of sampled channels, for checking against other tools |
 | `flight-hud channels` | 1 | every channel with unit, kind and stock source |
-| `flight-hud frame CONFIG --at T` | 2 | one PNG |
-| `flight-hud sheet CONFIG --times ...` | 2 | contact sheet PNG across times and backgrounds |
-| `flight-hud clip CONFIG --from T0 --to T1` | 2 | short HUD-only video over the synthetic background |
+| `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
+| `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
+| `flight-hud clip LOG --from T0 --to T1` | 2 | short HUD-only video over the synthetic background |
 | `flight-hud sync`, `calibrate`, `render` | later | see ROADMAP |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
