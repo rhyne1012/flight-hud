@@ -377,8 +377,11 @@ is refused for other video files than the ones it was made for.
 **Render.** The frames from `--from` to `--to` are split into chunks; each
 worker decodes its own frames, draws the HUD and encodes its own segment.
 Each frame is decoded as RGBA into one reused array, the HUD is drawn into
-that array (`Hud.draw_over`) and the same array goes to the encoder, so a
-frame is never copied. The segments are joined without re-encoding and the
+that array (`Hud.render_into`) and the same array goes to the encoder, so a
+frame is never copied. `render_frames` does this for any frame source: the
+footage (`FootageSource`) or frames painted with the synthetic background
+or black (`SyntheticSource`, used by `clip`); a transparent layer would be
+another source. Workers run numpy on one thread each. The segments are joined without re-encoding and the
 sound of the same span is added. Output size follows DESIGN section 7;
 `--preset` picks the x264 speed (default `medium`). 10 s at 2560×1440 and 50
 fps take 24 s on 6 processes (15 s with `veryfast`, which looks the same:

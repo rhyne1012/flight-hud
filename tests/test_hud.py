@@ -110,11 +110,11 @@ def test_drawing_into_a_video_frame_matches_render(flight):
     state = flight.sample(5.0)
     want = hud.render(state, rgb, flight=flight)[..., :3]
     frame = np.dstack([rgb, np.full((360, 640), 255, np.uint8)])
-    hud.draw_over(frame, state, flight)
+    hud.render_into(frame, state, flight=flight)
     diff = np.abs(frame[..., :3].astype(int) - want.astype(int))
     assert diff.max() <= 4 and (diff > 0).mean() < 0.1  # blending rounds a little differently
     with pytest.raises(ValueError, match="frame must be"):
-        hud.draw_over(rgb, state)
+        hud.render_into(rgb, state)
 
 
 def test_layout_scales_with_resolution(flight):

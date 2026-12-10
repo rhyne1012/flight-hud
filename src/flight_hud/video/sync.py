@@ -72,7 +72,7 @@ class Track:
 
 
 @contextlib.contextmanager
-def _single_threaded():
+def single_threaded():
     """Worker processes inherit this: one maths thread each, no oversubscription."""
     names = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
     old = {n: os.environ.get(n) for n in names}
@@ -140,7 +140,7 @@ def scan(
             if progress:
                 progress(i, len(work))
     else:
-        with _single_threaded(), mp.get_context("spawn").Pool(jobs) as pool:
+        with single_threaded(), mp.get_context("spawn").Pool(jobs) as pool:
             for i, part in enumerate(pool.imap(_scan_chunk, work), 1):
                 rows += part
                 if progress:

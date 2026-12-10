@@ -11,10 +11,11 @@ sky, and dark ground.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
-from flight_hud.hud.projection import View
+from flight_hud.hud.projection import Camera, View
 
 RGB = tuple[int, int, int]
 
@@ -104,6 +105,17 @@ def _value_noise(x: np.ndarray, y: np.ndarray, seed: int, wrap_x: int | None = N
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
+@lru_cache(maxsize=4)
+def _body_rays(camera: Camera, scale: int) -> np.ndarray:
+    """Unit body-frame directions through the traced pixels; fixed for a camera."""
+    w, h = -(-camera.width // scale), -(-camera.height // scale)
+    u = (np.arange(w, dtype=np.float32) + 0.5) * scale
+    v = (np.arange(h, dtype=np.float32) + 0.5) * scale
+    uu, vv = np.meshgrid(u, v)
+    body = camera.optical_to_body(camera.rays_optical(uu, vv)).reshape(-1, 3)
+    return body / np.linalg.norm(body, axis=-1, keepdims=True)
+
+
 def trace_background(
     view: View, palette: str | Palette = "clear", height_m: float = 100.0, scale: int = 2
 ) -> np.ndarray:
@@ -115,10 +127,7 @@ def trace_background(
     pal = PALETTES[palette] if isinstance(palette, str) else palette
     cam = view.camera
     w, h = -(-cam.width // scale), -(-cam.height // scale)
-    u = (np.arange(w, dtype=np.float32) + 0.5) * scale
-    v = (np.arange(h, dtype=np.float32) + 0.5) * scale
-    uu, vv = np.meshgrid(u, v)
-    rays = view.earth_rays(uu, vv).reshape(-1, 3)
+    rays = _body_rays(cam, scale) @ view.r_body_earth.T  # turning keeps them unit
     el = np.arcsin(np.clip(-rays[:, 2], -1, 1))
     sky = el > 0
     out = np.empty((h * w, 3), dtype=np.float32)

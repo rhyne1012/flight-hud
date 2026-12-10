@@ -58,17 +58,48 @@ class Hud:
             element.draw(frame)
             pen.flush()
 
-    def draw_over(
-        self, frame: np.ndarray, state: FlightState, flight: FlightData | None = None
+    def render_into(
+        self,
+        frame: np.ndarray,
+        state: FlightState,
+        background: str | None = None,
+        flight: FlightData | None = None,
     ) -> None:
-        """Draw the HUD straight into ``frame``, an opaque (H, W, 4) uint8 RGBA
-        array of this HUD's size: the fast path for video, with no copies."""
+        """Draw into ``frame``, an opaque (H, W, 4) uint8 RGBA array of this
+        HUD's size, in place: the fast path for video, with no copies.
+
+        With ``background`` (a synthetic palette name) the frame is painted
+        with it first; without, the frame's own picture is the background.
+        """
         if frame.shape != (self.height, self.width, 4) or frame.dtype != np.uint8:
             raise ValueError(f"frame must be uint8 ({self.height}, {self.width}, 4)")
         # Blending rounds a little differently from render() (a few levels of
         # 255 at the edges of lines), which cannot be seen.
         surface = skia.Surface(frame)  # draws into the array itself
-        self.draw(surface.getCanvas(), state, flight=flight)
+        canvas = surface.getCanvas()
+        if background is not None:
+            self._background(canvas, state, background)
+        self.draw(canvas, state, flight=flight)
+
+    def _background(self, canvas: skia.Canvas, state: FlightState, background) -> None:
+        """Paint a synthetic palette (traced for the attitude) or an RGB array."""
+        traced = 0  # pixel size of a traced background, 0 for a given image
+        if isinstance(background, str):
+            view = self.view(state)
+            if view is None:
+                return
+            h = max(20.0, float(state.get("alt.rel", 100.0)))
+            traced = BACKGROUND_SCALE
+            background = trace_background(view, background, height_m=h, scale=traced)
+        rgba = np.dstack([background, np.full(background.shape[:2], 255, np.uint8)])
+        image = skia.Image.fromarray(
+            np.ascontiguousarray(rgba), colorType=skia.kRGBA_8888_ColorType
+        )
+        if traced:  # keep the traced pixel grid; it may overhang by a pixel
+            dst = skia.Rect.MakeWH(image.width() * traced, image.height() * traced)
+        else:
+            dst = skia.Rect.MakeWH(self.width, self.height)
+        canvas.drawImageRect(image, dst, skia.SamplingOptions(skia.FilterMode.kLinear))
 
     def render(
         self,
@@ -85,24 +116,7 @@ class Hud:
         surface = skia.Surface(self.width, self.height)
         canvas = surface.getCanvas()
         canvas.clear(skia.ColorTRANSPARENT)
-        traced = 0  # pixel size of a traced background, 0 for a given image
-        if isinstance(background, str):
-            view = self.view(state)
-            if view is not None:
-                h = max(20.0, float(state.get("alt.rel", 100.0)))
-                traced = BACKGROUND_SCALE
-                background = trace_background(view, background, height_m=h, scale=traced)
-            else:
-                background = None
         if background is not None:
-            rgba = np.dstack([background, np.full(background.shape[:2], 255, np.uint8)])
-            image = skia.Image.fromarray(
-                np.ascontiguousarray(rgba), colorType=skia.kRGBA_8888_ColorType
-            )
-            if traced:  # keep the traced pixel grid; it may overhang by a pixel
-                dst = skia.Rect.MakeWH(image.width() * traced, image.height() * traced)
-            else:
-                dst = skia.Rect.MakeWH(self.width, self.height)
-            canvas.drawImageRect(image, dst, skia.SamplingOptions(skia.FilterMode.kLinear))
+            self._background(canvas, state, background)
         self.draw(canvas, state, style, flight)
         return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)

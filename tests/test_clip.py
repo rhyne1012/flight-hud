@@ -64,9 +64,15 @@ def test_clip_range_is_checked(flight_log, tmp_path):
 
 def test_clip_without_background_is_composited_over_black(flight_log):
     from flight_hud.hud.layout import load_layout
-    from flight_hud.preview import _init_worker, _render_rgb
+    from flight_hud.hud.renderer import Hud
+    from flight_hud.timeline import load_flight
+    from flight_hud.video.render import SyntheticSource
 
-    _init_worker(flight_log, [], load_layout(), (320, 180), None)
-    rgb = np.frombuffer(_render_rgb(11.0), np.uint8).reshape(180, 320, 3)
-    assert rgb.max() == 255  # the white symbology is there
-    assert (rgb == 0).all(axis=2).mean() > 0.5  # most of the frame is black
+    flight, hud = load_flight(flight_log), Hud(load_layout(), 320, 180)
+    source = SyntheticSource(10.0, 10.0, None)
+    for t, frame in source.frames(9, 11, (320, 180)):  # the buffer is cleared each frame
+        assert (frame[..., :3] == 0).all() and (frame[..., 3] == 255).all()
+        hud.render_into(frame, flight.sample(t), source.background, flight)
+        rgb = frame[..., :3]
+        assert rgb.max() == 255  # the white symbology is there
+        assert (rgb == 0).all(axis=2).mean() > 0.5  # most of the frame is black

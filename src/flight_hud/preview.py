@@ -82,25 +82,6 @@ def contact_sheet(
 
 # --- clips -----------------------------------------------------------------
 
-_worker: dict = {}
-
-
-def _init_worker(log, profiles, layout, size, background) -> None:
-    from flight_hud.timeline import load_flight
-
-    _worker["flight"] = load_flight(log, profiles)
-    _worker["hud"] = Hud(layout, *size)
-    _worker["background"] = background
-
-
-def _render_rgb(t: float) -> bytes:
-    flight, hud = _worker["flight"], _worker["hud"]
-    rgba = hud.render(flight.sample(t), _worker["background"], flight=flight)
-    if _worker["background"] is None:  # no background: composite the HUD over black
-        rgb = rgba[..., :3].astype(np.uint16) * rgba[..., 3:4] // 255
-        return rgb.astype(np.uint8).tobytes()
-    return np.ascontiguousarray(rgba[..., :3]).tobytes()
-
 
 def default_jobs() -> int:
     """Worker processes for clips: about three quarters of the CPUs."""
@@ -123,34 +104,17 @@ def render_clip(
     progress=None,
     preset: str = "medium",
 ) -> int:
-    """Render log time t0..t1 as an MP4 over a synthetic background. Returns frames.
+    """Render log time t0..t1 as an MP4 over a synthetic background (or black,
+    with ``background`` None). Returns frames.
 
     ``preset`` is the x264 speed (``encode.PRESETS``)."""
-    import multiprocessing as mp
-
-    from flight_hud.video.encode import Encoder
+    from flight_hud.video.render import SyntheticSource, render_frames
 
     n = round((t1 - t0) * fps)
     if n < 1:
         raise ValueError("the clip must be at least one frame long")
-    times = [t0 + i / fps for i in range(n)]
-    args = (str(log), [str(p) for p in profiles], layout, size, background)
-    jobs = jobs or default_jobs()
-    w, h = size
-    with Encoder(out, w, h, fps, preset=preset) as enc:
-        if jobs == 1:
-            _init_worker(*args)
-            frames = map(_render_rgb, times)
-            _emit(frames, enc, n, h, w, progress)
-        else:
-            with mp.get_context("spawn").Pool(jobs, _init_worker, args) as pool:
-                frames = pool.imap(_render_rgb, times, chunksize=2)
-                _emit(frames, enc, n, h, w, progress)
-    return n
-
-
-def _emit(frames, enc, n, h, w, progress) -> None:
-    for i, raw in enumerate(frames, 1):
-        enc.write(np.frombuffer(raw, np.uint8).reshape(h, w, 3))
-        if progress and (i % 50 == 0 or i == n):
-            progress(i, n)
+    source = SyntheticSource(t0, fps, background)
+    return render_frames(
+        log, profiles, layout, source, 0, n, out, size, preset=preset,
+        jobs=jobs or default_jobs(), progress=progress,
+    )  # fmt: skip
