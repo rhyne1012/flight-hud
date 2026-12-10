@@ -24,6 +24,7 @@ from flight_hud.video.sync import (
     Expected,
     Sync,
     Track,
+    _ncc_all_offsets,
     align,
     load_sync,
     save_sync,
@@ -250,6 +251,29 @@ def test_footage_running_past_the_log_is_left_out_of_the_fit(setup):
     assert abs(sync.offset - ff.OFFSET) < 1e-3 and abs(sync.drift_ppm) < 50
     assert sync.samples == (ff.OFFSET + t < expected.t1 - MARGIN).sum()
     assert sync.rms_deg < 0.1
+
+
+def test_correlation_at_every_shift_matches_a_direct_sum():
+    rng = np.random.default_rng(3)
+    a, b = rng.normal(size=(80, 2)), rng.normal(size=(120, 2))
+    b[30:110] = a + 0.3 * rng.normal(size=(80, 2))  # the footage is at log index + 30
+    wa, wb = (rng.random(80) > 0.2).astype(float), np.ones(120)
+    wb[5:15] = 0  # a gap in the log
+    shifts, corr = _ncc_all_offsets(a, wa, b, wb, 40)
+    for s in shifts[::7]:
+        i = np.arange(max(0, -s), min(80, 120 - s))
+        w = wa[i] * wb[i + s]
+        if w.sum() < 40:
+            assert np.isnan(corr[shifts == s][0])
+            continue
+        x, y = a[i], b[i + s]
+        dx = x - (w[:, None] * x).sum(0) / w.sum()
+        dy = y - (w[:, None] * y).sum(0) / w.sum()
+        want = (w[:, None] * dx * dy).sum() / np.sqrt(
+            (w[:, None] * dx * dx).sum() * (w[:, None] * dy * dy).sum()
+        )
+        assert corr[shifts == s][0] == pytest.approx(want, abs=1e-12)
+    assert shifts[np.nanargmax(corr)] == 30
 
 
 def test_a_gap_in_the_attitude_is_a_gap_for_the_sync_too(tmp_path):

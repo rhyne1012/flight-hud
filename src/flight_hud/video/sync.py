@@ -216,25 +216,32 @@ def _ncc_all_offsets(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Weighted normalised cross-correlation of footage features ``a`` (n, k)
     against log features ``b`` (m, k) for every shift: log index = footage
-    index + shift. Returns (shifts, correlations)."""
+    index + shift. Returns (shifts, correlations).
+
+    The weighted sums over each overlap are cross-correlations, so every
+    shift is done at once with FFTs (the time grows as n log n, not n^2).
+    """
     n, m = len(a), len(b)
     shifts = np.arange(-(n - min_n), m - min_n + 1)
-    out = np.full(len(shifts), np.nan)
-    for i, s in enumerate(shifts):
-        ia0, ia1 = max(0, -s), min(n, m - s)
-        w = wa[ia0:ia1] * wb[ia0 + s : ia1 + s]
-        sw = w.sum()
-        if sw < min_n:
-            continue
-        x, y = a[ia0:ia1], b[ia0 + s : ia1 + s]
-        mx = (w[:, None] * x).sum(0) / sw
-        my = (w[:, None] * y).sum(0) / sw
-        dx, dy = x - mx, y - my
-        cov = (w[:, None] * dx * dy).sum()
-        vx = (w[:, None] * dx * dx).sum()
-        vy = (w[:, None] * dy * dy).sum()
-        if vx > 0 and vy > 0:
-            out[i] = cov / math.sqrt(vx * vy)
+    size = 1 << (n + m).bit_length()  # no wrap-around
+
+    def xcorr(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """sum_i x[i] y[i + s] for each shift s (columns summed separately)."""
+        fx, fy = np.fft.rfft(x, size, axis=0), np.fft.rfft(y, size, axis=0)
+        return np.fft.irfft(np.conj(fx) * fy, size, axis=0)[shifts % size]
+
+    wa2, wb2 = wa[:, None], wb[:, None]
+    sw = xcorr(wa, wb)
+    sx, sy = xcorr(wa2 * a, wb2), xcorr(wa2, wb2 * b)
+    sxx, syy = xcorr(wa2 * a * a, wb2), xcorr(wa2, wb2 * b * b)
+    sxy = xcorr(wa2 * a, wb2 * b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cov = (sxy - sx * sy / sw[:, None]).sum(1)
+        vx = (sxx - sx * sx / sw[:, None]).sum(1)
+        vy = (syy - sy * sy / sw[:, None]).sum(1)
+        out = cov / np.sqrt(vx * vy)
+    tiny = 1e-9 * np.maximum(sw, 1.0)  # FFT rounding: a variance of 0 is not exactly 0
+    out[(sw < min_n - 1e-6) | (vx <= tiny) | (vy <= tiny)] = np.nan
     return shifts, out
 
 
