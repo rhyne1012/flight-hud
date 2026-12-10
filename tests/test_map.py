@@ -18,7 +18,7 @@ import skia
 from typer.testing import CliRunner
 
 from flight_hud.cli import app
-from flight_hud.hud.elements.moving_map import MapError, MovingMap, _nice
+from flight_hud.hud.elements.moving_map import MapError, MovingMap, _nice, _runs
 from flight_hud.hud.layout import LayoutError, load_layout
 from flight_hud.hud.renderer import Hud
 from flight_hud.map import geo
@@ -174,6 +174,27 @@ def test_every_option_combination_draws(demo, tmp_path):
     ):
         layout = load_layout(_layout_file(tmp_path, **opts))
         assert _render(layout, demo)[..., 3].max() > 0
+
+
+def test_a_gap_in_the_position_breaks_only_the_track(demo, tmp_path):
+    spec = simulate()
+    for topic in spec.topics:
+        if topic.name == "vehicle_global_position":
+            t = (topic.fields["timestamp"] - topic.fields["timestamp"][0]) / 1e6
+            keep = ~((t > 30.0) & (t < 33.0))
+            topic.fields = {k: v[keep] for k, v in topic.fields.items()}
+    gap = load_flight(write_ulog(tmp_path / "gap.ulg", spec))
+    for opts in ({}, {"orientation": "track_up"}, {"range": 400.0, "ahead": True}):
+        layout = load_layout(_layout_file(tmp_path, **opts))
+        p, q = _map_element(layout).plan(gap, H), _map_element(layout).plan(demo, H)
+        assert p.scale == pytest.approx(q.scale)  # the whole flight still fits
+        assert len(_runs(p.xy)) == 2  # the track breaks at the gap
+        for t in (20.0, 31.5, 40.0):  # before, inside (map not drawn), after
+            _render(layout, gap, t)
+    assert [
+        len(r) for r in _runs(np.array([[np.nan, 0], [1, 1], [2, 2], [np.nan, 0], [3, 3]]))
+    ] == [2, 1]
+    assert _runs(np.full((3, 2), np.nan)) == []
 
 
 @pytest.mark.parametrize("name", list(PRESETS))

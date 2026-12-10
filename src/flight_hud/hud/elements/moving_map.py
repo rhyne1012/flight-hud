@@ -87,10 +87,14 @@ class MovingMap(Element):
 
     # --- per flight ----------------------------------------------------------
 
-    def plan(self, flight, height: int, load_tiles: bool = True) -> _Plan:
-        """Track, scale and tile range for ``flight`` (cached for the flight)."""
+    def plan(self, flight, height: int, load_tiles: bool = True) -> _Plan | None:
+        """Track, scale and tile range for ``flight`` (cached for the flight).
+
+        None when the log has no valid position at all. The track keeps NaN
+        where the position is missing; scale and extent use the valid points.
+        """
         key = (id(flight), height, load_tiles)
-        if self._plan_key == key and self._plan is not None:
+        if self._plan_key == key:
             return self._plan
         o = self.opt
         x0, y0, x1, y1 = self.content_box(height)
@@ -101,9 +105,13 @@ class MovingMap(Element):
         ll = flight.sample_many(t, ["lat", "lon"])
         xs, ys = geo.to_pixels(ll["lat"], ll["lon"], WORLD_ZOOM)
         xy = np.stack([xs, ys], axis=1)
-        lat = float(np.nanmean(ll["lat"]))
+        valid = np.isfinite(xy).all(axis=1)
+        if not valid.any():
+            self._plan, self._plan_key = None, key
+            return None
+        lat = float(np.mean(ll["lat"][valid]))
         mpp = geo.metres_per_pixel(lat, WORLD_ZOOM)
-        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        lo, hi = xy[valid].min(axis=0), xy[valid].max(axis=0)
         # The map is centred in the content box but fills the whole box
         # (under the credit too): how far the box reaches from that centre.
         bx0, by0, bx1, by1 = self.box
@@ -127,7 +135,7 @@ class MovingMap(Element):
                     centre[1] + (by1 - my0) / scale,
                 )
             else:  # the map turns about the centre: fit the circle around the track
-                radius = max(float(np.max(np.hypot(*(xy - centre).T))), MIN_SPAN / mpp / 2)
+                radius = max(float(np.max(np.hypot(*(xy[valid] - centre).T))), MIN_SPAN / mpp / 2)
                 scale = FIT * min(w, h) / 2 / radius
                 m = reach / scale
                 region = (centre[0] - m, centre[1] - m, centre[0] + m, centre[1] + m)
@@ -196,6 +204,8 @@ class MovingMap(Element):
         if self.source is None:
             return None
         p = self.plan(flight, height, load_tiles=False)
+        if p is None:
+            return None
         return self.source, p.zoom, geo.tiles_in(p.tiles)
 
     # --- per frame -----------------------------------------------------------
@@ -205,6 +215,8 @@ class MovingMap(Element):
             return
         st, s, pen, o = f.state, f.style, f.pen, self.opt
         p = self.plan(f.flight, f.height)
+        if p is None:
+            return
         x0, y0, x1, y1 = self.box
         cx0, cy0, cx1, cy1 = self.content_box(f.height)
         c = np.array([(cx0 + cx1) / 2, (cy0 + cy1) / 2])
@@ -240,8 +252,10 @@ class MovingMap(Element):
                 past &= p.t >= now - o.trail
             if o.ahead:
                 future = np.vstack([here, p.xy[p.t > now]])
-                pen.polyline(screen(future), s.primary, width=s.thin, dash=(s.px(6), s.px(6)))
-            pen.polyline(screen(np.vstack([p.xy[past], here])), s.primary, width=s.line)
+                for run in _runs(screen(future)):
+                    pen.polyline(run, s.primary, width=s.thin, dash=(s.px(6), s.px(6)))
+            for run in _runs(screen(np.vstack([p.xy[past], here]))):
+                pen.polyline(run, s.primary, width=s.line)
 
             a = s.px(o.size)
             pos = screen(here[None])[0]
@@ -325,6 +339,13 @@ def _wrap_text(pen, text: str, size: float, width: float) -> list[str]:
         else:
             lines.append(word)
     return lines
+
+
+def _runs(points: np.ndarray) -> list[np.ndarray]:
+    """The pieces of a track between missing (NaN) points."""
+    ok = np.isfinite(points).all(axis=1)
+    edges = np.flatnonzero(np.diff(np.r_[0, ok.astype(np.int8), 0]))
+    return [points[a:b] for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
 def _nice(value: float) -> float:
