@@ -13,8 +13,8 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      # skia-python needs the EGL/GL libraries; DejaVu is the fallback font.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 fonts-dejavu
+      # skia-python needs the EGL/GL libraries.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}

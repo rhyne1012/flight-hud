@@ -40,8 +40,8 @@ class StyleConfig(BaseModel):
     text_normal: float = 25.0
     text_large: float = 33.0
     font: str = Field(
-        "DejaVu Sans Condensed",
-        description="Font file (.ttf/.otf) or installed family name",
+        "B612-Bold.ttf",
+        description="Font file (.ttf/.otf, bundled or a path) or installed family name",
     )
     font_weight: int = 700
 

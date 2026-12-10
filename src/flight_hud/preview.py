@@ -65,7 +65,7 @@ def contact_sheet(
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorSetRGB(24, 24, 24))
-    font = skia.Font(load_typeface("DejaVu Sans Condensed", 700), caption * 0.7)
+    font = skia.Font(load_typeface("B612-Bold.ttf"), caption * 0.7)
     text_paint = skia.Paint(Color=skia.ColorSetRGB(230, 230, 230), AntiAlias=True)
     sampling = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
     states = {t: flight.sample(t) for t in times}

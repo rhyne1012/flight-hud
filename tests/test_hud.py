@@ -21,6 +21,12 @@ def flight(flight_log):
     return load_flight(flight_log)
 
 
+def test_bundled_font():
+    from flight_hud.hud.style import StyleConfig, load_typeface
+
+    assert load_typeface(StyleConfig().font).getFamilyName() == "B612"
+
+
 def test_builtin_layouts_load():
     assert {"default", "command-chart"} <= set(builtin_layouts())
     default = load_layout()

@@ -33,7 +33,7 @@ Accept:
 
 ## Stage 2 — HUD drawing (in progress)
 
-0. Bundled font (B612) with its licence file — to do (system font for now)
+0. Bundled font (B612) with its licence file — done
 1. `hud/style.py`, `hud/draw.py`: outlined strokes and text, scaling — done
 2. `hud/projection.py`: pinhole projection — done
 3. `hud/background.py`: synthetic sky/ground palettes — done
