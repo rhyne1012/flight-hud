@@ -1,0 +1,87 @@
+"""Write frames to a video file by piping raw pixels into ffmpeg."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+
+class FfmpegError(RuntimeError):
+    """ffmpeg is missing or failed; the message says what to do."""
+
+
+def ffmpeg_path() -> str:
+    path = shutil.which("ffmpeg")
+    if path is None:
+        raise FfmpegError(
+            "ffmpeg not found on PATH; install it (for example `sudo apt install ffmpeg`)"
+        )
+    return path
+
+
+class Encoder:
+    """H.264 MP4 writer. Use as a context manager; frames are (H, W, 3) uint8 RGB."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        width: int,
+        height: int,
+        fps: float,
+        crf: int = 18,
+        preset: str = "medium",
+    ) -> None:
+        if width % 2 or height % 2:
+            raise ValueError(f"H.264 needs an even frame size, got {width}x{height}")
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.shape = (height, width, 3)
+        self.frames = 0
+        cmd = [
+            ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
+            "-r", f"{fps:g}", "-i", "-",
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(self.path),
+        ]  # fmt: skip
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def write(self, frame: np.ndarray) -> None:
+        if frame.shape != self.shape or frame.dtype != np.uint8:
+            raise ValueError(f"frame must be uint8 {self.shape}, got {frame.dtype} {frame.shape}")
+        assert self._proc.stdin is not None
+        try:
+            self._proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+        except BrokenPipeError:
+            self._fail()
+        self.frames += 1
+
+    def close(self) -> None:
+        assert self._proc.stdin is not None
+        if not self._proc.stdin.closed:
+            self._proc.stdin.close()
+        if self._proc.wait() != 0:
+            self._fail()
+
+    def _fail(self) -> None:
+        self._proc.wait()
+        err = self._proc.stderr.read().decode(errors="replace").strip() if self._proc.stderr else ""
+        raise FfmpegError(f"ffmpeg failed writing {self.path}: {err or 'no message'}")
+
+    def abort(self) -> None:
+        self._proc.kill()
+        self._proc.wait()
+        self.path.unlink(missing_ok=True)
+
+    def __enter__(self) -> Encoder:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is None:
+            self.close()
+        else:
+            self.abort()

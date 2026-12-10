@@ -104,59 +104,67 @@ def _value_noise(x: np.ndarray, y: np.ndarray, seed: int, wrap_x: int | None = N
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
+def trace_background(
+    view: View, palette: str | Palette = "clear", height_m: float = 100.0, scale: int = 2
+) -> np.ndarray:
+    """RGB image (H/scale, W/scale, 3) uint8: rays traced at reduced resolution.
+
+    The caller scales it up to the frame (the renderer does this with smooth
+    filtering, which is cheaper and looks better than repeating pixels).
+    """
+    pal = PALETTES[palette] if isinstance(palette, str) else palette
+    cam = view.camera
+    w, h = -(-cam.width // scale), -(-cam.height // scale)
+    u = (np.arange(w, dtype=np.float32) + 0.5) * scale
+    v = (np.arange(h, dtype=np.float32) + 0.5) * scale
+    uu, vv = np.meshgrid(u, v)
+    rays = view.earth_rays(uu, vv).reshape(-1, 3)
+    el = np.arcsin(np.clip(-rays[:, 2], -1, 1))
+    sky = el > 0
+    out = np.empty((h * w, 3), dtype=np.float32)
+    out[sky] = _sky(pal, rays[sky], el[sky])
+    out[~sky] = _ground(pal, rays[~sky], el[~sky], height_m)
+    return np.clip(out, 0, 255).astype(np.uint8).reshape(h, w, 3)
+
+
 def render_background(
     view: View, palette: str | Palette = "clear", height_m: float = 100.0, scale: int = 2
 ) -> np.ndarray:
-    """RGB image (H, W, 3) uint8. Rays are traced at 1/``scale`` resolution."""
-    pal = PALETTES[palette] if isinstance(palette, str) else palette
+    """RGB image (H, W, 3) uint8 at the full frame size (nearest-pixel upscale)."""
     cam = view.camera
-    w, h = cam.width // scale, cam.height // scale
-    u = (np.arange(w) + 0.5) * scale
-    v = (np.arange(h) + 0.5) * scale
-    uu, vv = np.meshgrid(u, v)
-    rays = view.earth_rays(uu, vv)
-    el = np.arcsin(np.clip(-rays[..., 2], -1, 1))
-    az = np.arctan2(rays[..., 1], rays[..., 0])
-    sky = el > 0
+    img = trace_background(view, palette, height_m, scale)
+    if scale > 1:
+        img = img.repeat(scale, axis=0).repeat(scale, axis=1)
+    return np.ascontiguousarray(img[: cam.height, : cam.width])
 
-    out = np.empty((h, w, 3), dtype=np.float64)
 
-    # Sky: gradient from horizon to zenith, then clouds.
+def _sky(pal: Palette, rays: np.ndarray, el: np.ndarray) -> np.ndarray:
+    """Gradient from horizon to zenith, then clouds."""
+    az = np.arctan2(rays[:, 1], rays[:, 0])
     t = np.clip(el / (np.pi / 2), 0, 1) ** 0.45
-    zen, hor = np.array(pal.zenith, float), np.array(pal.horizon, float)
-    sky_col = hor + (zen - hor) * t[..., None]
+    zen, hor = np.array(pal.zenith, np.float32), np.array(pal.horizon, np.float32)
+    col = hor + (zen - hor) * t[:, None]
     cx = (az / (2 * np.pi) + 0.5) * 24
-    cy = np.clip(el, 0, None) * 18
+    cy = el * 18
     n = 0.6 * _value_noise(cx, cy, 1, wrap_x=24) + 0.4 * _value_noise(cx * 2.3, cy * 2.3, 2)
     cloud = np.clip((n - (1 - pal.cloud_cover)) / 0.25, 0, 1) * (1 - t * 0.6)
-    sky_col = sky_col + (np.array(pal.clouds, float) - sky_col) * cloud[..., None]
+    return col + (np.array(pal.clouds, np.float32) - col) * cloud[:, None]
 
-    # Ground: intersect each downward ray with the ground plane.
-    down = np.clip(-el, 1e-4, None)
-    dist = height_m / np.sin(down)
-    horiz = rays[..., :2] / np.maximum(np.cos(el), 1e-6)[..., None]
-    gn = horiz[..., 0] * np.cos(el) * dist
-    ge = horiz[..., 1] * np.cos(el) * dist
+
+def _ground(pal: Palette, rays: np.ndarray, el: np.ndarray, height_m: float) -> np.ndarray:
+    """Intersect each downward ray with the ground plane: fields fading into haze."""
+    dist = height_m / np.sin(np.clip(-el, 1e-4, None))  # slant range to the ground
+    gn = rays[:, 0] * dist  # north and east of the aircraft
+    ge = rays[:, 1] * dist
     ang = np.radians(17.0)
     fu = (gn * np.cos(ang) + ge * np.sin(ang)) / 90.0
     fv = (-gn * np.sin(ang) + ge * np.cos(ang)) / 55.0
     cell = (np.floor(fu).astype(np.int64) * 7919 + np.floor(fv).astype(np.int64) * 104729) % 9973
-    fields = np.array(pal.fields, float)
-    ground = fields[cell % len(fields)]
+    fields = np.array(pal.fields, np.float32)
+    col = fields[cell % len(fields)]
     texture = _value_noise(gn / 9.0, ge / 9.0, 3)
-    ground = ground * (0.88 + 0.24 * texture[..., None])
+    col = col * (0.88 + 0.24 * texture[:, None])
     border = np.minimum(fu - np.floor(fu), fv - np.floor(fv)) < 0.03
-    ground[border] *= 0.75
+    col[border] *= 0.75
     haze = 1 - np.exp(-dist / pal.haze_distance)
-    ground = ground + (np.array(pal.haze, float) - ground) * haze[..., None]
-
-    out[sky] = sky_col[sky]
-    out[~sky] = ground[~sky]
-    img = np.clip(out, 0, 255).astype(np.uint8)
-    if scale > 1:
-        img = img.repeat(scale, axis=0).repeat(scale, axis=1)
-        img = img[: cam.height, : cam.width]
-        if img.shape[0] < cam.height or img.shape[1] < cam.width:
-            pad = ((0, cam.height - img.shape[0]), (0, cam.width - img.shape[1]), (0, 0))
-            img = np.pad(img, pad, mode="edge")
-    return img
+    return col + (np.array(pal.haze, np.float32) - col) * haze[:, None]

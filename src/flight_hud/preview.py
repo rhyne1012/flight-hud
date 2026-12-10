@@ -1,4 +1,4 @@
-"""Still previews: one frame, or a contact sheet across times and backgrounds."""
+"""Previews over a synthetic background: one frame, a contact sheet, or a short clip."""
 
 from __future__ import annotations
 
@@ -78,3 +78,76 @@ def contact_sheet(
         label = f"t = {t:.1f} s   {bg or 'no background'}"
         canvas.drawString(label, x + 4, y + caption * 0.75, font, text_paint)
     return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)
+
+
+# --- clips -----------------------------------------------------------------
+
+_worker: dict = {}
+
+
+def _init_worker(log, profiles, layout, size, background) -> None:
+    from flight_hud.timeline import load_flight
+
+    _worker["flight"] = load_flight(log, profiles)
+    _worker["hud"] = Hud(layout, *size)
+    _worker["background"] = background
+
+
+def _render_rgb(t: float) -> bytes:
+    flight, hud = _worker["flight"], _worker["hud"]
+    rgba = hud.render(flight.sample(t), _worker["background"], flight=flight)
+    if _worker["background"] is None:  # no background: composite the HUD over black
+        rgb = rgba[..., :3].astype(np.uint16) * rgba[..., 3:4] // 255
+        return rgb.astype(np.uint8).tobytes()
+    return np.ascontiguousarray(rgba[..., :3]).tobytes()
+
+
+def default_jobs() -> int:
+    """Worker processes for clips: about three quarters of the CPUs."""
+    import os
+
+    return max(1, (os.cpu_count() or 2) * 3 // 4 - 1)
+
+
+def render_clip(
+    log: str | Path,
+    profiles: Sequence[str | Path],
+    layout: Layout,
+    t0: float,
+    t1: float,
+    out: str | Path,
+    size: tuple[int, int] = (1920, 1080),
+    background: str | None = "clear",
+    fps: float = 50.0,
+    jobs: int | None = None,
+    progress=None,
+) -> int:
+    """Render log time t0..t1 as an MP4 over a synthetic background. Returns frames."""
+    import multiprocessing as mp
+
+    from flight_hud.video.encode import Encoder
+
+    n = round((t1 - t0) * fps)
+    if n < 1:
+        raise ValueError("the clip must be at least one frame long")
+    times = [t0 + i / fps for i in range(n)]
+    args = (str(log), [str(p) for p in profiles], layout, size, background)
+    jobs = jobs or default_jobs()
+    w, h = size
+    with Encoder(out, w, h, fps) as enc:
+        if jobs == 1:
+            _init_worker(*args)
+            frames = map(_render_rgb, times)
+            _emit(frames, enc, n, h, w, progress)
+        else:
+            with mp.get_context("spawn").Pool(jobs, _init_worker, args) as pool:
+                frames = pool.imap(_render_rgb, times, chunksize=2)
+                _emit(frames, enc, n, h, w, progress)
+    return n
+
+
+def _emit(frames, enc, n, h, w, progress) -> None:
+    for i, raw in enumerate(frames, 1):
+        enc.write(np.frombuffer(raw, np.uint8).reshape(h, w, 3))
+        if progress and (i % 50 == 0 or i == n):
+            progress(i, n)

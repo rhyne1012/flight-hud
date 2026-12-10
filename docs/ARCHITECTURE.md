@@ -264,7 +264,7 @@ how readability and horizon alignment are checked before any video exists.
 | `flight-hud channels` | 1 | every channel with unit, kind and stock source |
 | `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
 | `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
-| `flight-hud clip LOG --from T0 --to T1` | 2 | short HUD-only video over the synthetic background |
+| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N]` | 2 | short H.264 video over the synthetic background |
 | `flight-hud sync`, `calibrate`, `render` | later | see ROADMAP |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do

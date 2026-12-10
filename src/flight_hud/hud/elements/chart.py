@@ -88,10 +88,13 @@ def nice_range(lo: float, hi: float, min_span: float) -> tuple[float, float, flo
     if hi - lo < min_span:
         mid = (lo + hi) / 2
         lo, hi = mid - min_span / 2, mid + min_span / 2
-    raw = (hi - lo) / 3
-    mag = 10 ** math.floor(math.log10(raw))
-    step = next(m * mag for m in (1, 2, 5, 10) if m * mag >= raw)
-    return math.floor(lo / step) * step, math.ceil(hi / step) * step, step
+    # The largest 1/2/5 step that still gives four intervals, so labels remain
+    # once the two edge labels are skipped.
+    top = math.floor(math.log10(hi - lo))
+    steps = sorted((m * 10.0**e for e in range(top - 2, top + 1) for m in (1, 2, 5)), reverse=True)
+    step = next(st for st in steps if math.ceil(hi / st) - math.floor(lo / st) >= 4)
+    lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
+    return round(lo, 9), round(hi, 9), step
 
 
 @register
@@ -179,14 +182,16 @@ class StripChart(Element):
         # Background, future shading, grid (unoutlined fills), labels.
         pen.backing((px0, py0, px1, py1), radius=s.px(3))
         pen.backing((now_x, py0, px1, py1), color=(0, 0, 0, 45))
-        g = lo
-        while g <= hi + step * 1e-6:
+        size = s.text_small * 0.8
+        gap = step / (hi - lo) * (py1 - py0)
+        every = next(k for k in (1, 2, 5, 10) if k * gap >= 1.4 * size)  # labels apart
+        for i in range(round(lo / step), round(hi / step) + 1):
+            g = i * step
             y = y_of(g)
-            strong = abs(g) < step * 1e-6
-            pen.backing((px0, y - 0.6, px1, y + 0.6), color=(255, 255, 255, 110 if strong else 50))
-            if py0 + s.px(8) < y < py1 - s.px(8):  # edge labels would meet the next panel's
-                pen.text(px0 - s.px(6), y, f"{g:g}", s.text_small * 0.8, align="right")
-            g += step
+            pen.backing((px0, y - 0.6, px1, y + 0.6), color=(255, 255, 255, 110 if i == 0 else 50))
+            edge = not py0 + s.px(8) < y < py1 - s.px(8)  # would meet the next panel's labels
+            if not edge and i % every == 0:
+                pen.text(px0 - s.px(6), y, f"{g:g}", size, align="right")
         pen.flush()
 
         # Lines: past normal width, upcoming thinner; a dot on each at now.

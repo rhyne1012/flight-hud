@@ -20,6 +20,7 @@ from flight_hud.hud.layout import LayoutError, check_unit_sets, load_layout
 from flight_hud.source.report import build_report, format_report
 from flight_hud.source.ulog import load_ulog
 from flight_hud.timeline import build_flight, load_flight, resolve_profile
+from flight_hud.video.encode import FfmpegError
 
 app = typer.Typer(
     add_completion=False,
@@ -271,6 +272,43 @@ def sheet(
     typer.echo(f"wrote {out}", err=True)
 
 
+@app.command()
+def clip(
+    log: LogArg,
+    start: Annotated[float, typer.Option("--from", help="Start, log time in seconds.")],
+    end: Annotated[float, typer.Option("--to", help="End, log time in seconds.")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="MP4 file to write.")],
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    background: Annotated[
+        str, typer.Option(help="Synthetic background: " + ", ".join(BACKGROUNDS))
+    ] = "clear",
+    size: SizeOpt = "1920x1080",
+    units: UnitsOpt = None,
+    fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 50.0,
+    jobs: Annotated[
+        int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
+    ] = None,
+) -> None:
+    """Render a short HUD video over a synthetic background (H.264 MP4)."""
+    from flight_hud.preview import render_clip
+    from flight_hud.video.encode import ffmpeg_path
+
+    with _errors():
+        ffmpeg_path()
+        flight = load_flight(log, profile or [])
+        if not 0.0 <= start < end <= flight.duration:
+            raise ValueError(
+                f"--from/--to must satisfy 0 <= from < to <= {flight.duration:.1f} s (log length)"
+            )
+        n = render_clip(
+            log, profile or [], _layout(layout, units), start, end, out, _size(size),
+            _background(background), fps, jobs,
+            progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
+        )  # fmt: skip
+    typer.echo(f"wrote {out} ({n} frames, {n / fps:.1f} s)", err=True)
+
+
 class _errors:
     """Turn expected failures into a one-line message and exit code 2."""
 
@@ -281,7 +319,13 @@ class _errors:
         if exc is None:
             return False
         if isinstance(
-            exc, FileNotFoundError | ProfileError | LayoutError | ValueError | ULogException
+            exc,
+            FileNotFoundError
+            | ProfileError
+            | LayoutError
+            | ValueError
+            | ULogException
+            | FfmpegError,
         ):
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(2) from None

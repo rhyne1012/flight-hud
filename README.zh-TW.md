@@ -45,7 +45,10 @@ uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o a
 uv run flight-hud channels                      # 所有數值和它們在 PX4 裡的來源
 uv run flight-hud frame flight.ulg --at 120 -o hud.png          # 畫一張 HUD
 uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # 幾個時刻並排
+uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # 一小段影片
 ```
+
+`clip` 需要先安裝 [ffmpeg](https://ffmpeg.org/)，而且要能在 `PATH` 裡找到。
 
 疊影片的功能完成前，HUD 會畫在合成的天空和地面上。加上
 `--layout command-chart` 會在下方多一張命令對實際響應的時間圖。

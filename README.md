@@ -50,7 +50,10 @@ uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o a
 uv run flight-hud channels                      # every channel and its PX4 source
 uv run flight-hud frame flight.ulg --at 120 -o hud.png          # one HUD frame
 uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # several moments
+uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # short video
 ```
+
+`clip` needs [ffmpeg](https://ffmpeg.org/) on the `PATH`.
 
 Until the video stage exists, frames are drawn over a synthetic sky and
 ground. `--layout command-chart` adds a chart of command against response.

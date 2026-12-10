@@ -42,7 +42,8 @@ Accept:
    `flight_path_marker`, `mode_annunciator`, `readout` — done; two unit sets
    shown together
 5. `hud/layout.py` and a default layout following DESIGN.md section 4 — done
-6. `flight-hud frame`, `sheet` — done; `clip` — to do
+6. `flight-hud frame`, `sheet`, `clip` — done (clip renders frames in worker
+   processes and pipes them to ffmpeg)
 7. Reference-image tests per element — to do (render tests exist)
 8. README demo images rendered from synthetic flight data — done
    (`scripts/make_demo.py`)

@@ -70,10 +70,11 @@ def test_readout_with_two_units():
 
 
 def test_nice_range():
-    assert nice_range(-3.2, 17.9, 1.0) == (-10.0, 20.0, 10.0)
+    assert nice_range(-3.2, 17.9, 1.0) == (-5.0, 20.0, 5.0)
     lo, hi, step = nice_range(1.0, 1.0, 10.0)
     assert hi - lo >= 10.0 and lo <= 1.0 <= hi and step > 0
-    assert nice_range(math.nan, math.nan, 4.0) == (-2.0, 2.0, 2.0)
+    assert nice_range(math.nan, math.nan, 4.0) == (-2.0, 2.0, 1.0)
+    assert nice_range(-48.0, 23.0, 10.0) == (-60.0, 40.0, 20.0)  # not 50s: too few labels
 
 
 def test_commanded_attitude_comes_from_the_quaternion(flight):
