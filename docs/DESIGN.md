@@ -73,8 +73,21 @@ Readability:
 - One unit system per item (default: m/s and m); no dual scales
 - Colours checked for colour-blind readers
 
-**OPEN**: map background (plain track only, or map tiles that need a network
-download and a tile licence).
+Map background:
+
+- Real map tiles (street or satellite), not only the track line
+- Only openly licensed sources are offered as presets; the tile source is a
+  URL template in the configuration file, so other sources can be used at the
+  user's own responsibility
+- The attribution text required by the source is drawn on the map
+- Tiles are downloaded once for the flight area and cached on disk; rendering
+  works offline afterwards
+- No tiles are bundled in the repository
+
+Candidate presets (**OPEN**: terms of each to be verified before release):
+OpenStreetMap (ODbL), Sentinel-2 cloudless 2016 by EOX (CC BY 4.0),
+NASA GIBS, and Taiwan NLSC orthophoto.
+
 **OPEN**: an option to hide absolute position for public videos.
 
 ## 5. Horizon alignment
@@ -134,5 +147,5 @@ flight-hud render   config.yaml                # full video
 
 - Licence (BSD-3-Clause proposed, matching PX4)
 - Supported PX4 versions
-- Map background and position hiding
+- Tile source presets and position hiding
 - Drawing library
