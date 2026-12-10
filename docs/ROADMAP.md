@@ -57,7 +57,7 @@ Accept:
   roll and pitch
 - A 30 s clip from the development log plays smoothly at 50 fps
 
-## Stage 3 — Commanded versus actual
+## Stage 3 — Commanded versus actual (done)
 
 - Command channels in the stock profile and in a user profile for the
   development log
@@ -76,7 +76,8 @@ Accept:
   addable as extensions — done (the user's requirement)
 
 Accept: a clip of a manoeuvre shows command and response moving separately
-and legibly.
+and legibly. — accepted by the user on the development log, 210–240 s (STAB,
+roll commands to ±35°, pitch to ±30°, `command-chart` layout).
 
 ## Stage 4 — Map
 
@@ -106,8 +107,11 @@ check within one frame.
 ## Stage 6 — Public release
 
 - Publishable sample log and footage, example configurations
-- README cover image: the HUD over real footage, once stage 5 works and the
-  user agrees to the footage being shown
+- README demo from real footage: the user agreed to show the development
+  flight's 210–240 s segment (the stage 3 acceptance clip) with the HUD over
+  the matching onboard video, next to the synthetic-background version. Only
+  that segment, never the whole flight; no map with the real track in it.
+  How the video is hosted for the README is still to be decided.
 - User documentation, README translation updated
 - Review of names, licences (font, tiles), and repository history for data
   that must not be published
