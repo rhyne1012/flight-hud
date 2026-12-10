@@ -31,9 +31,13 @@ class Encoder:
         width: int,
         height: int,
         fps: float,
-        crf: int = 18,
+        crf: int | None = 18,
         preset: str = "medium",
+        bitrate: int | None = None,
+        threads: int | None = None,
     ) -> None:
+        """``crf`` sets constant quality; ``bitrate`` (bits/s) instead aims at a
+        file size. ``threads`` limits the encoder's threads."""
         if width % 2 or height % 2:
             raise ValueError(f"H.264 needs an even frame size, got {width}x{height}")
         self.path = Path(path)
@@ -44,10 +48,16 @@ class Encoder:
             ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
             "-r", f"{fps:g}", "-i", "-",
-            "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            str(self.path),
+            "-c:v", "libx264", "-preset", preset,
         ]  # fmt: skip
+        if bitrate is not None:
+            cmd += ["-b:v", str(bitrate), "-maxrate", str(int(bitrate * 1.5)),
+                    "-bufsize", str(int(bitrate * 2))]  # fmt: skip
+        else:
+            cmd += ["-crf", str(18 if crf is None else crf)]
+        if threads:
+            cmd += ["-threads", str(threads)]
+        cmd += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.path)]
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def write(self, frame: np.ndarray) -> None:

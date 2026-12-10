@@ -5,9 +5,16 @@ from __future__ import annotations
 import tomllib
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 import flight_hud.hud.elements  # noqa: F401  (registers the elements)
 from flight_hud.hud.elements.base import REGISTRY, UNIT_SYSTEMS, Element, load_extension
@@ -22,15 +29,48 @@ class LayoutError(ValueError):
 
 
 class CameraConfig(BaseModel):
+    """The camera: lens and how it is mounted on the aircraft.
+
+    The same keys are a layout's ``[camera]`` table or a camera file (see
+    ``load_camera``), which ``flight-hud calibrate`` writes for real footage.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    hfov: float = Field(90.0, gt=10, lt=170)
-    mount_pitch: float = 0.0
-    mount_roll: float = 0.0
-    mount_yaw: float = 0.0
+    lens: Literal["pinhole", "fisheye"] = "pinhole"  # pinhole; fisheye (r = f(θ + k1 θ³ + k2 θ⁵))
+    hfov: float = Field(90.0, gt=10, lt=360)  # degrees seen across the image width
+    k1: float = 0.0  # fisheye distortion, θ³ term
+    k2: float = 0.0  # fisheye distortion, θ⁵ term
+    center_x: float = 0.0  # principal point right of the image centre, fraction of the width
+    center_y: float = 0.0  # principal point below the image centre, fraction of the width
+    mount_pitch: float = 0.0  # degrees, camera tilted up from the body's nose
+    mount_roll: float = 0.0  # degrees, camera rolled right
+    mount_yaw: float = 0.0  # degrees, camera turned right
+
+    @model_validator(mode="after")
+    def _lens_fits(self) -> CameraConfig:
+        if self.lens == "pinhole" and self.hfov >= 170:
+            raise ValueError("a pinhole lens needs hfov below 170 degrees; use lens = 'fisheye'")
+        try:
+            self.camera(1920, 1080)
+        except ValueError as e:
+            raise ValueError(str(e)) from None
+        return self
 
     def camera(self, width: int, height: int) -> Camera:
-        return Camera(width, height, self.hfov, self.mount_yaw, self.mount_pitch, self.mount_roll)
+        return Camera(
+            width,
+            height,
+            self.hfov,
+            self.mount_yaw,
+            self.mount_pitch,
+            self.mount_roll,
+            lens=self.lens,
+            k1=self.k1,
+            k2=self.k2,
+            center_x=self.center_x,
+            center_y=self.center_y,
+        )
 
 
 class ElementConfig(BaseModel):

@@ -7,6 +7,8 @@
 *.avi
 *.MP4
 *.MOV
+*.part
+*.gcsv
 # Local working data (lives on the data disk)
 /data
 /cache

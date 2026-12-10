@@ -1,0 +1,227 @@
+"""The HUD drawn over real footage, written as an MP4.
+
+The time range is cut into chunks; each worker process decodes its own
+chunk, draws the HUD on every frame at the log time the sync gives, and
+encodes its own piece. The pieces are joined without re-encoding and the
+footage's sound is added.
+
+Output size (DESIGN.md section 7) is chosen one of two ways:
+
+- resolution first: a width (default: the footage's) and a quality level;
+  the file size follows.
+- file size first: a target size in MB; the bitrate follows, and the
+  resolution is lowered when that bitrate would be too low for it.
+"""
+
+from __future__ import annotations
+
+import math
+import multiprocessing as mp
+import subprocess
+import tempfile
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from itertools import pairwise
+from pathlib import Path
+
+import numpy as np
+
+from flight_hud.hud.layout import Layout
+from flight_hud.video.decode import footage_frames
+from flight_hud.video.encode import Encoder, FfmpegError, ffmpeg_path
+from flight_hud.video.probe import Footage
+from flight_hud.video.sync import Sync
+
+QUALITY = {"high": 18, "good": 22, "small": 26}  # x264 constant-quality levels (CRF)
+MIN_BITS_PER_PIXEL = 0.05  # per frame; below this H.264 looks poor, so shrink the picture
+MIN_WIDTH = 320
+AUDIO_BITRATE = 128_000
+WORKER_THREADS = 2  # decoder and encoder threads per worker
+
+
+@dataclass(frozen=True)
+class OutputPlan:
+    width: int
+    height: int
+    crf: int | None  # constant quality, or
+    bitrate: int | None  # bits/s for the video, aiming at a file size
+
+    def describe(self) -> str:
+        how = (
+            f"quality CRF {self.crf}" if self.crf is not None else f"{self.bitrate / 1e6:.1f} Mb/s"
+        )
+        return f"{self.width}x{self.height}, {how}"
+
+
+def _even(x: float) -> int:
+    return max(2, round(x / 2) * 2)
+
+
+def plan_output(
+    source: tuple[int, int],
+    fps: float,
+    duration: float,
+    width: int | None = None,
+    quality: str = "high",
+    size_mb: float | None = None,
+    audio: bool = True,
+) -> OutputPlan:
+    sw, sh = source
+    w = min(width or sw, sw)
+    h = _even(sh * w / sw)
+    w = _even(w)
+    if size_mb is None:
+        if quality not in QUALITY:
+            raise ValueError(f"quality must be one of {', '.join(QUALITY)}")
+        return OutputPlan(w, h, QUALITY[quality], None)
+    total = size_mb * 8e6 / duration * 0.97  # keep 3 % for the container
+    bitrate = int(total - (AUDIO_BITRATE if audio else 0))
+    if bitrate <= 0:
+        raise ValueError(f"{size_mb} MB is too small for {duration:.1f} s of video")
+    bpp = bitrate / (w * h * fps)
+    if bpp < MIN_BITS_PER_PIXEL:
+        k = math.sqrt(bpp / MIN_BITS_PER_PIXEL)
+        w2 = _even(w * k)
+        if w2 < MIN_WIDTH:
+            raise ValueError(
+                f"{size_mb} MB for {duration:.1f} s would need a picture under {MIN_WIDTH} "
+                "pixels wide; give a larger size or a shorter range"
+            )
+        w, h = w2, _even(sh * w2 / sw)
+    return OutputPlan(w, h, None, bitrate)
+
+
+# --- workers ---------------------------------------------------------------------
+
+_worker: dict = {}
+
+
+def _init_worker(log, profiles, layout, size, sync_fields, paths) -> None:
+    from flight_hud.hud.renderer import Hud
+    from flight_hud.timeline import load_flight
+
+    _worker["flight"] = load_flight(log, profiles)
+    _worker["hud"] = Hud(layout, *size)
+    _worker["sync"] = Sync(**sync_fields)
+    _worker["footage"] = Footage(paths)
+    _worker["size"] = size
+
+
+def _render_chunk(args) -> int:
+    k0, k1, path, crf, bitrate = args
+    flight, hud, sync, footage = (_worker[k] for k in ("flight", "hud", "sync", "footage"))
+    w, h = _worker["size"]
+    fps = footage.fps
+    n = 0
+    with Encoder(path, w, h, fps, crf=crf, bitrate=bitrate, threads=WORKER_THREADS) as enc:
+        for t, frame in footage_frames(
+            footage, k0 / fps, k1 / fps, width=w, threads=WORKER_THREADS
+        ):
+            if frame.shape[:2] != (h, w):
+                raise FfmpegError(f"decoded {frame.shape[1]}x{frame.shape[0]}, expected {w}x{h}")
+            state = flight.sample(float(sync.log_time(t)))
+            rgba = hud.render(state, frame, flight=flight)
+            enc.write(np.ascontiguousarray(rgba[..., :3]))
+            n += 1
+    return n
+
+
+def frame_range(footage: Footage, sync: Sync, t0: float, t1: float) -> tuple[int, int]:
+    """Footage frames [k0, k1) whose log times fall in [t0, t1)."""
+    a = float(sync.footage_time(t0))
+    b = float(sync.footage_time(t1))
+    a, b = max(a, 0.0), min(b, footage.duration)
+    k0, k1 = math.ceil(a * footage.fps - 1e-6), math.ceil(b * footage.fps - 1e-6)
+    k1 = min(k1, round(footage.duration * footage.fps))
+    if k1 <= k0:
+        raise ValueError(f"no footage between log times {t0:.2f} and {t1:.2f} s")
+    return k0, k1
+
+
+def _audio(footage: Footage, a: float, b: float, out: Path) -> Path | None:
+    """The footage's sound from footage time a to b as AAC, or None without sound."""
+    parts = []
+    for info, s in zip(footage.parts, footage.starts, strict=True):
+        lo, hi = max(a, s), min(b, s + info.duration)
+        if hi > lo:
+            if not info.audio:
+                return None
+            parts.append((info.path, lo - s, hi - lo))
+    if not parts:
+        return None
+    cmd = [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    for path, ss, dur in parts:
+        cmd += ["-ss", f"{ss:.6f}", "-t", f"{dur:.6f}", "-i", str(path)]
+    joined = "".join(f"[{i}:a:0]" for i in range(len(parts)))
+    cmd += ["-filter_complex", f"{joined}concat=n={len(parts)}:v=0:a=1[a]", "-map", "[a]",
+            "-c:a", "aac", "-b:a", str(AUDIO_BITRATE), str(out)]  # fmt: skip
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise FfmpegError(f"could not extract the sound: {r.stderr.strip()}")
+    return out
+
+
+def render_video(
+    footage: Footage,
+    log: str | Path,
+    profiles: Sequence[str | Path],
+    layout: Layout,
+    sync: Sync,
+    t0: float,
+    t1: float,
+    out: str | Path,
+    plan: OutputPlan,
+    audio: bool = True,
+    jobs: int = 1,
+    progress: Callable[[int, int], None] | None = None,
+) -> int:
+    """Render log times t0..t1 of the footage with the HUD. Returns frames written."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    k0, k1 = frame_range(footage, sync, t0, t1)
+    n = k1 - k0
+    n_chunks = max(1, min(jobs * 2, n // 25 or 1))
+    edges = np.linspace(k0, k1, n_chunks + 1).round().astype(int)
+    size = (plan.width, plan.height)
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".flight-hud-") as tmp:
+        tmpd = Path(tmp)
+        work = [
+            (int(a), int(b), str(tmpd / f"part{i:04d}.mp4"), plan.crf, plan.bitrate)
+            for i, (a, b) in enumerate(pairwise(edges))
+            if b > a
+        ]
+        args = (
+            str(log), [str(p) for p in profiles], layout, size, asdict(sync),
+            [str(p.path) for p in footage.parts],
+        )  # fmt: skip
+        done = 0
+        if jobs <= 1:
+            _init_worker(*args)
+            results = map(_render_chunk, work)
+        else:
+            pool = mp.get_context("spawn").Pool(jobs, _init_worker, args)
+            results = pool.imap(_render_chunk, work)
+        try:
+            for frames in results:
+                done += frames
+                if progress:
+                    progress(done, n)
+        finally:
+            if jobs > 1:
+                pool.terminate()
+                pool.join()
+        if done != n:
+            raise FfmpegError(f"wrote {done} frames, expected {n}")
+        listing = tmpd / "parts.txt"
+        listing.write_text("".join(f"file '{w[2]}'\n" for w in work))
+        fps = footage.fps
+        sound = _audio(footage, k0 / fps, k1 / fps, tmpd / "sound.m4a") if audio else None
+        cmd = [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+               "-f", "concat", "-safe", "0", "-i", str(listing)]  # fmt: skip
+        if sound is not None:
+            cmd += ["-i", str(sound), "-map", "0:v", "-map", "1:a", "-shortest"]
+        cmd += ["-c", "copy", "-movflags", "+faststart", str(out)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise FfmpegError(f"could not join the pieces: {r.stderr.strip()}")
+    return n

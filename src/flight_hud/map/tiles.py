@@ -7,7 +7,6 @@ once, before rendering. Tiles are never part of the repository.
 
 from __future__ import annotations
 
-import os
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +18,7 @@ import skia
 from pydantic import BaseModel, ConfigDict, Field
 
 from flight_hud import __version__
+from flight_hud.cache import cache_root
 from flight_hud.map.geo import TILE
 
 USER_AGENT = f"flight-hud/{__version__}"
@@ -107,11 +107,7 @@ def decode(data: bytes) -> skia.Image | None:
 
 def cache_dir() -> Path:
     """Tile cache: ``$FLIGHT_HUD_DATA/cache/tiles``, else the user's cache folder."""
-    data = os.environ.get("FLIGHT_HUD_DATA")
-    if data:
-        return Path(data) / "cache" / "tiles"
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "flight-hud" / "tiles"
+    return cache_root() / "tiles"
 
 
 def tile_path(source: TileSource, z: int, x: int, y: int, root: Path | None = None) -> Path:

@@ -339,6 +339,276 @@ def clip(
     typer.echo(f"wrote {out} ({n} frames, {n / fps:.1f} s)", err=True)
 
 
+VideosArg = Annotated[
+    list[Path], typer.Argument(help="Video files of the flight, in recording order.")
+]
+CameraOpt = Annotated[
+    Path | None,
+    typer.Option("--camera", "-c", help="Camera file from `flight-hud calibrate`."),
+]
+JobsOpt = Annotated[
+    int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
+]
+
+
+def _jobs(jobs: int | None) -> int:
+    from flight_hud.preview import default_jobs
+
+    return jobs or default_jobs()
+
+
+def _camera_file(path: Path | None):
+    from flight_hud.video.calibrate import load_camera
+
+    return None if path is None else load_camera(path)
+
+
+def _sync_for(videos: list[Path], sync_path: Path | None, offset: float | None):
+    from flight_hud.video.sync import Sync, load_sync
+
+    if sync_path is None and offset is None:
+        raise ValueError("give --sync (from `flight-hud sync` or `calibrate`) or --offset")
+    sync = load_sync(sync_path) if sync_path is not None else Sync(offset=offset)
+    names = [v.name for v in videos]
+    if sync.files and sync.files != names:
+        raise ValueError(
+            f"{sync_path} was made for {', '.join(sync.files)}; got {', '.join(names)} "
+            "(the same files in the same order are needed)"
+        )
+    if offset is not None:
+        sync.offset, sync.manual = offset, True
+    return sync
+
+
+def _say(msg: str) -> None:
+    typer.echo(msg, err=True)
+
+
+@app.command()
+def sync(
+    log: LogArg,
+    videos: VideosArg,
+    out: Annotated[Path, typer.Option("--out", "-o", help="Sync file (TOML) to write.")],
+    profile: ProfileOpt = None,
+    camera: CameraOpt = None,
+    jobs: JobsOpt = None,
+) -> None:
+    """Find the time offset between footage and log from the horizon in the picture."""
+    from flight_hud.hud.layout import CameraConfig
+    from flight_hud.video.calibrate import border_mask
+    from flight_hud.video.decode import footage_frames
+    from flight_hud.video.probe import Footage
+    from flight_hud.video.proxy import proxy_footage
+    from flight_hud.video.sync import SyncError, align, save_sync, scan
+
+    with _errors():
+        try:
+            flight = load_flight(log, profile or [])
+            footage = Footage(videos)
+            _say("making the analysis copy of the footage (once per file)")
+            proxy = proxy_footage(footage)
+            w, h = proxy.size
+            cam_file = _camera_file(camera)
+            if cam_file is not None:
+                cam = cam_file.camera.camera(w, h)
+                valid = cam_file.valid_at(w, h)
+            else:
+                cam = CameraConfig(lens="fisheye", hfov=180.0).camera(w, h)
+                step = max(1, round(proxy.fps * 5))
+                valid = ~border_mask(np.stack([f for _, f in footage_frames(proxy, step=step)]))
+            _say("finding the horizon")
+            track = scan(proxy, cam, valid, step=max(1, round(proxy.fps / 10)), jobs=_jobs(jobs))
+            result = align(track, flight, camera=cam if cam_file is not None else None)
+        except SyncError as e:
+            raise ValueError(str(e)) from None
+        result.files = [v.name for v in videos]
+        save_sync(result, out, log.name)
+    _report_sync(result)
+    typer.echo(f"wrote {out}", err=True)
+
+
+def _report_sync(s) -> None:
+    typer.echo(
+        f"log time = footage time {s.offset:+.4f} s (drift {s.drift_ppm:+.1f} ppm); "
+        f"correlation {s.correlation:.3f}, best elsewhere {s.runner_up:.3f}; "
+        f"rms {s.rms_deg:.2f} deg over {s.samples} frames"
+    )
+    if s.windows:
+        offs = np.array([w[2] for w in s.windows])
+        typer.echo(
+            f"per-minute offsets: {offs.min():+.4f} to {offs.max():+.4f} s "
+            f"(spread {1000 * (offs.max() - offs.min()):.0f} ms)"
+        )
+
+
+@app.command()
+def calibrate(
+    log: LogArg,
+    videos: VideosArg,
+    out: Annotated[Path, typer.Option("--out", "-o", help="Camera file (TOML) to write.")],
+    profile: ProfileOpt = None,
+    sync_out: Annotated[
+        Path | None,
+        typer.Option("--sync", help="Sync file to write (default: sync.toml beside --out)."),
+    ] = None,
+    lens: Annotated[str, typer.Option(help="Lens model: fisheye or pinhole.")] = "fisheye",
+    layout: LayoutOpt = None,
+    jobs: JobsOpt = None,
+) -> None:
+    """Estimate the camera (lens, mounting, mask) and the time offset; write check frames."""
+    from flight_hud.preview import save_png
+    from flight_hud.video.calibrate import CalibrationError, calibrate, save_camera
+    from flight_hud.video.check import check_sheet, check_times
+    from flight_hud.video.probe import Footage
+    from flight_hud.video.sync import SyncError, save_sync
+
+    with _errors():
+        if lens not in ("fisheye", "pinhole"):
+            raise ValueError("--lens must be fisheye or pinhole")
+        try:
+            flight = load_flight(log, profile or [])
+            footage = Footage(videos)
+            cal = calibrate(footage, flight, lens, _jobs(jobs), progress=_say)
+        except (CalibrationError, SyncError) as e:
+            raise ValueError(str(e)) from None
+        save_camera(out, cal.camera, note=f"From {', '.join(v.name for v in videos)}.")
+        sync_path = sync_out or out.parent / "sync.toml"
+        save_sync(cal.sync, sync_path, log.name)
+        lay = load_layout(layout).model_copy(update={"camera": cal.camera.camera})
+        sheet_path = out.with_suffix(".check.png")
+        save_png(
+            check_sheet(footage, flight, lay, cal.sync, check_times(footage, flight, cal.sync)),
+            sheet_path,
+        )
+    c = cal.camera.camera
+    typer.echo(
+        f"camera: {c.lens} {c.hfov:.1f} deg, k1 {c.k1:+.4f}, principal point "
+        f"({c.center_x:+.4f}, {c.center_y:+.4f}) of the width; mounted pitch {c.mount_pitch:+.2f}, "
+        f"roll {c.mount_roll:+.2f}, yaw {c.mount_yaw:+.2f} deg"
+    )
+    typer.echo(
+        f"horizon seen vs predicted: median {cal.median_deg:.2f} deg, 90 % within "
+        f"{cal.p90_deg:.2f} deg ({cal.frames} frames fitted)"
+    )
+    _report_sync(cal.sync)
+    typer.echo(f"wrote {out}, {sync_path} and {sheet_path}", err=True)
+
+
+@app.command()
+def check(
+    log: LogArg,
+    videos: VideosArg,
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")],
+    camera: CameraOpt = None,
+    sync_path: Annotated[Path | None, typer.Option("--sync", help="Sync file.")] = None,
+    offset: Annotated[
+        float | None, typer.Option(help="Log time at the first frame, overriding --sync.")
+    ] = None,
+    at: Annotated[
+        str | None,
+        typer.Option(help="Comma-separated log times (default: steepest banks over the flight)."),
+    ] = None,
+    offsets: Annotated[
+        bool,
+        typer.Option(
+            "--offsets",
+            help="Instead: one frame at the fastest roll with the log shifted -2..+2 frames.",
+        ),
+    ] = False,
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    units: UnitsOpt = None,
+    cell_width: Annotated[int, typer.Option(min=160, help="Width of each cell.")] = 960,
+) -> None:
+    """Render check frames: the HUD over real frames, to confirm lens and timing."""
+    from flight_hud.preview import save_png
+    from flight_hud.video.check import check_sheet, check_times, offset_sheet
+    from flight_hud.video.probe import Footage
+
+    with _errors():
+        flight = load_flight(log, profile or [])
+        footage = Footage(videos)
+        s = _sync_for(videos, sync_path, offset)
+        lay = _layout(layout, units)
+        cam_file = _camera_file(camera)
+        if cam_file is not None:
+            lay = lay.model_copy(update={"camera": cam_file.camera})
+        if offsets:
+            minimal = lay.model_copy(
+                update={"element": [e for e in lay.element if e.type == "pitch_ladder"]}
+            )
+            at_t = float(at.split(",")[0]) if at else None
+            rgba = offset_sheet(footage, flight, minimal, s, at_t, cell_width=cell_width)
+        else:
+            ts = [float(x) for x in at.split(",") if x.strip()] if at else None
+            ts = ts or check_times(footage, flight, s)
+            rgba = check_sheet(footage, flight, lay, s, ts, cell_width)
+        save_png(rgba, out)
+    typer.echo(f"wrote {out}", err=True)
+
+
+@app.command()
+def render(
+    log: LogArg,
+    videos: VideosArg,
+    out: Annotated[Path, typer.Option("--out", "-o", help="MP4 file to write.")],
+    camera: CameraOpt = None,
+    sync_path: Annotated[Path | None, typer.Option("--sync", help="Sync file.")] = None,
+    offset: Annotated[
+        float | None, typer.Option(help="Log time at the first frame, overriding --sync.")
+    ] = None,
+    start: Annotated[
+        float | None, typer.Option("--from", help="Start, log time (default: footage start).")
+    ] = None,
+    end: Annotated[
+        float | None, typer.Option("--to", help="End, log time (default: footage end).")
+    ] = None,
+    width: Annotated[
+        int | None, typer.Option(min=320, help="Output width (default: the footage's).")
+    ] = None,
+    quality: Annotated[str, typer.Option(help="high, good or small (CRF 18/22/26).")] = "high",
+    size_mb: Annotated[
+        float | None,
+        typer.Option("--size-mb", help="Target file size in MB, instead of --quality."),
+    ] = None,
+    audio: Annotated[bool, typer.Option("--audio/--no-audio", help="Keep the sound.")] = True,
+    profile: ProfileOpt = None,
+    layout: LayoutOpt = None,
+    units: UnitsOpt = None,
+    jobs: JobsOpt = None,
+) -> None:
+    """Render the HUD over the footage as an H.264 MP4."""
+    from flight_hud.video.check import overlap
+    from flight_hud.video.probe import Footage
+    from flight_hud.video.render import frame_range, plan_output, render_video
+
+    with _errors():
+        flight = load_flight(log, profile or [])
+        footage = Footage(videos)
+        s = _sync_for(videos, sync_path, offset)
+        lay = _layout(layout, units)
+        cam_file = _camera_file(camera)
+        if cam_file is not None:
+            lay = lay.model_copy(update={"camera": cam_file.camera})
+        a, b = overlap(footage, flight, s)
+        t0 = a if start is None else start
+        t1 = b if end is None else end
+        if not a <= t0 < t1 <= b + 1e-6:
+            raise ValueError(f"--from/--to must lie within {a:.2f} to {b:.2f} s (log time)")
+        k0, k1 = frame_range(footage, s, t0, t1)
+        has_sound = audio and all(p.audio for p in footage.parts)
+        plan = plan_output(
+            footage.size, footage.fps, (k1 - k0) / footage.fps, width, quality, size_mb, has_sound
+        )
+        _say(f"{k1 - k0} frames, {plan.describe()}")
+        n = render_video(
+            footage, log, profile or [], lay, s, t0, t1, out, plan, has_sound, _jobs(jobs),
+            progress=lambda i, n: _say(f"frame {i}/{n}"),
+        )  # fmt: skip
+    size = out.stat().st_size / 1e6
+    typer.echo(f"wrote {out} ({n} frames, {n / footage.fps:.1f} s, {size:.1f} MB)", err=True)
+
+
 @app.command(name="tiles")
 def get_tiles(
     log: Annotated[Path | None, typer.Argument(help="PX4 ULog file (.ulg)")] = None,

@@ -50,6 +50,7 @@ class Hud:
             self.units,
             self.units2,
             flight,
+            self.camera.nose(),
         )
         for element in self.elements:
             if element.missing(state):

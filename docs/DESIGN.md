@@ -131,54 +131,91 @@ The map background can be set to none, which leaves only the track line.
 The pitch ladder is drawn where the real horizon is in the image. This needs a
 camera model:
 
-- Field of view and lens distortion (fisheye lenses are common)
-- Mounting angles of the camera relative to the body axes
+- Lens: `pinhole` (rectilinear, under 170 degrees) or `fisheye`. The fisheye
+  maps the angle θ from the optical axis to a radius
+  r = f (θ + k1 θ³ + k2 θ⁵); `hfov` is the angle seen across the image width,
+  and the principal point may sit off centre (`center_x`, `center_y`, as
+  fractions of the width).
+- Mounting angles of the camera relative to the body axes (`mount_pitch`,
+  `mount_roll`, `mount_yaw`, degrees).
+- A mask of the pixels that see the outside world; wing, fuselage, propeller
+  and the dark border of a fisheye image are left out.
 
-The values live in a camera profile file and are reused for the same camera
-and mounting. A calibration command estimates them from a flight by fitting
-the visible horizon against the logged attitude.
+The values live in a camera file (TOML, with the mask beside it as a PNG) and
+are reused for the same camera mounted the same way. `flight-hud calibrate`
+estimates them from one flight:
+
+1. Find the horizon in frames every 0.2 s with a guessed lens: the direction
+   "up" in camera axes whose great circle splits the frame into a brighter
+   sky and a darker ground with the most different colours.
+2. Align in time with roll alone (section 6).
+3. Mask the aircraft: a pixel of the world is sky-coloured when the horizon
+   puts it above and ground-coloured below; a pixel of the aircraft keeps its
+   colour whichever side it is on.
+4. Fit lens and mounting so that the horizon computed from the logged
+   attitude splits 300 frames from across the flight best.
+5. Find the horizon again every 0.1 s with the fitted camera and mask, align
+   again with roll and pitch, and report how far the found horizon is from the logged
+   one (median and 90th percentile, degrees).
+
+Aircraft-fixed symbols (aircraft reference, roll scale, flight director) are
+centred on the nose: where the body x axis falls in the image.
 
 ## 6. Time alignment
 
 Alignment uses only the video image and the ULog. It does not depend on
 any sensor file written by the camera, so it works the same for any camera.
 
-1. Detect the horizon line in the video and get its roll angle over time.
-2. Cross-correlate with the logged roll angle to find the offset.
-3. Render a few check frames for a person or an AI agent to confirm.
+- Model: log time = offset + footage time × (1 + drift), where footage time
+  runs through the video files played back to back and drift allows for the
+  camera clock running fast or slow (parts per million).
+- Coarse: the normalised cross-correlation of the horizon roll in the image
+  with the logged roll, tried at every offset that overlaps at least 30 s.
+  The best and second-best peaks are reported.
+- Fine: offset, drift and a roll and pitch bias fitted by robust least
+  squares, so frames where the horizon is found wrongly do not pull the
+  result.
+- Check: the offset is fitted again in each minute of footage; the spread
+  shows whether the alignment holds through the flight.
 
-A manual offset in the configuration file always overrides the automatic one.
-Not yet tested on real footage.
+The result is a sync file (TOML). A `manual_offset` added to it overrides the
+offset found, and `--offset` overrides both. `flight-hud check --offsets`
+draws the moment of fastest roll with the log shifted by −2 to +2 frames, so a
+person or an agent can confirm the offset to a frame.
 
 ## 7. Pipeline
 
 ```
-ULog ──> parse ──> resample to video frames ──┐
-                                              ├─> draw HUD ──> ffmpeg ──> output
-video ─> probe ─> time alignment ─────────────┘
+ULog ──> parse ──> sample at each frame's log time ──┐
+                                                     ├─> draw HUD ──> encode ──> MP4
+video ─> probe ─> decode ────────────────────────────┘
+           └──> analysis copy ──> horizon ──> sync file, camera file
 ```
 
-- Python, with `pyulog` for parsing, a vector drawing library for the HUD,
-  and `ffmpeg` for decoding and encoding. See ARCHITECTURE.md.
-- Outputs: finished video (HUD baked in) as MP4 for now; a transparent layer
-  is a later option.
+- Python, with `pyulog` for parsing, `skia-python` for the HUD, and `ffmpeg`
+  for decoding and encoding. See ARCHITECTURE.md.
+- Footage may be several files (cameras split long recordings); they are
+  joined in the order given.
+- Outputs: finished video (HUD baked in) as H.264 MP4 with the original
+  sound; a transparent layer is a later option.
 - Output size is chosen in one of two ways:
   - resolution first: the user gives a resolution (or keeps the source one)
-    and a quality level; file size follows
+    and a quality level (`high`, `good`, `small`); file size follows
   - file size first: the user gives a target file size; the tool picks the
     bitrate, and lowers the resolution when the bitrate would be too low for
-    the source resolution
-- Every stage writes its result to a cache folder so a later stage can be
-  rerun alone.
+    the source resolution (under 0.05 bits per pixel per frame)
+- Slow steps keep their result in the cache folder: the 320-pixel analysis
+  copy of each video file and the horizon found in it.
 
-## 8. Command-line interface (sketch)
+## 8. Command-line interface
 
 ```
-flight-hud inspect  flight.ulg                 # list available HUD items
-flight-hud sync     flight.ulg video.mp4       # find the time offset
-flight-hud calibrate flight.ulg video.mp4      # estimate the camera profile
-flight-hud frame    config.yaml --at 120.0     # one preview image
-flight-hud render   config.yaml                # full video
+flight-hud inspect   flight.ulg                         # what the log contains
+flight-hud frame     flight.ulg --at 120 -o hud.png      # one preview image
+flight-hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # camera, mask, sync file
+flight-hud sync      flight.ulg a.mp4 b.mp4 -c camera.toml -o sync.toml
+flight-hud check     flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o check.png
+flight-hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o hud.mp4
 ```
 
 ## 9. Repository rules

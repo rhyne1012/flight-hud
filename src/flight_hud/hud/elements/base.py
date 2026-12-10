@@ -47,6 +47,12 @@ class Frame:
     units: dict[str, str] = field(default_factory=lambda: dict(UNIT_SYSTEMS["metric"]))
     units2: dict[str, str] | None = None  # second unit set, shown smaller, or None
     flight: FlightData | None = None  # whole log, for elements that show history
+    nose: tuple[float, float] | None = None  # the aircraft's nose in the image (None = centre)
+
+    @property
+    def centre(self) -> tuple[float, float]:
+        """Where aircraft-fixed symbols are centred: the nose, else the image centre."""
+        return self.nose if self.nose is not None else (self.width / 2, self.height / 2)
 
 
 class Element:

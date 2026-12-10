@@ -1,6 +1,6 @@
 # flight-hud architecture
 
-Status: plan, not yet implemented. Read together with [DESIGN.md](DESIGN.md)
+Status: stages 0 to 5 built. Read together with [DESIGN.md](DESIGN.md)
 (what the tool does) and [ROADMAP.md](ROADMAP.md) (in which order it is built).
 
 ## 1. Principles
@@ -33,7 +33,7 @@ Status: plan, not yet implemented. Read together with [DESIGN.md](DESIGN.md)
                      │  RGBA frame
         ┌────────────┼────────────────┐
         ▼            ▼                ▼
-   preview PNG   contact sheet   video stage (later): background + encode
+   preview PNG   contact sheet   video: over decoded footage, encoded to MP4
 ```
 
 ## 3. Package layout
@@ -65,10 +65,18 @@ src/flight_hud/
     geo.py               Web Mercator: lat/lon -> pixels, tile ranges
     tiles.py             tile sources and presets, cache, download, mosaic
   preview.py             single frame, contact sheet, clip
-  video/                 ffmpeg encoding (clip); later probe, decode, composite
-  # later stages
-  sync/                  time alignment (horizon in the image against logged roll)
-  camera/                lens profile, mounting angles, calibration
+  cache.py               the cache folder ($FLIGHT_HUD_DATA/cache)
+  video/
+    probe.py             ffprobe: size, rate, frames, sound; footage of several files
+    decode.py            frames from ffmpeg as arrays, by exact frame time
+    encode.py            frames to H.264 through ffmpeg
+    proxy.py             320-pixel analysis copy of each file, cached
+    horizon.py           the horizon in one frame: best "up" direction
+    sync.py              horizon over the footage, time offset and drift, sync file
+    fit.py               robust least squares and Nelder-Mead (numpy only)
+    calibrate.py         aircraft mask, lens and mounting fit, camera file
+    check.py             check frames and the offset sheet
+    render.py            output size, chunked rendering, sound
 ```
 
 ## 4. Channels
@@ -280,10 +288,18 @@ Font: B612 (designed for cockpit displays, SIL Open Font License), bundled.
 ### Projection
 
 Conformal elements (pitch ladder, horizon line, flight path marker, flight
-director) ask the projection where a direction in body axes falls on the
-image. Stage one ships a pinhole projection with a configurable field of view.
-The video stage adds a calibrated lens model and mounting angles behind the
-same interface, so elements do not change.
+director) ask the projection (`hud/projection.py`) where a direction in body
+axes falls on the image. A `Camera` holds the lens (`pinhole`, or `fisheye`
+with r = f (θ + k1 θ³ + k2 θ⁵)), the field of view across the width, the
+principal point and the mounting angles; `rays_optical` is the inverse
+(pixel to direction, by Newton's method for the fisheye) used to trace the
+preview background and by the video analysis. A fisheye wider than 180
+degrees sees behind the camera, so the horizon is sampled all the way round
+and drawn as separate pieces where it leaves the image. Aircraft-fixed
+symbols centre on `Frame.centre`, the nose.
+
+The layout's `[camera]` table sets these values for previews; with video,
+the camera file from `flight-hud calibrate` replaces it.
 
 ### Map
 
@@ -322,7 +338,43 @@ split at the true horizon computed from the same projection and attitude, in
 selectable palettes (bright sky, overcast, dark ground, snow, sunset). This is
 how readability and horizon alignment are checked before any video exists.
 
-## 7. Commands
+## 7. Video
+
+**Footage.** `Footage` joins video files in the order given; footage time
+runs through them back to back. All parts must share size and frame rate.
+Frame `k` is at `k / fps`; decoding asks ffmpeg for exact frames and drops
+none.
+
+**Analysis copy.** Every frame of each file is copied once at 320 pixels
+wide (`$FLIGHT_HUD_DATA/cache/proxy/`, keyed by path, size and modification
+time). The horizon search reads only these copies, so a full flight is
+analysed in minutes; the horizon found is cached too (`cache/horizon/`).
+
+**Horizon.** For one frame, `HorizonFinder` scores candidate "up" directions
+in camera axes: each splits the frame's world pixels into a sky side and a
+ground side, and the score is the between-side colour variance (the sky side
+must be brighter, each side at least 3 % of the pixels). A coarse grid over
+pitch ±76° on 3000 pixels is refined twice on all pixels. About 40 ms a
+frame on one process.
+
+**Sync and calibration.** See DESIGN sections 5 and 6. Both work on the
+analysis copies in parallel chunks (`--jobs`). Numerical work uses numpy
+only; `video/fit.py` has the two optimisers needed.
+
+**Files.** A camera file (TOML: lens, field of view, distortion, principal
+point, mounting, the name of the mask PNG, and how well it fitted) and a sync
+file (TOML: offset, drift, the video file names it was made for, and the
+fit: correlation, runner-up, residual, per-minute offsets). Both start with a
+comment that says how they were made and how to override them. A sync file
+is refused for other video files than the ones it was made for.
+
+**Render.** The frames from `--from` to `--to` are split into chunks; each
+worker decodes its own frames, draws the HUD and encodes its own segment.
+The segments are joined without re-encoding and the sound of the same span is
+added. Output size follows DESIGN section 7. A 30 s clip at 2560×1440 and 50
+fps renders in about a minute on 12 processes.
+
+## 8. Commands
 
 | Command | Stage | Output |
 |---|---|---|
@@ -334,12 +386,15 @@ how readability and horizon alignment are checked before any video exists.
 | `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N]` | 2 | short H.264 video over the synthetic background |
 | `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
 | `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
-| `flight-hud sync`, `calibrate`, `render` | later | see ROADMAP |
+| `flight-hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | 5 | camera file, mask PNG, sync file, check frames |
+| `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA]` | 5 | sync file; prints offset, drift and how sure it is |
+| `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
+| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb]` | 5 | finished MP4 with sound |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.
 
-## 8. Technology
+## 9. Technology
 
 | Need | Choice | Reason |
 |---|---|---|
@@ -350,14 +405,14 @@ next, so their output must be complete and stable.
 | Drawing | `skia-python` | anti-aliased vector drawing, text, clipping, fast on CPU |
 | Config | TOML (`tomllib`) + `pydantic` | readable errors that tell an agent what to fix |
 | CLI | `typer` | |
-| Video (later) | `ffmpeg` through pipes | |
+| Video | `ffmpeg` through pipes | |
 | Tests | `pytest`, image comparison with tolerance | |
 | Lint/format | `ruff` | |
 
 Drawing calls go through `hud/draw.py` so the library can be replaced if
 needed, but no general abstraction layer is built up front.
 
-## 9. Testing
+## 10. Testing
 
 - Unit tests build `FlightData` from synthetic arrays; no log file needed.
 - The log reader is tested with a tiny `.ulg` written by a test helper
@@ -378,14 +433,14 @@ needed, but no general abstraction layer is built up front.
 - Map tiles in tests come from a local HTTP server started by the test
   (`tests/test_map.py`); rendering from the cache is checked with network
   connections refused.
+- Video tests (`tests/test_sync.py`) use synthetic footage
+  (`tests/fake_footage.py`): the simulated flight with continuous rolling and
+  pitching, ray-traced through a known fisheye with a fake wing and fuselage,
+  192×108 at 20 fps. They check that sync finds the offset within a frame,
+  that calibration places the horizon and pitch lines like the true camera
+  and masks the aircraft, and that `check` and `render` write what they
+  should. Development footage is never used in tests.
 
-## 10. Later stages (outline only)
+## 11. Later
 
-- **Sync.** Only the video image and the ULog are used; no camera-side
-  sensor file is required, so changing the camera changes nothing here.
-  Horizon roll measured in the image is cross-correlated with logged roll.
-- **Camera.** Field of view, lens distortion and mounting angles are
-  estimated from the visible horizon against the logged attitude, and saved
-  as a camera profile. A new camera needs a new profile, nothing else.
-- **Video.** Decode with ffmpeg, composite, encode; or write a transparent
-  layer.
+- **Transparent layer.** The HUD alone, for a video editor.

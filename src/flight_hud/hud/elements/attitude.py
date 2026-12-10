@@ -44,7 +44,7 @@ class PitchLadder(Element):
             return
         o, s, pen, view = self.opt, f.style, f.pen, f.view
         az0 = view.boresight_azimuth()
-        centre = np.array([f.width / 2, f.height / 2])
+        centre = np.array(f.centre)
         limit = s.px(o.radius)
         with pen.clip(self.box):
             self._horizon(f, az0)
@@ -98,25 +98,23 @@ class PitchLadder(Element):
 
     def _horizon(self, f: Frame, az0: float) -> None:
         o, s, pen, view = self.opt, f.style, f.pen, f.view
-        az = az0 + np.radians(np.linspace(-85, 85, 171))
+        # All the way round: a fisheye sees more than 180 degrees of horizon.
+        az = az0 + np.radians(np.linspace(-179, 179, 359))
         pts, ok = view.project_earth(earth_direction(az, np.zeros_like(az)))
-        pts = pts[ok]
-        if len(pts) < 2:
-            return
         if o.horizon_half_width > 0:
             c, _ = view.project_earth(earth_direction(az0, 0.0))
-            keep = np.linalg.norm(pts - c, axis=1) <= s.px(o.horizon_half_width)
-            pts = pts[keep]
-            if len(pts) < 2:
-                return
-        # Leave a gap around the aircraft reference so it stays readable.
-        pen.polyline(pts, width=s.line)
+            ok &= np.linalg.norm(pts - c, axis=1) <= s.px(o.horizon_half_width)
+        # One polyline per visible stretch (the samples are contiguous in azimuth).
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], ok.astype(np.int8), [0]])))
+        for a, b in zip(edges[::2], edges[1::2], strict=True):
+            if b - a >= 2:
+                pen.polyline(pts[a:b], width=s.line)
 
 
 @register
 class AircraftReference(Element):
-    """The fixed 'W' symbol where the camera looks (the aircraft's nose when the
-    camera is aligned with the body)."""
+    """The fixed 'W' symbol on the aircraft's nose: the image centre when the
+    camera is aligned with the body, else where the nose is in the image."""
 
     name = "aircraft_reference"
 
@@ -125,7 +123,7 @@ class AircraftReference(Element):
 
     def draw(self, f: Frame) -> None:
         s, pen = f.style, f.pen
-        cx, cy = f.width / 2, f.height / 2
+        cx, cy = f.centre
         a = s.px(self.opt.size)
         pts = [
             (cx - 2.0 * a, cy),
@@ -161,7 +159,7 @@ class FlightDirector(Element):
 
     def draw(self, f: Frame) -> None:
         st, s, pen, o = f.state, f.style, f.pen, self.opt
-        cx, cy = f.width / 2, f.height / 2
+        cx, cy = f.centre
         a = s.px(o.size)
         lim = s.px(o.limit)
         focal = f.view.camera.focal if f.view is not None else f.height
@@ -239,7 +237,7 @@ class RollScale(Element):
     needs = ("roll",)
 
     class Options(Options):
-        radius: float = 330.0  # reference pixels from the image centre
+        radius: float = 330.0  # reference pixels from the centre (the nose)
         marks: tuple[float, ...] = (10, 20, 30, 45, 60)  # ticked bank angles, each side
         long_marks: tuple[float, ...] = (30, 60)  # bank angles with a long tick
         show_value: bool = True  # print the bank angle under the scale
@@ -247,7 +245,7 @@ class RollScale(Element):
 
     def draw(self, f: Frame) -> None:
         st, s, pen, o = f.state, f.style, f.pen, self.opt
-        c = np.array([f.width / 2, f.height / 2])
+        c = np.array(f.centre)
         r = s.px(o.radius)
         short, long_ = s.px(12), s.px(22)
         pen.arc(tuple(c), r, -90 - 60, 120, width=s.thin)

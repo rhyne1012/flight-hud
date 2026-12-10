@@ -100,15 +100,41 @@ accepted by the user: `tests/test_map.py`, and both presets rendered for the
 development flight from real tiles on the development machine (images kept
 there, not in the repository).
 
-## Stage 5 — Video
+## Stage 5 — Video (built; awaiting the user's acceptance)
 
-- Probe and decode; time alignment from the horizon in the image against
-  logged roll (no camera-side sensor file)
-- Camera profile estimated from horizon and logged attitude: field of view,
-  lens distortion, mounting angles; calibration command
-- `render`: finished MP4, with output chosen by resolution and quality or by
-  target file size (see DESIGN.md section 7); transparent layer after that
-- Check frames for an agent to confirm alignment
+1. Probe and decode, footage in several files joined in order — done
+2. Lens model: pinhole and fisheye (odd polynomial), principal point,
+   mounting angles; aircraft-fixed symbols centred on the nose — done
+3. Horizon in the image, analysis copies, time alignment against logged roll
+   (no camera-side sensor file), `flight-hud sync` — done
+4. Camera calibration from the horizon and the logged attitude, aircraft
+   mask, `flight-hud calibrate` — done
+5. `flight-hud check`: check frames at the steepest banks, and the fastest
+   roll with the log shifted −2..+2 frames — done
+6. `flight-hud render`: finished MP4 with sound, output chosen by resolution
+   and quality or by target file size (DESIGN.md section 7) — done
+7. Transparent layer — after acceptance
+
+Synthetic footage for the tests (`tests/fake_footage.py`): the simulated
+flight with continuous rolling and pitching, ray-traced through a known
+fisheye, with a fake wing and fuselage. Sync finds the offset within a frame;
+calibration puts the horizon and ±10° pitch lines within about a degree of
+the true camera's and masks the wing and fuselage.
+
+On the development footage (three files, 671 s, 2560×1440 at 50 fps; kept
+off the repository):
+
+- Calibration took 6 minutes on 12 processes: fisheye, 202° across the
+  width, horizon found within 1.2° of the logged one (median; 3.1° at the
+  90th percentile).
+- Offset −3.676 s, drift −24 ppm, correlation 0.996 against 0.70 for the
+  next-best offset. Fitted per minute, the offset stays within 18 ms (under
+  one frame of 20 ms).
+- At the fastest roll (162°/s, about 3° per frame) the ladder sits on the
+  horizon at the offset found; one frame either way visibly misses it.
+- Through a full 360° turn (log 501–518 s) the ladder stays on the horizon.
+- `render` of log 210–240 s at full size: 1500 frames in 68 s on 12
+  processes, 77 MB with sound.
 
 Accept: on the development footage the ladder stays on the real horizon
 through a full turn, and the offset found automatically matches a manual

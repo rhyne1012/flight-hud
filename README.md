@@ -4,8 +4,8 @@ HUD overlay for flight videos from PX4 ULog.
 
 [繁體中文](README.zh-TW.md)
 
-> **Status: early development.** The log reader works and HUD frames can be
-> previewed over a synthetic background; overlaying on video comes later.
+> **Status: early development.** The log reader, the HUD and the overlay on
+> video work; the first release is being prepared.
 > See [docs/DESIGN.md](docs/DESIGN.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 `flight-hud` reads a PX4 `.ulg` flight log and an onboard video of the same
@@ -40,15 +40,17 @@ bright sky, cloud, fields and dusk alike:
 All images here are drawn from a simulated flight over a synthetic background
 (`scripts/make_demo.py`).
 
-## Planned features
+## Features
 
 - PX4 ULog input: attitude, heading, position, altitude, airspeed, load factor,
   flight mode, and controller setpoints (angle of attack and sideslip reserved)
-- Pitch ladder aligned with the real horizon in the video (camera calibration)
+- Pitch ladder aligned with the real horizon in the video: the lens (fisheye
+  or ordinary) and camera mounting are estimated from the flight itself
 - Commanded and actual values shown together
 - Corner map with the flown track and the current position
-- Automatic time alignment between video and log
-- Output as a finished video or as a transparent layer for a video editor
+- Automatic time alignment between video and log, from the picture alone
+- Output as a finished video, sized by quality or by target file size
+  (a transparent layer for a video editor is planned)
 
 ## Try it
 
@@ -68,10 +70,11 @@ uv run flight-hud elements                      # every HUD element and its opti
 uv run flight-hud tiles flight.ulg -l my-map.toml   # download map tiles once
 ```
 
-`clip` needs [ffmpeg](https://ffmpeg.org/) on the `PATH`.
+`clip` and the video commands below need [ffmpeg](https://ffmpeg.org/) on
+the `PATH`.
 
-Until the video stage exists, frames are drawn over a synthetic sky and
-ground. `--layout command-chart` adds a chart of command against response;
+Without a video, frames are drawn over a synthetic sky and ground.
+`--layout command-chart` adds a chart of command against response;
 `--layout aoa-chart` one of angle of attack and sideslip, when the profile
 gives them a source.
 
@@ -89,6 +92,32 @@ Every element and option can be chosen in a layout file, and new elements can
 be added from a Python file without changing `flight-hud`; see
 [`examples/`](examples/) and "Adding an element" in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Over the onboard video
+
+Give the log and the video files of the same flight, in recording order
+(cameras often split a flight into several files):
+
+```bash
+uv run flight-hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # once per camera and mounting
+uv run flight-hud check flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o check.png
+uv run flight-hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml \
+    --from 210 --to 240 -o hud.mp4                                  # times are log times
+```
+
+`calibrate` finds the horizon in the picture and fits it to the logged
+attitude. It writes the camera file (lens, field of view, mounting angles,
+and a mask of the wing and fuselage) and a sync file with the time offset
+between video and log, which it finds by matching the horizon's roll with
+the logged roll. No sensor file from the camera is needed. For another
+flight with the same camera, `flight-hud sync ... -c camera.toml -o sync.toml`
+finds the offset alone.
+
+`check` draws the HUD over a few real frames to confirm the result;
+`--offsets` shows the moment of fastest roll with the log one and two frames
+early and late. A `manual_offset` added to the sync file, or `--offset`,
+overrides the offset found. `render` keeps the sound; `--width` and
+`--quality high|good|small`, or `--size-mb`, choose the output size.
 
 `inspect` lists each channel with the topic it was read from, its rate and
 coverage, and flags logs from custom firmware. Topics that stock PX4 does not
