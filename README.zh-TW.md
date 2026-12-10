@@ -5,7 +5,7 @@
 [English](README.md)
 
 > **狀態：0.1.0 版，第一個能完整使用的版本。** 讀紀錄檔、畫 HUD、對齊影片、輸出影片都可以用了。
-> 範例資料和真實影片的示範，等正式公開時再放。
+> 目前還沒有附範例飛行紀錄檔。
 > 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。
 
 `flight-hud` 讀取 PX4 的 `.ulg` 飛行紀錄檔和同一次飛行的機上影片，把兩者的時間對齊，
