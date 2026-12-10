@@ -170,7 +170,8 @@ class StripChart(Element):
             finite = [a for a in finite if a.size]
             lo = min(float(a.min()) for a in finite) if finite else math.nan
             hi = max(float(a.max()) for a in finite) if finite else math.nan
-            lo, hi, step = nice_range(lo, hi, 10.0 if panel.degrees else 1.0)
+            pad = 0.15 * (hi - lo) if math.isfinite(hi - lo) else 0.0  # room for the header
+            lo, hi, step = nice_range(lo - pad, hi + pad, 10.0 if panel.degrees else 1.0)
 
         def y_of(v):
             return py1 - (v - lo) / (hi - lo) * (py1 - py0)

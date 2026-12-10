@@ -16,6 +16,17 @@ commanded-versus-actual markers, and a corner map.
 It is a command-line tool driven by a configuration file. It has no graphical
 editor; it is meant to be operated by a person or an AI agent from a terminal.
 
+![HUD in a 35° turn, with a chart of commanded against actual roll and pitch](docs/images/demo.jpg)
+
+Every line and character has a dark outline, so the HUD stays readable over
+bright sky, cloud, fields and dusk alike:
+
+![The same frame over four synthetic backgrounds](docs/images/backgrounds.jpg)
+
+Both images are drawn from a simulated flight over a synthetic background
+(`scripts/make_demo.py`). Speed and altitude are shown in two unit sets at
+once, knots and feet large with km/h and metres underneath; commands are cyan.
+
 ## Planned features
 
 - PX4 ULog input: attitude, heading, position, altitude, airspeed, load factor,

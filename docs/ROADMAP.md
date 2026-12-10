@@ -44,7 +44,8 @@ Accept:
 5. `hud/layout.py` and a default layout following DESIGN.md section 4 — done
 6. `flight-hud frame`, `sheet` — done; `clip` — to do
 7. Reference-image tests per element — to do (render tests exist)
-8. README demo images rendered from synthetic flight data — to do
+8. README demo images rendered from synthetic flight data — done
+   (`scripts/make_demo.py`)
 
 Accept:
 - A contact sheet of the default layout over all background palettes is
