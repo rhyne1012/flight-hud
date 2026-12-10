@@ -1,0 +1,138 @@
+# flight-hud design draft
+
+Status: draft for discussion. Items marked **OPEN** are not decided.
+
+## 1. Goal
+
+Take one PX4 ULog file and one onboard video of the same flight and produce a
+video with an aviation-style HUD drawn on it. The HUD must stay readable over
+both sky and ground and follow common aviation display conventions.
+
+## 2. Scope
+
+In scope:
+
+- PX4 ULog (`.ulg`) as the only log format
+- A forward-facing onboard camera, rigidly mounted
+- Command-line operation with a configuration file
+- Operation by an AI agent: every step can be run and checked without a GUI
+
+Out of scope for the first version:
+
+- A graphical layout editor
+- Other log formats
+- Gimbal-stabilised or ground-based cameras
+
+## 3. Data from ULog
+
+| HUD item | ULog topic (planned) |
+|---|---|
+| Roll, pitch, heading | `vehicle_attitude` |
+| Position, track for the map | `vehicle_global_position`, `vehicle_local_position` |
+| Altitude, vertical speed | `vehicle_local_position`, `vehicle_global_position` |
+| Airspeed | `airspeed_validated` |
+| Ground speed | `vehicle_local_position` |
+| Load factor (g) | `vehicle_acceleration` |
+| Flight mode, arming, VTOL state | `vehicle_status` |
+| Attitude command | `vehicle_attitude_setpoint` |
+| Airspeed and altitude command | `tecs_status` |
+| Throttle | `vehicle_thrust_setpoint` |
+| Battery | `battery_status` |
+| Wind | `wind` |
+| Angle of attack, sideslip | reserved; shown only when a source is configured |
+| UTC time | `vehicle_gps_position` |
+
+A missing topic hides its HUD item; it never stops the run. Topic names vary
+between PX4 versions, so each item has a list of fallbacks. **OPEN**: which PX4
+versions to support.
+
+## 4. HUD layout
+
+Conventions followed:
+
+- Speed tape on the left, altitude tape on the right, each with a boxed readout
+- Heading tape along the top
+- Roll scale arc above the pitch ladder with a sky pointer
+- Pitch ladder in the centre, aligned with the real horizon
+- Flight path marker
+- Flight mode annunciator in a row at the top
+- Vertical speed next to the altitude tape
+- Load factor, throttle, battery and wind as small readouts
+- Corner map: flown track, current position, heading; position of the corner
+  is configurable
+
+Commanded versus actual:
+
+- Commanded values are magenta, actual values are white or green
+- Speed and altitude commands are bugs on the tapes
+- Attitude command is a flight director symbol on the pitch ladder
+
+Readability:
+
+- Every line and character has a dark outline so it reads over sky and ground
+- One unit system per item (default: m/s and m); no dual scales
+- Colours checked for colour-blind readers
+
+**OPEN**: map background (plain track only, or map tiles that need a network
+download and a tile licence).
+**OPEN**: an option to hide absolute position for public videos.
+
+## 5. Horizon alignment
+
+The pitch ladder is drawn where the real horizon is in the image. This needs a
+camera model:
+
+- Field of view and lens distortion (fisheye lenses are common)
+- Mounting angles of the camera relative to the body axes
+
+The values live in a camera profile file and are reused for the same camera
+and mounting. A calibration command estimates them from a flight by fitting
+the visible horizon against the logged attitude.
+
+## 6. Time alignment
+
+1. Detect the horizon line in the video and get its roll angle over time.
+2. Cross-correlate with the logged roll angle to find the offset.
+3. Render a few check frames for a person or an AI agent to confirm.
+
+A manual offset in the configuration file always overrides the automatic one.
+Not yet tested on real footage.
+
+## 7. Pipeline
+
+```
+ULog ──> parse ──> resample to video frames ──┐
+                                              ├─> draw HUD ──> ffmpeg ──> output
+video ─> probe ─> time alignment ─────────────┘
+```
+
+- Python, with `pyulog` for parsing, a vector drawing library for the HUD,
+  and `ffmpeg` for decoding and encoding. **OPEN**: drawing library.
+- Outputs: finished video (HUD baked in), or a transparent layer.
+- Every stage writes its result to a cache folder so a later stage can be
+  rerun alone.
+
+## 8. Command-line interface (sketch)
+
+```
+flight-hud inspect  flight.ulg                 # list available HUD items
+flight-hud sync     flight.ulg video.mp4       # find the time offset
+flight-hud calibrate flight.ulg video.mp4      # estimate the camera profile
+flight-hud frame    config.yaml --at 120.0     # one preview image
+flight-hud render   config.yaml                # full video
+```
+
+## 9. Repository rules
+
+- Documentation is in English. Only the README has a Traditional Chinese
+  translation (`README.zh-TW.md`).
+- Development footage and logs are not committed. Tests use synthetic data
+  until publishable samples are added.
+- No code is copied from other overlay tools.
+
+## 10. Open questions
+
+- Licence (BSD-3-Clause proposed, matching PX4)
+- Supported PX4 versions
+- Map background and position hiding
+- Drawing library

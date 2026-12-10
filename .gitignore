@@ -1,0 +1,21 @@
+# Development footage and logs are never committed
+*.ulg
+*.ulog
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.MP4
+*.MOV
+# Local working data (lives on the data disk)
+/data
+/cache
+/output
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
