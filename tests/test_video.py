@@ -7,11 +7,14 @@ frame tells which frame it is, and its reported time can be checked.
 from __future__ import annotations
 
 import shutil
+import subprocess
+from fractions import Fraction
+from itertools import pairwise
 
 import numpy as np
 import pytest
 
-from flight_hud.video.decode import footage_frames, read_frames
+from flight_hud.video.decode import footage_frames, frames_between, read_frames
 from flight_hud.video.encode import Encoder
 from flight_hud.video.probe import Footage, probe
 
@@ -75,3 +78,32 @@ def test_parts_must_match(parts, tmp_path):
     other = _video(tmp_path / "c.mp4", 5, size=(32, 24))
     with pytest.raises(ValueError, match="parts of one recording"):
         Footage([parts[0], other])
+
+
+def test_parts_join_on_frames_not_rounded_times(tmp_path):
+    """At 29.97 fps a part's length in seconds is rounded in the container;
+    the footage counts frames, so chunks read across the join lose none."""
+    rate = Fraction(30000, 1001)
+    parts = [_video(tmp_path / "a.mp4", 21, fps=rate), _video(tmp_path / "b.mp4", 21, 21, fps=rate)]
+    footage = Footage(parts)
+    assert (footage.rate, footage.frames, footage.first_frames) == (rate, 42, [0, 21])
+    edges = [0, 10, 20, 21, 22, 30, 42]
+    got = [k for a, b in pairwise(edges) for k, _ in frames_between(footage, a, b)]
+    assert got == list(range(42))
+    got = [round(t * footage.fps) for a, b in pairwise(edges)
+           for t, _ in footage_frames(footage, a / footage.fps, b / footage.fps)]  # fmt: skip
+    assert got == list(range(42))
+    got = list(frames_between(footage, 16, 30, step=4))  # the step carries over the join
+    assert [k for k, _ in got] == [16, 20, 24, 28]
+    assert all(_index(f) == k % 20 for k, f in got)
+
+
+def test_variable_frame_rate_is_refused(tmp_path):
+    path = tmp_path / "vfr.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25",
+           "-frames:v", "50", "-vf", "setpts='if(lt(N,25),N/25,1+(N-25)/12.5)/TB'",
+           "-fps_mode", "vfr", "-pix_fmt", "yuv420p", str(path)]  # fmt: skip
+    subprocess.run(cmd, check=True)
+    assert probe(path).variable
+    with pytest.raises(ValueError, match="variable frame rate"):
+        Footage([path])

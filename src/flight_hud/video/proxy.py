@@ -60,9 +60,10 @@ def proxy_footage(
         paths = list(pool.map(lambda p: make_proxy(p, width, hwaccel), footage.parts))
     small = Footage(paths)
     for big, little in zip(footage.parts, small.parts, strict=True):
-        if abs(big.duration - little.duration) > 1.5 / big.fps:
+        if (little.frames, little.rate) != (big.frames, big.rate):
             raise FfmpegError(
-                f"the analysis copy of {big.path.name} is {little.duration:.3f} s long, "
-                f"the file {big.duration:.3f} s; delete {proxy_path(big, width)} and retry"
+                f"the analysis copy of {big.path.name} has {little.frames} frames at "
+                f"{little.fps:g} fps, the file {big.frames} at {big.fps:g} fps; "
+                f"delete {proxy_path(big, width)} and retry"
             )
     return small

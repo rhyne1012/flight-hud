@@ -57,7 +57,7 @@ def fastest_roll(footage: Footage, flight: FlightData, sync: Sync) -> float:
 def _frame(footage: Footage, sync: Sync, log_t: float, width: int) -> tuple[float, np.ndarray]:
     ft = float(sync.footage_time(log_t))
     k = round(ft * footage.fps)
-    ft = min(max(k, 0), round(footage.duration * footage.fps) - 1) / footage.fps
+    ft = min(max(k, 0), footage.frames - 1) / footage.fps
     return next(footage_frames(footage, ft, ft + 0.5 / footage.fps, width=width))
 
 

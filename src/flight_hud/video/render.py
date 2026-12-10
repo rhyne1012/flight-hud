@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from flight_hud.hud.layout import Layout
-from flight_hud.video.decode import footage_frames
+from flight_hud.video.decode import frames_between
 from flight_hud.video.encode import Encoder, FfmpegError, ffmpeg_path
 from flight_hud.video.probe import Footage
 from flight_hud.video.sync import Sync
@@ -113,13 +113,11 @@ def _render_chunk(args) -> int:
     w, h = _worker["size"]
     fps = footage.fps
     n = 0
-    with Encoder(path, w, h, fps, crf=crf, bitrate=bitrate, threads=WORKER_THREADS) as enc:
-        for t, frame in footage_frames(
-            footage, k0 / fps, k1 / fps, width=w, threads=WORKER_THREADS
-        ):
+    with Encoder(path, w, h, footage.rate, crf=crf, bitrate=bitrate, threads=WORKER_THREADS) as enc:
+        for k, frame in frames_between(footage, k0, k1, width=w, threads=WORKER_THREADS):
             if frame.shape[:2] != (h, w):
                 raise FfmpegError(f"decoded {frame.shape[1]}x{frame.shape[0]}, expected {w}x{h}")
-            state = flight.sample(float(sync.log_time(t)))
+            state = flight.sample(float(sync.log_time(k / fps)))
             rgba = hud.render(state, frame, flight=flight)
             enc.write(np.ascontiguousarray(rgba[..., :3]))
             n += 1
@@ -132,7 +130,7 @@ def frame_range(footage: Footage, sync: Sync, t0: float, t1: float) -> tuple[int
     b = float(sync.footage_time(t1))
     a, b = max(a, 0.0), min(b, footage.duration)
     k0, k1 = math.ceil(a * footage.fps - 1e-6), math.ceil(b * footage.fps - 1e-6)
-    k1 = min(k1, round(footage.duration * footage.fps))
+    k1 = min(k1, footage.frames)
     if k1 <= k0:
         raise ValueError(f"no footage between log times {t0:.2f} and {t1:.2f} s")
     return k0, k1

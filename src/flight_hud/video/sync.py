@@ -124,7 +124,7 @@ def scan(
         d = np.load(path)
         return Track(d["t"], d["up"], d["score"])
     # Chunks start on frames that are multiples of the step.
-    n_frames = round(proxy.duration * proxy.fps)
+    n_frames = proxy.frames
     n_chunks = max(1, jobs * 4)
     edges = np.linspace(0, n_frames, n_chunks + 1)
     edges = np.round(edges / step) * step / proxy.fps

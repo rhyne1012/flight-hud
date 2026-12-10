@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -30,14 +31,15 @@ class Encoder:
         path: str | Path,
         width: int,
         height: int,
-        fps: float,
+        fps: float | Fraction,
         crf: int | None = 18,
         preset: str = "medium",
         bitrate: int | None = None,
         threads: int | None = None,
     ) -> None:
         """``crf`` sets constant quality; ``bitrate`` (bits/s) instead aims at a
-        file size. ``threads`` limits the encoder's threads."""
+        file size. ``threads`` limits the encoder's threads. ``fps`` may be exact
+        (``Fraction(30000, 1001)``)."""
         if width % 2 or height % 2:
             raise ValueError(f"H.264 needs an even frame size, got {width}x{height}")
         self.path = Path(path)
@@ -47,7 +49,7 @@ class Encoder:
         cmd = [
             ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-            "-r", f"{fps:g}", "-i", "-",
+            "-r", str(Fraction(fps).limit_denominator(100_000)), "-i", "-",
             "-c:v", "libx264", "-preset", preset,
         ]  # fmt: skip
         if bitrate is not None:

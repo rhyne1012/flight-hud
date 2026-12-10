@@ -341,9 +341,13 @@ how readability and horizon alignment are checked before any video exists.
 ## 7. Video
 
 **Footage.** `Footage` joins video files in the order given; footage time
-runs through them back to back. All parts must share size and frame rate.
-Frame `k` is at `k / fps`; decoding asks ffmpeg for exact frames and drops
-none.
+runs through them back to back. All parts must share size and frame rate,
+and the rate must be constant (a variable-rate file is refused with the
+ffmpeg command that converts it). Frames are the clock: each part's frame
+count comes from the container, frame `k` of the footage is at `k / rate`
+with the exact rate (for example 30000/1001), and a part starts at the
+frame after the previous part's last one. Decoding goes by frame number, so
+chunks read across a join lose or repeat none.
 
 **Analysis copy.** Every frame of each file is copied once at 320 pixels
 wide (`$FLIGHT_HUD_DATA/cache/proxy/`, keyed by path, size and modification
