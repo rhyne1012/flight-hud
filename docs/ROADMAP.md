@@ -47,7 +47,8 @@ Accept:
 7. Reference-image tests — done, as four whole-frame scenes rather than one
    per element (`tests/test_reference.py`)
 8. README demo images rendered from synthetic flight data — done
-   (`scripts/make_demo.py`)
+   (`scripts/make_demo.py`: hero frame, labelled parts in English and
+   Chinese, four layouts, four backgrounds)
 
 Accept:
 - A contact sheet of the default layout over all background palettes is
@@ -98,6 +99,8 @@ check within one frame.
 ## Stage 6 — Public release
 
 - Publishable sample log and footage, example configurations
+- README cover image: the HUD over real footage, once stage 5 works and the
+  user agrees to the footage being shown; the map once stage 4 works
 - User documentation, README translation updated
 - Review of names, licences (font, tiles), and repository history for data
   that must not be published

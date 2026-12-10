@@ -18,14 +18,27 @@ editor; it is meant to be operated by a person or an AI agent from a terminal.
 
 ![HUD in a 35° turn, with a chart of commanded against actual roll and pitch](docs/images/demo.jpg)
 
+## What is on the screen
+
+![Each part of the HUD labelled](docs/images/anatomy.jpg)
+
+White is what the aircraft measured; cyan is what the controller asked for.
+Speed and altitude are shown in two unit sets at once, so viewers with and
+without an aviation background can both read them: knots and feet large,
+km/h and metres underneath (or the other way round).
+
+Every element is optional. A layout file lists the ones to draw and where;
+leaving one out hides it. The same moment in four layouts:
+
+![The same moment in a minimal layout, the default, with a command chart, and with metric units first](docs/images/layouts.jpg)
+
 Every line and character has a dark outline, so the HUD stays readable over
 bright sky, cloud, fields and dusk alike:
 
 ![The same frame over four synthetic backgrounds](docs/images/backgrounds.jpg)
 
-Both images are drawn from a simulated flight over a synthetic background
-(`scripts/make_demo.py`). Speed and altitude are shown in two unit sets at
-once, knots and feet large with km/h and metres underneath; commands are cyan.
+All images here are drawn from a simulated flight over a synthetic background
+(`scripts/make_demo.py`).
 
 ## Planned features
 
