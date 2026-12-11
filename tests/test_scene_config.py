@@ -236,6 +236,8 @@ def test_relative_paths_follow_the_scene_file(scene_dir, monkeypatch):
         ),
         ("[[shot]]\nfrom = 3\n[[shot]]\nfrom = 2", "shot[1].from: 2.0 must be later than shot[0]"),
         ("[[shot]]\nblend = 1", "shot[0].blend: the first shot has nothing to blend from"),
+        ('[cone]\nstate = "flash"', "cone.state: unknown cone state 'flash'; choose from green"),
+        ("[cone]\nwin_time = 0", "cone.win_time: Input should be greater than 0"),
     ],
 )
 def test_file_errors_name_the_key(tmp_path, text, expected):
@@ -338,6 +340,12 @@ def test_command_line_model(scene_dir):
         apply_overrides({}, Overrides(nose="-x"))
 
 
+def test_cone_state_and_win_time():
+    config = parse_scene({"cone": {"state": "fill", "win_time": 2.5}})
+    assert (config.cone.state, config.cone.win_time) == ("fill", 2.5)
+    assert parse_scene({"cone": {}}).cone.state == "green"  # the first treatment
+
+
 def test_parse_scene_alone():
     config = parse_scene({"shot": [{"camera": "orbit", "range": 12}]})
     assert config.shot[0].mode == Orbit(range_m=12.0)
@@ -405,6 +413,6 @@ def test_every_scene_file_key_has_help():
     from flight_hud.scene import config as c
 
     for cls in (c.SceneConfig, c.OutputConfig, c.EnvironmentConfig, c.ModelConfig,
-                c.AircraftDefaults, c.AircraftEntry, c.ShotConfig):  # fmt: skip
+                c.AircraftDefaults, c.AircraftEntry, c.ShotConfig, c.ConeConfig):  # fmt: skip
         for o in describe_options(cls):
             assert o["help"], f"{cls.__name__}.{o['name']} has no help comment"
