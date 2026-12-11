@@ -797,7 +797,8 @@ BearingOpt = Annotated[
     float | None,
     typer.Option(
         help="Where the camera stands, seen from the aircraft: degrees from north (orbit, "
-        "fit) or clockwise from straight behind (chase). Default: 200, chase 0." + _IN_SHOTS
+        "fit) or clockwise from straight behind seen from above, + to the aircraft's left "
+        "(chase). Default: 200, chase 0." + _IN_SHOTS
     ),
 ]
 ElevationOpt = Annotated[
@@ -1005,18 +1006,167 @@ def scene_clip(
     )
 
 
+@scene_app.command(name="preview")
+def scene_preview(
+    acmi: AcmiArg = None,
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")] = ...,
+    scene: SceneOpt = None,
+    count: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Number of panels, spread evenly with both ends included. Default: 12 "
+            "(a strip: 12).",
+        ),
+    ] = None,
+    every: Annotated[
+        float | None,
+        typer.Option(
+            min=0.001,
+            help="Seconds of flight between panels, instead of --count. In a strip: "
+            "the step between frames (default: one video frame).",
+        ),
+    ] = None,
+    start: Annotated[
+        float | None,
+        typer.Option("--from", help="First panel, flight seconds. Default: the clip's start."),
+    ] = None,
+    end: Annotated[
+        float | None,
+        typer.Option("--to", help="Last panel, flight seconds. Default: the clip's end."),
+    ] = None,
+    strip: Annotated[
+        float | None,
+        typer.Option(
+            help="Consecutive frames around this flight time instead of the whole clip, to "
+            "judge a blend or a label move."
+        ),
+    ] = None,
+    at: Annotated[
+        str | None,
+        typer.Option(
+            "--at",
+            help="Panels at these flight times (comma-separated, e.g. the times "
+            "`scene events` gives), instead of evenly spread ones.",
+        ),
+    ] = None,
+    events: Annotated[
+        bool,
+        typer.Option(
+            "--events/--no-events",
+            help="Mark the fight's scoring intervals, merges and win under the timeline.",
+        ),
+    ] = True,
+    panel_width: Annotated[
+        int, typer.Option(min=64, max=1920, help="Width of each panel, pixels.")
+    ] = 480,
+    columns: Annotated[int, typer.Option(min=1, help="Panels per row.")] = 4,
+    overlay: Annotated[
+        bool, typer.Option("--overlay/--no-overlay", help="Draw the scene file's [overlay].")
+    ] = True,
+    supersample: Annotated[
+        float, typer.Option(min=0.5, max=4, help="Samples per pixel each way (1 = cheapest).")
+    ] = 1.0,
+) -> None:
+    """Render a contact sheet of the clip, to check its shots in seconds.
+
+    Small panels (the clip's frames at those times, only smaller), each
+    captioned with its number, flight time, shot number and camera, and
+    during a blend the share done; a panel whose shot changed is marked CUT
+    or NEW (through a blend). A timeline of the shots runs across the top
+    with a tick for each panel.
+    """
+    from flight_hud.preview import save_png
+    from flight_hud.scene.config import Overrides
+    from flight_hud.scene.sheet import render_sheet, sheet_times, strip_times
+
+    with _errors():
+        _scene_extra()
+        s = _load_scene(scene, Overrides(input=acmi, no_overlay=not overlay))
+        lo = s.start if start is None else start
+        hi = s.end if end is None else end
+        if not 0.0 <= lo < hi <= s.file.duration + 1e-9:
+            raise ValueError(
+                f"--from and --to must lie within 0 to {s.file.duration:.2f} s, from before to"
+            )
+        if at is not None:
+            times = sorted(float(x) for x in at.split(",") if x.strip())
+            if not times or not all(0.0 <= x <= s.file.duration for x in times):
+                raise ValueError(f"--at needs times within 0 to {s.file.duration:.2f} s")
+            title = (
+                f"{scene.name if scene else s.file.path.name}: {len(times)} panels at chosen times"
+            )
+            span = (min(lo, times[0]), max(hi, times[-1]))
+        elif strip is not None:
+            if not 0.0 <= strip <= s.file.duration:
+                raise ValueError(f"--strip must be within 0 to {s.file.duration:.2f} s")
+            step = every or s.speed / s.fps
+            times = strip_times(strip, step, count or 12, lo, hi)
+            title = (
+                f"{scene.name if scene else s.file.path.name}: strip around {strip:g} s, "
+                f"every {step:.3g} s"
+            )
+            span = (times[0], times[-1])
+        else:
+            times = sheet_times(lo, hi, count, every)
+            title = (
+                f"{scene.name if scene else s.file.path.name}: {len(times)} panels, "
+                f"{lo:.2f} - {hi:.2f} s"
+            )
+            span = (lo, hi)
+        rgba, took = render_sheet(
+            s, times, panel_width, columns, overlay, supersample, title, span, events
+        )
+        save_png(rgba, out)
+    typer.echo(
+        f"wrote {out} ({took.panels} panels in {took.total_s:.1f} s: set-up {took.setup_s:.1f} s, "
+        f"overlay plan {took.plan_s:.1f} s, first frame {took.first_s:.1f} s, the others "
+        f"{took.render_s:.1f} s)",
+        err=True,
+    )
+
+
 @scene_app.command(name="check")
 def scene_check(
     scene: Annotated[Path, typer.Argument(help="Scene file (TOML).")],
     acmi: Annotated[
         Path | None, typer.Option("--input", "-i", help="ACMI file instead of the file's input.")
     ] = None,
+    max_eye_rate: Annotated[
+        float,
+        typer.Option(
+            min=0.01,
+            help="Warn about a blend whose eye moves faster than this many viewing distances "
+            "(eye to the point looked at) per second of video.",
+        ),
+    ] = 1.0,
+    max_turn_rate: Annotated[
+        float,
+        typer.Option(
+            min=1,
+            help="Warn about a blend whose view turns faster than this, degrees per "
+            "second of video.",
+        ),
+    ] = 45.0,
+    min_pixels: Annotated[
+        float,
+        typer.Option(
+            min=0,
+            help="Warn when an aircraft a shot frames is drawn smaller than this, pixels "
+            "(diameter of its model's bounding sphere).",
+        ),
+    ] = 4.0,
 ) -> None:
     """Check a scene file against its ACMI file and print what will be rendered.
 
     Checks every key, that the objects exist, that the models load, that the
-    shots are in order and inside the file. Needs no GPU.
+    shots are in order and inside the file. Then warns (without failing)
+    about blends that move or turn the camera fast, with the blend length
+    that would be comfortable; about aircraft a shot frames that leave the
+    picture or are drawn very small, with the time ranges; and about shot
+    changes during a scoring interval or at the win. Needs no GPU.
     """
+    from flight_hud.scene import shotcheck
     from flight_hud.scene.config import Overrides, load_scene
 
     with _errors():
@@ -1034,7 +1184,70 @@ def scene_check(
                 f"model     {name}: {m.triangles} triangles, span {m.span:.2f} m, "
                 f"radius {m.radius:.2f} m from its origin"
             )
-    typer.echo("ok", err=True)
+        tracks = s.tracks(models)
+        director = s.director()
+        rates = shotcheck.blend_rates(director, tracks, s.speed, max_eye_rate, max_turn_rate)
+        lost = shotcheck.lost_aircraft(director, tracks, s.size, s.start, s.end, min_pixels)
+        for r in rates:
+            typer.echo(
+                f"blend     into shot {r.shot + 1}: {r.length:g} s, eye up to {r.eye:.1f} "
+                f"view distances/s, turn up to {r.turn:.0f} deg/s"
+            )
+        from flight_hud.scene.events import fight_events, from_scene
+
+        warnings = shotcheck.describe(
+            director, rates, lost, {a.key: a.name for a in s.aircraft}, s.shot_end,
+            max_eye_rate, max_turn_rate,
+        )  # fmt: skip
+        warnings += shotcheck.changes_in_scoring(director, fight_events(from_scene(s)))
+        for w in warnings:
+            typer.echo(f"warning   {w}")
+    typer.echo(f"ok, {len(warnings)} warnings" if warnings else "ok", err=True)
+
+
+@scene_app.command(name="events")
+def scene_events(
+    source: Annotated[
+        Path, typer.Argument(help="Scene file (TOML) or ACMI file (.acmi, .txt.acmi).")
+    ],
+    as_json: Annotated[bool, typer.Option("--json", help="Print the facts as JSON.")] = False,
+    pair: Annotated[
+        str | None,
+        typer.Option(
+            help="The duel's two aircraft, ACMI ids separated by a comma (default: the scene "
+            "file's [overlay] pair, else the first two shown)."
+        ),
+    ] = None,
+) -> None:
+    """Print the facts of a fight, for planning its shots. Needs no GPU.
+
+    Per aircraft: data span, height above ground and altitude, speed, peak
+    load factor, turns and reversals. For the duel: closest approach, when
+    the range crosses the zone's limits, scoring intervals and who scores,
+    time on target, the winner and when, merges, who is behind whom. And
+    the extent of the fight in metres. Facts only: no shot is suggested.
+    With an ACMI file alone, every object with a position is an aircraft,
+    the ground is the file's reference and the scoring rule is the default
+    (or the file's own scoring channels).
+    """
+    from flight_hud.scene.config import Overrides, load_scene
+    from flight_hud.scene.events import events_text, fight_events, from_scene
+
+    with _errors():
+        if source.suffix.lower() == ".toml":
+            s = load_scene(source)
+        else:
+            s = load_scene(None, Overrides(input=source))
+        keys = None
+        if pair is not None:
+            keys = tuple(k.strip() for k in pair.split(","))
+            if len(keys) != 2 or not all(keys):
+                raise ValueError(f"--pair needs two ACMI ids separated by a comma, got {pair!r}")
+        ev = fight_events(from_scene(s, keys, clip=source.suffix.lower() == ".toml"))
+    if as_json:
+        typer.echo(json.dumps(ev, indent=2, ensure_ascii=False))
+    else:
+        typer.echo(events_text(ev))
 
 
 @scene_app.command(name="cameras")
@@ -1049,7 +1262,8 @@ def scene_cameras(
         typer.echo(json.dumps(items, indent=2, ensure_ascii=False, default=str))
         return
     typer.echo(
-        "Every [[shot]] also takes: from (start, s), camera (the mode), blend (s, 0 = cut).\n"
+        "Every [[shot]] also takes: from (start, s), camera (the mode), blend (s, 0 = cut),\n"
+        "blend_keep (true: during the blend keep both shots' aircraft in view).\n"
     )
     for item in items:
         typer.echo(item["camera"])
