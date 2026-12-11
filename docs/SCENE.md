@@ -70,13 +70,14 @@ and a new kind of camera, one that is not fixed to the aircraft.
 ```
 src/flight_hud/
   source/acmi.py         ACMI 2.2 text -> FlightData per object
+  source/tracks.py       many flights in local metres (NPZ, CSV, folder)   [S6]
   scene/
     frames.py            NED <-> world axes, local tangent plane, body axes of a model
     model.py             load a mesh, apply its axes and scale; built-in placeholder
     environment.py       sky dome, ground, haze; palettes from hud/background.py
     shadow.py            the aircraft's shadows on the ground
     track.py             the trail behind an aircraft
-    camera.py            camera modes (orbit, fit, chase, fixed, top), shots, blends
+    camera.py            camera modes (orbit, fit, chase, fixed, top, follow), shots, blends
                          and keeping both shots' aircraft in view during a blend
     shotcheck.py         `scene check` warnings: fast blends, aircraft a shot loses
     events.py            `scene events`: facts of the fight for planning shots
@@ -98,6 +99,12 @@ src/flight_hud/
       elements.py        drawing of each element through hud/draw.py
       config.py          the scene file's [overlay] table
       layer.py           Overlay: all of it over one rendered frame
+    fleet/               many flights sharing one model                [S6]
+      config.py          the fleet scene file: [tracks], [fleet], [annotations], [[panel]]
+      style.py           colour (group, channel, colormap) and opacity over time
+      renderer.py        one picture: instanced aircraft, batched trails, shadows
+      annotate.py        title, clock, legend, counters, labels (overlay look)
+      compose.py         panels side by side and the 2D layer: the frame
 ```
 
 Technology: `pygfx` on `wgpu` (Vulkan), rendering to an offscreen canvas. On
@@ -326,7 +333,21 @@ Map tiles on the ground (the tile cache already exists), terrain height,
 markers for a runway or an arena. Each is a variant of the environment that
 can be chosen in the scene file.
 
-### S6: fleet and comparison views
+### S6: fleet and comparison views (first version built)
+
+Built (details in "Fleet" below): track files in local metres
+([TRACKS.md](TRACKS.md)); many aircraft sharing one model, instanced;
+colour from a group or a channel through a colormap; opacity, highlight and
+fades from data; line or ribbon trails; a grid ground; group framing by
+percentile and a follow camera that can follow a reference path; title,
+clock, legend, counters and labels of highlighted flights; panels side by
+side with captions. Not built yet: a "ghost" run drawn half transparent
+next to a solid one in the same picture (possible today only as two groups
+with their own opacity in one track file), values that belong to the whole
+scene rather than to a flight, labels for every flight, moving control
+surfaces.
+
+The plan, as asked for:
 
 A second use of the scene (asked for by the user on 2026-12-11): the
 animations of training and hardware-in-the-loop results that were made with
@@ -502,6 +523,150 @@ the shadow style) and a subset of Noto Sans TC Medium (the Big5 common
 characters, for Chinese titles; 1.9 MB, made by
 `scripts/subset_cjk_font.py`), all under the SIL Open Font License, in
 `hud/fonts/`.
+
+## Fleet
+
+A scene file with a `[tracks]` table is a fleet scene: many flights from a
+track file in local metres ([TRACKS.md](TRACKS.md)) instead of an ACMI
+duel. `scene frame`, `clip`, `preview` and `check` take it as they take a
+duel scene (`preview` without the duel's event marks); `flight-hud scene
+fleet` lists every table and option. The duel's tables that a fleet uses
+are the same: `[output]`, `[environment]`, `[models.NAME]` and `[[shot]]`.
+The code is `scene/fleet/` (`config.py` the file, `style.py` colours and
+opacity, `renderer.py` one picture, `annotate.py` the 2D layer,
+`compose.py` panels and frame) and `source/tracks.py`.
+
+An annotated example (the synthetic fleet of `scripts/make_fleet.py`):
+
+```toml
+[tracks]
+file = "synthetic.npz"         # NPZ, CSV or a folder, relative to this file
+# columns = { north = "x", up = "z" }   # the file's names for the canonical ones
+# axes = "ned"                 # x, y, z convention: ned, enu, nwu
+# angles = "rad"               # roll, pitch, yaw in rad or deg
+# origin = [0, 0, 0]           # file point (north, east, up) at the scene origin
+
+[tracks.layout]                # flights side by side instead of where the file puts them
+mode = "grid"                  # none, grid (rows across north), lanes (one per value of lane_by)
+columns = 10                   # grid: flights per row
+spacing = [7.0, 4.5]           # metres between rows (north) and columns (east)
+order = "shuffle"              # file, shuffle (seed), or a metadata field to sort by
+# lane_by = "group"            # lanes: the metadata field
+# frame_speed = "speed"        # each flight in a frame moving at its own speed (metadata, m/s)
+
+[output]
+size = "1920x1080"
+to = 9.0                       # scene seconds from the file's first sample
+
+[environment]
+ground_style = "grid"          # fields (default) or grid: a plain surface with metric lines
+# grid = { minor = 10, major = 50 }   # [environment.grid]: spacing, colours, widths
+
+[models.plane]                 # one model shared by every flight
+file = "plane.glb"             # none: the built-in placeholder
+nose = "-x"
+up = "+z"
+
+[fleet]
+model = "plane"
+triangles = 20000              # a bigger model is simplified to this for the fleet
+shadows = true                 # instanced ground shadows; false for big fleets far away
+
+[fleet.color]
+by = "channel"                 # group, channel, field, flight, fixed
+channel = "score"
+colormap = "trim"              # green, yellow, red; viridis, cividis, coolwarm, grey or a list
+range = [1.0, 3.0]             # values at the two ends (default: 2nd-98th percentile)
+over = "time"                  # time (follows the value) or peak, final, mean (one per flight)
+
+[fleet.show]
+lost = "lost"                  # channel above 0.5: lost from then on
+after_lost = "keep"            # keep, fade or hide
+below_ground = "hide"          # a lost aircraft vanishes through the ground
+after_end = "fade"             # when a flight's data ends: hold, fade, hide
+highlight = ["A12"]            # drawn fully and labelled; the others at `dim`
+dim = 0.25
+
+[fleet.trail]
+length = 0.6                   # seconds
+style = "line"                 # line (pixels) or ribbon (a band along the wings: shows bank)
+width = 3.0
+color = "current"              # current or history (each point in the colour it had)
+
+[annotations.title]            # the duel overlay's look: no plate, soft shadow
+text = "60 runs, one release point"
+subtitle = "Controllers A and B"
+lines = ["colour: green near trim, red far from it"]
+
+[annotations.clock]
+time = "scene"                 # or file: the file's own times, negative before its zero
+
+[annotations.legend]
+position = "bottom-left"       # the colour scale or the group colours, on a dark plate
+
+[[annotations.counter]]        # "near trim  48 / 60" with a bar, top right
+label = "near trim"
+channel = "score"
+below = 1.0
+
+[[annotations.counter]]        # one bar per value of a metadata field, along the bottom
+label = "near trim"
+channel = "score"
+below = 1.0
+of = "group"
+by = "group"
+
+[[shot]]
+camera = "follow"              # the group's middle at a fixed distance
+range = 34
+bearing = 121                  # from north; bearing_from = "track" for from behind
+elevation = 8
+offset = [4.0, -2.0, -1.0]     # point looked at: ahead, right, up of the middle
+smooth = 1.0
+```
+
+**Comparison.** `[[panel]]` entries put panels side by side at one time,
+each a copy of the scene with its own keys merged over it (`tracks`,
+`fleet`, `annotations` key by key; its own `shot` list), and a caption:
+
+```toml
+[[panel]]
+caption = "by hand"
+
+[[panel]]
+caption = "trained policy"
+tracks = { columns = { north = "final_x", up = "final_z", pitch = "final_pitch" } }
+fleet = { color = { channel = "final_score" }, show = { lost = "final_crashed" } }
+annotations = { counter = [{ label = "near trim", channel = "final_score", below = 1.0 }] }
+
+[comparison]
+gap = 6                        # px at 1080 lines
+```
+
+One title, clock and legend serve the frame; counters and labels are per
+panel.
+
+**Cameras.** Every duel camera works on a fleet; the flights are its
+subjects by id, and `[[reference]]` entries add paths a shot can name
+without drawing them (`key`, and `flight` = a flight of the file, or a
+straight `start` and `velocity`). Two options serve groups: `share` (a
+percentile of the group sets the distance of `fit` and the other framing
+cameras, so one stray flight does not) and `centre` (`box`, `median`,
+`mean`); `follow` keeps a fixed distance and direction from the middle of
+the drawn flights, or of the aircraft or reference named in `aircraft`.
+Hidden flights (before their data, faded, lost and hidden, below the ground)
+are not framed.
+
+**How many aircraft.** The aircraft are instanced (pygfx `InstancedMesh`:
+one draw call for many copies, each with its own matrix). The library has
+no per-copy colour, so the aircraft are sorted into bins of equal colour and
+opacity (64 steps per colour channel, opacity in steps of 0.05), one
+instanced mesh per bin, taken from a pool that is reused every frame (a new
+material would compile a new pipeline). Trails are one line (NaN between
+flights) or one ribbon mesh; shadows are one instanced mesh per shadow
+layer. A model with more triangles than `[fleet] triangles` is simplified by
+vertex clustering. `scripts/bench_fleet.py` measures frame time against the
+number of aircraft.
 
 ## Scoring cone and sun
 

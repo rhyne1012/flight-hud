@@ -428,10 +428,16 @@ copy" for why not on the GPU).
 | `flight-hud scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | S3 | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |
 | `flight-hud scene cameras [--json]` | S2 | every camera mode with its options |
 | `flight-hud scene overlay [--json]` | S3 | every table and option of the scene file's `[overlay]` |
+| `flight-hud scene fleet [--json]` | S6 | every table and option of a fleet scene file (`[tracks]`, `[fleet]`, `[annotations]`, `[[panel]]`, ...) |
 
 The scene commands take a scene file (`--scene`, see [SCENE.md](SCENE.md),
 "Scene file"); an option given on the command line overrides the file,
-which overrides the built-in default. `scene events`, `scene check` and
+which overrides the built-in default. A scene file with a `[tracks]` table
+is a fleet scene ([SCENE.md](SCENE.md), "Fleet"; input in
+[TRACKS.md](TRACKS.md)): `scene frame`, `clip`, `preview` and `check` take
+it the same way. `scripts/make_fleet.py` writes a synthetic fleet;
+`scripts/bench_fleet.py` measures frame time against the number of
+aircraft. `scene events`, `scene check` and
 `scene preview` are the loop an agent directs a clip with
 ([DIRECTING.md](DIRECTING.md)).
 
