@@ -120,7 +120,9 @@ class Overlay:
             for i, (mb, fl) in enumerate(zip(members, flights, strict=True))
         ]
         sc = config.scoring
-        self.measures = Measures(crafts, duration, self.pair, sc.rule(), sc.source)
+        self.measures = Measures(
+            crafts, duration, self.pair, sc.rule(), sc.source, speed=config.label.speed
+        )
         self.units = units(config.units, config.range_unit)
         self.readouts = Readouts(self.measures, self.units, config.digit_rate)
         lab = config.label

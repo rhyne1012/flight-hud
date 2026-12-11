@@ -51,6 +51,7 @@ class FightInput:
     path: str
     clip: tuple[float, float] | None = None
     interpolation: str = "smooth"  # poses between samples (scene/poses.py)
+    speed: str = "auto"  # shown speed: ground, air or auto ([overlay.label] speed)
 
 
 def from_scene(scene, pair: tuple[str, str] | None = None, clip: bool = True) -> FightInput:
@@ -78,6 +79,7 @@ def from_scene(scene, pair: tuple[str, str] | None = None, clip: bool = True) ->
         keys, [a.name for a in scene.aircraft], [a.object.flight for a in scene.aircraft],
         scene.origin, scene.file.duration, rule, source, idx, str(scene.file.path),
         (scene.start, scene.end) if clip else None, cfg.output.interpolation,
+        cfg.overlay.label.speed if cfg.overlay is not None else "auto",
     )  # fmt: skip
 
 
@@ -192,6 +194,7 @@ def _aircraft(m: Measures, i: int, key: str, name: str, flight, ground: float) -
     have = np.isfinite(m.ned[i]).all(axis=1)
     lat_t = flight["lat"].t
     h = np.where(have, m.height[i], np.nan)
+    amsl = np.where(have, -m.ned[i][:, 2], np.nan) + ground
     spd = np.where(have, m.speed[i], np.nan)
     segs, reversals = turns(t, np.where(have[:, None], m.vel[i], np.nan))
     hmin, hmax = _extreme(t, h, np.nanargmin), _extreme(t, h, np.nanargmax)
@@ -201,8 +204,8 @@ def _aircraft(m: Measures, i: int, key: str, name: str, flight, ground: float) -
         "data": [_r(lat_t[0]), _r(lat_t[-1])],
         "height_above_ground_m": {"min": hmin, "max": hmax},
         "altitude_amsl_m": {
-            "min": _r(hmin["value"] + ground, 1) if hmin else None,
-            "max": _r(hmax["value"] + ground, 1) if hmax else None,
+            "min": _r(float(np.nanmin(amsl)), 1) if np.isfinite(amsl).any() else None,
+            "max": _r(float(np.nanmax(amsl)), 1) if np.isfinite(amsl).any() else None,
         },
         "speed_ms": {
             "min": _extreme(t, spd, np.nanargmin),
@@ -213,6 +216,7 @@ def _aircraft(m: Measures, i: int, key: str, name: str, flight, ground: float) -
             "min": _extreme(t, m.g[i], np.nanargmin),
         },
         "turns": segs,
+        "sources": m.sources[i],
         "reversals": reversals,
     }
 
@@ -324,7 +328,7 @@ def fight_events(f: FightInput) -> dict:
         Craft(k, fl, lambda times, fl=fl: flight_poses(fl, times, f.origin, f.interpolation))
         for k, fl in zip(f.keys, f.flights, strict=True)
     ]
-    m = Measures(crafts, f.duration, f.pair, f.rule, f.source)
+    m = Measures(crafts, f.duration, f.pair, f.rule, f.source, speed=f.speed)
     ground = f.origin[2]
     out: dict = {
         "file": f.path,
@@ -408,6 +412,8 @@ def events_text(ev: dict) -> str:
         )  # fmt: skip
         g = a["load_factor_g"]
         lines.append(f"  load      peak {_at(g['max'], ' G')}, least {_at(g['min'], ' G')}")
+        src = a.get("sources") or {}
+        lines.append("  sources   " + "; ".join(f"{k}: {v}" for k, v in src.items()))
         segs = ", ".join(
             f"{s['turn']} {s['start']:.1f}-{s['end']:.1f}"
             + (f" ({s['mean_rate_deg_s']:+.0f} deg/s)" if s["turn"] != "straight" else "")

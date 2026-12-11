@@ -7,10 +7,17 @@ aircraft's ``poses``: metres from the scene's origin on the ground, so height
 is height above the scene's ground).
 
 - speed: length of the velocity, m/s (the file's ``vel.n/e/d`` when it has
-  them, else differences of position);
-- height above the scene's ground, m;
+  them, else differences of position), or the file's airspeed (``speed``:
+  ground, air, or auto = air when the file has it);
+- height above the scene's ground, m, or the file's height above ground;
 - load factor from the trajectory (``load_factor``), NaN near the ends of
-  the data and across gaps, where it cannot be measured;
+  the data and across gaps, where it cannot be measured, or the file's;
+- throttle and control surface positions, only from the file (``controls``).
+
+File channels come first, computed values second: ``FILE_CHANNELS`` lists,
+per quantity, the channels taken in this order (standard ACMI properties,
+then custom ones; docs/ACMI.md), and ``sources`` says what each aircraft's
+quantities come from.
 - for the two aircraft of the duel: range, closure rate (positive while the
   range shrinks), each one's off-nose angle to the other and whether the
   other is in its zone (``rules.py``), whether it scores and its summed time
@@ -39,6 +46,56 @@ WON_TOLERANCE_S = 1e-3  # a summed time written as 0.9999 has won
 
 Poses = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
 ScoreSource = Literal["auto", "file", "computed"]
+SpeedSource = Literal["ground", "air", "auto"]
+
+# Quantity -> channels that carry it in a file, in order of preference, with
+# the factor to SI units.
+FILE_CHANNELS: dict[str, tuple[tuple[str, float], ...]] = {
+    "g": (("nz", 1.0), ("user.Nz", 1.0), ("user.G", 1.0), ("user.LoadFactor", 1.0)),
+    "airspeed": (
+        ("airspeed.ias", 1.0), ("airspeed.cas", 1.0), ("airspeed.tas", 1.0), ("user.Kts", KT_MS),
+    ),
+    "height": (("alt.agl", 1.0), ("user.AglFt", FT_M)),
+    "throttle": (("throttle", 1.0),),
+    "flaps": (("flaps", 1.0),),
+    "aileron.left": (("aileron.left", 1.0),),
+    "aileron.right": (("aileron.right", 1.0),),
+    "elevator": (("elevator", 1.0),),
+    "rudder": (("rudder", 1.0),),
+}  # fmt: skip
+CONTROLS = ("throttle", "flaps", "aileron.left", "aileron.right", "elevator", "rudder")
+
+
+def file_channel(flight, quantity: str) -> tuple[str, float] | None:
+    """The channel of ``flight`` that carries ``quantity`` (FILE_CHANNELS), if any."""
+    for name, scale in FILE_CHANNELS[quantity]:
+        if flight.has(name):
+            return name, scale
+    return None
+
+
+def sources(flight, speed: SpeedSource = "auto") -> dict[str, str]:
+    """Where the shown speed, height and load factor of ``flight`` come from."""
+    air = file_channel(flight, "airspeed")
+    if speed == "air" and air is None:
+        names = ", ".join(n for n, _ in FILE_CHANNELS["airspeed"])
+        raise ValueError(f"speed 'air': the file has no airspeed ({names}); use ground or auto")
+    out = {}
+    if air is not None and speed != "ground":
+        out["speed"] = f"file {air[0]} (airspeed)"
+    elif all(flight.has(f"vel.{a}") for a in "ned"):
+        out["speed"] = "ground speed from the velocity channels"
+    else:
+        out["speed"] = "ground speed from positions"
+    h = file_channel(flight, "height")
+    out["height"] = f"file {h[0]}" if h else "computed above the scene's ground"
+    g = file_channel(flight, "g")
+    out["g"] = f"file {g[0]}" if g else "computed from the trajectory"
+    for q in CONTROLS:
+        c = file_channel(flight, q)
+        if c is not None:
+            out[q] = f"file {c[0]}"
+    return out
 
 
 def load_factor(t: np.ndarray, ned: np.ndarray, rot: np.ndarray, half_s: float = 0.4) -> np.ndarray:
@@ -111,6 +168,7 @@ class Measures:
         rule: ScoringRule | None = None,
         source: ScoreSource = "auto",
         grid_s: float = GRID_S,
+        speed: SpeedSource = "auto",
     ) -> None:
         self.crafts = list(crafts)
         self.keys = [c.key for c in self.crafts]
@@ -130,8 +188,13 @@ class Measures:
             self.nose[i] = rot[:, :, 0]  # body x: depends on pitch and heading only
             self.vel[i] = self._velocity(c, ned)
             self.g[i] = self._load_factor(c)
-        self.speed = np.linalg.norm(self.vel, axis=-1)
+        self.ground_speed = np.linalg.norm(self.vel, axis=-1)
+        self.speed = self.ground_speed.copy()
         self.height = -self.ned[:, :, 2]
+        self.sources = [sources(c.flight, speed) for c in self.crafts]
+        self.controls: list[dict[str, np.ndarray]] = [{} for _ in self.crafts]
+        for i, c in enumerate(self.crafts):
+            self._from_file(i, c, speed)
         self.range = np.full(n, np.nan)
         self.closure = np.full(n, np.nan)
         self.off = np.full((k, n), np.nan)
@@ -151,6 +214,25 @@ class Measures:
             vel = np.stack([s["vel.n"], s["vel.e"], s["vel.d"]], axis=-1)
             return np.where(np.isfinite(ned).all(axis=1)[:, None], vel, np.nan)
         return np.gradient(ned, self.t, axis=0)
+
+    def _from_file(self, i: int, c: Craft, speed: SpeedSource) -> None:
+        """The file's values where it has them (``sources``)."""
+
+        def read(quantity):
+            ch = file_channel(c.flight, quantity)
+            if ch is None:
+                return None
+            return c.flight.sample_many(self.t, (ch[0],))[ch[0]] * ch[1]
+
+        if speed != "ground" and (v := read("airspeed")) is not None:
+            self.speed[i] = v
+        if (v := read("height")) is not None:
+            self.height[i] = v
+        if (v := read("g")) is not None:
+            self.g[i] = v
+        for q in CONTROLS:
+            if (v := read(q)) is not None:
+                self.controls[i][q] = v
 
     def _load_factor(self, c: Craft) -> np.ndarray:
         fl = c.flight

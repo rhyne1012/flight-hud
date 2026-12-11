@@ -81,6 +81,13 @@ class LabelOptions(_Opts):
         default_factory=lambda: list(LABEL_ROWS),
         description="readouts, two to a row, in this order",
     )
+    speed: Literal["auto", "air", "ground"] = Field(
+        "auto",
+        description=(
+            "speed row: air (the file's airspeed: IAS, CAS, TAS or the custom Kts), ground "
+            "(from the track), or auto (air when the file has it, else ground)"
+        ),
+    )
     role: Literal["pilot", "name", "none"] = Field(
         "pilot",
         description=(

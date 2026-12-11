@@ -121,6 +121,7 @@ def test_head_on_aircraft_and_extent(head_on_events):
     text = events_text(ev)
     for part in ("closest 3.0 m at 10.00 s", "merge", "range falls below 40 m", "winner    none"):
         assert part in text, part
+    assert "sources   speed: ground speed from the velocity channels; height: computed" in text
 
 
 def test_tail_chase_winner_and_behind(tmp_path):
@@ -204,6 +205,10 @@ def test_cli_scene_events(tmp_path):
     r = runner.invoke(app, ["scene", "events", str(scene)])
     assert r.exit_code == 0, r.output
     assert "clip      5.00 - 15.00 s" in r.output and "20 to 30 m" in r.output
+    r = runner.invoke(app, ["scene", "check", str(scene)])
+    assert r.exit_code == 0, r.output
+    assert "motion    smooth between samples (" in r.output
+    assert "readouts  (where" in r.output and "g: computed from the trajectory" in r.output
     r = runner.invoke(app, ["scene", "events", str(acmi), "--pair", "101"])
     assert r.exit_code == 2 and "--pair needs two" in r.output
 

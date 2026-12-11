@@ -402,6 +402,7 @@ style = "shadow"               # flight time mm:ss.s, top right, level with the 
 [overlay.label]
 style = "block"                # block (chosen) | outline | chip
 rows = ["speed", "height", "g", "off_angle"]   # two to a row
+speed = "auto"                 # auto: airspeed when the file has it, else ground | air | ground
 role = "pilot"                 # after the callsign: pilot | name | none
 score = true                   # AIM: own time on target, rule to the winning time
 hit = true                     # HIT: time against this aircraft (the opponent's AIM)
@@ -449,6 +450,18 @@ step away from what is shown, and in steps twice as coarse while it moves
 faster than 4 steps a second. Time on target counts in tenths, rounded down.
 Load factor is measured from the track (local quadratic fit over 0.8 s) and
 shown as `--` within 0.4 s of the ends of the data and across gaps.
+
+**File values first.** Where the ACMI file carries a quantity for an
+aircraft, the overlay shows the file's value instead of computing it: load
+factor from `VerticalGForce` or the custom `Nz`, `G` or `LoadFactor`;
+height from `AGL` or the custom `AglFt`; speed from `IAS`, `CAS`, `TAS` or
+the custom `Kts` (with `[overlay.label] speed = "auto"` or `"air"`; `"ground"`
+keeps the speed over the ground). Throttle (`Throttle`), flaps and the
+control surfaces (`AileronLeft`, `AileronRight`, `Elevator`, `Rudder`) are
+read into the measurement too, for elements to come. `scene check` and
+`scene events` print, per aircraft, where each shown quantity comes from.
+The input contract, with what is computed when a property is missing and
+how good that is, is [ACMI.md](ACMI.md) (a draft).
 
 **Placement.** Planned offline over the whole file (not only the clip), so a
 frame depends on its time alone and `scene frame --at T` is the clip's frame

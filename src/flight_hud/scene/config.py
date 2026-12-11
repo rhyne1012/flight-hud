@@ -760,6 +760,18 @@ class Scene:
             )
         if self.hidden:
             lines.append("  hidden: " + ", ".join(f"{o.id_text} ({o.label})" for o in self.hidden))
+        ov = self.overlay_config
+        if ov is not None:
+            from flight_hud.scene.overlay.measure import sources
+
+            lines.append("readouts  (where each aircraft's shown quantities come from)")
+            for a in self.aircraft:
+                try:
+                    src = sources(a.object.flight, ov.label.speed)
+                except ValueError as e:
+                    raise SceneError(f"overlay.label.{e}") from None
+                text = "; ".join(f"{k}: {v}" for k, v in src.items())
+                lines.append(f"  {a.key:<6} {text}")
         lines.append("shots     (number, from - to, camera, options set in the file)")
         lines += [f"  {self.describe_shot(i)}" for i in range(len(self.shots))]
         return "\n".join(lines)
