@@ -31,10 +31,12 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
    then open the PNG and look at it. 12 panels by default; `--at
    3.9,7.2,12.85` puts panels at the moments from step 1; `--strip 9.2
    --every 0.15` shows consecutive frames to judge a blend or a label
-   move. About 10 to 15 s for a 13 s fight on an RTX 3090 (most of it the
-   overlay's planning; `--no-overlay` halves it).
+   move. About 7 to 12 s for a 13 s fight on an RTX 3090 (most of it
+   start-up and the first frame's shader compilation; the overlay's plan
+   takes about 1 s and is kept in the cache for the next run).
 5. **Fix** what you saw and go back to 3. Two or three rounds are normal.
-6. **Clip.** `flight-hud scene clip --scene duel.toml -o duel.mp4`.
+6. **Clip.** `flight-hud scene clip --scene duel.toml -o duel.mp4`
+   (`--jobs N`: processes making frames side by side, 4 by default).
 
 ### Reading the sheet
 

@@ -496,9 +496,24 @@ instead; the others switch it off.
 screen position, depth, projected outline points and the projected radius of
 its model (the designator's size); `SceneRenderer.coverage()` returns the
 coverage of the last frame. Measured on an RTX 3090 at 1920x1080 on the
-12.9 s duel: planning about 6 s once per run, coverage pass 5 to 13 ms and
+12.9 s duel (with an unrelated job keeping 14 cores busy): planning about
+1 s once per scene (the projected geometry; the plan itself comes from the
+cache after the first run, 1 to 3 s without), coverage pass 5 to 13 ms and
 overlay drawing 17 to 40 ms a frame (more with long trails over much of
 the frame).
+
+**Speed of a clip.** A frame costs about 25 ms of 3D rendering, 8 ms of
+coverage, 35 ms of overlay and 4 ms of encoding, nearly all of it Python on
+one core while the GPU waits. Since a frame depends on its time alone,
+`scene clip` makes frames in `--jobs` processes side by side (default 4,
+fewer on a small machine), each with its own renderer and overlay, the plan
+made once and sent to each; the frames are written into shared memory and
+encoded in order, and are the same as those of `--jobs 1`
+(`test_frame_pool_gives_the_frames_of_one_process`). Each process starts a
+renderer and compiles its shaders (3 to 5 s, once). On a loaded machine
+the 12.9 s duel took 37 s with one process and 20 to 24 s with four
+(frames after the first: 64 ms each with one process, 25 ms with four,
+17 ms with six). The CPU, not the GPU, sets the pace.
 
 **Fonts.** B612 (labels), Barlow Semi Condensed Medium (title and clock of
 the shadow style) and a subset of Noto Sans TC Medium (the Big5 common
