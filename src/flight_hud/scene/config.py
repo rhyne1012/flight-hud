@@ -143,6 +143,8 @@ class ConeConfig(_Table):
 
     show: bool = True  # draw the cones
     look: str = "rim"  # how it is drawn; the names are those of scene.cone.LOOKS
+    state: str = "deepen"  # how scoring shows; green, deepen, fill, lock (scene.cone.STATES)
+    win_time: float = Field(1.0, gt=0)  # summed time on target that wins, s
     half_angle: float = Field(10.0, gt=0, lt=60)  # cone half angle, degrees off the nose
     min_range: float = Field(20.0, gt=0)  # near end of the zone, m
     max_range: float = Field(40.0, gt=0)  # far end of the zone, m
@@ -155,6 +157,15 @@ class ConeConfig(_Table):
 
         if v not in LOOKS:
             raise ValueError(f"unknown cone look {v!r}; choose from {', '.join(LOOKS)}")
+        return v
+
+    @field_validator("state")
+    @classmethod
+    def _state(cls, v: str) -> str:
+        from flight_hud.scene.cone import STATES
+
+        if v not in STATES:
+            raise ValueError(f"unknown cone state {v!r}; choose from {', '.join(STATES)}")
         return v
 
     @model_validator(mode="after")
@@ -674,7 +685,7 @@ class Scene:
             from flight_hud.scene.cone import ConeGeometry, attach_cones
 
             geometry = ConeGeometry(cone.half_angle, cone.min_range, cone.max_range, cone.caps)
-            attach_cones(renderer, cone.look, geometry)
+            attach_cones(renderer, cone.look, geometry, state=cone.state, win_s=cone.win_time)
         return renderer
 
     def overlay(self, renderer: SceneRenderer) -> Overlay | None:

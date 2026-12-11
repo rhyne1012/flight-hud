@@ -477,6 +477,8 @@ Two more tables of the scene file:
 [cone]                 # absent: no cones
 look = "rim"           # how the zone is drawn: veil, tinted, mist, outline, rim,
                        # haze, capped, contour, sheath (scene/cone.py LOOKS)
+state = "deepen"       # how scoring shows: green, deepen, fill, lock (STATES)
+win_time = 1.0         # summed time on target that wins, s (the fill gauge)
 half_angle = 10.0      # degrees off the nose
 min_range = 20.0       # m
 max_range = 40.0       # m
@@ -490,9 +492,33 @@ shadow_softness = 0.25 # the sun's angular radius, degrees; 0 gives a hard edge
 ```
 
 Each aircraft gets one cone: the zone in front of its nose where its opponent
-must be for it to score. It turns green while it scores and keeps a steady
-white far ring after a win; nothing flashes. The rule's numbers are also in
-`[overlay.scoring]`; keep the two the same (to be made one setting).
+must be for it to score. How the scoring state shows on the look is the
+`state`; in every state the far ring stays steady white after a win, and
+nothing flashes:
+
+- `green`: the look's colours, turning green while scoring (the first
+  treatment).
+- `deepen`: the owner's colour, lifted until it reads on dark fields (a
+  dark blue such as #0072B2 becomes a lighter blue of the same hue). Idle,
+  the zone is a pale tint at a third of the look's density, so it stays
+  quiet; scoring, it turns into the full colour at about four times that
+  density, over 0.35 s.
+- `fill`: as `deepen`, and the summed time on target, as a share of
+  `win_time`, fills the zone from the 20 m end towards the 40 m end in the
+  full colour, behind a thin ring at the front. The cone is the gauge: full
+  at the win. The score does not go down, so the fill stays where it is
+  while not scoring, at idle weight.
+- `lock`: as `deepen`, and while scoring a thin ring in the owner's colour
+  at the target's current range, sliding along the zone with it.
+
+In the owner-colour states the half of the zone between the eye and the
+middle of each view ray is drawn at an eighth of the density of the other
+half. An aircraft inside is seen through that near half only, so it keeps
+most of its own colour (a vermillion aircraft inside a blue zone stays
+vermillion), while the far wall still shows the zone's shape.
+
+The rule's numbers are also in `[overlay.scoring]`; keep the two the same
+(to be made one setting).
 
 ## 5. Rules carried over
 

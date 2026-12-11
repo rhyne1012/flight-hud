@@ -15,7 +15,10 @@ The volume is drawn by a small shader of its own: for every pixel it
 follows the view ray through the zone and adds up a density along it, so
 the picture depends on how much of the zone the eye looks through. Each
 *look* (``LOOKS``) is a set of densities, colours and thin lines; they are
-candidates of a look study and are chosen by name.
+candidates of a look study and are chosen by name. How the scoring state
+shows on top of a look is a *state* treatment (``STATES``), also chosen by
+name: green while scoring, or the owner's colour deepening, optionally with
+the time on target filling the zone or a ring at the target's range.
 
 Every ray is split into a front half, drawn by the near side of the
 enclosing shape, and a back half, drawn by its far side. Both are depth
@@ -116,6 +119,17 @@ def scoring_level(flight, t: float, ramp_s: float = 0.15) -> float:
     v = flight.sample_many(times, ("user.Scoring",))["user.Scoring"]
     v = np.where(np.isfinite(v), v, 0.0)
     return float(np.clip(np.mean(v > 0.5), 0.0, 1.0))
+
+
+def score_fraction(flight, t: float, win_s: float = 1.0) -> float:
+    """Summed scoring time (``user.ScoreTime``) as a share of the winning
+    time, 0 to 1. The sum never goes down, so neither does the share."""
+    if not flight.has("user.ScoreTime"):
+        return 0.0
+    v = flight.sample_many(np.array([t]), ("user.ScoreTime",))["user.ScoreTime"][0]
+    if not np.isfinite(v):
+        return 0.0
+    return float(np.clip(v / win_s, 0.0, 1.0))
 
 
 def has_won(flight, t: float, win_s: float = 1.0) -> bool:
@@ -363,6 +377,151 @@ def look_colors(look: ConeLook, owner: str, level: float, won: bool = False):
     return fill, line, gain
 
 
+# --- state treatments ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ConeState:
+    """How the scoring state shows on a look.
+
+    - ``owner``: False keeps the look's own treatment (its colour turns green
+      while scoring, ``look_colors``); True draws the zone in its owner's
+      colour: ``deep`` is that colour with its lightness raised until its
+      luminance is at least ``deep_luma`` (a dark blue reads on dark fields
+      that way), keeping hue and saturation.
+    - idle: the deep colour mixed into ``neutral`` (a plain light grey, so a
+      pale tint keeps the hue) by ``idle_tint``,
+      densities times ``idle_weight`` (below 1: quieter than the look).
+    - scoring: the deep colour mixed into the neutral by ``scoring_tint``,
+      densities times ``scoring_weight``; the change takes ``ramp_s``.
+    - ``fill``: the summed time on target, as a share of the winning time,
+      fills the zone from the near end towards the far end in the scoring
+      colour, behind a thin ring in the deep colour (the front). The rest of
+      the zone stays idle but wakes by ``fill_wake`` while scoring; the
+      filled part keeps its colour while not scoring, at ``fill_rest``
+      times the idle weight.
+    - ``lock``: while scoring, a thin ring in the deep colour at the
+      target's current range inside the zone.
+    - ``ring_idle``: the look's ring opacity when idle, relative to scoring.
+    - ``near_side``: density of the near half of the zone (the part between
+      the eye and the middle of every view ray) relative to the far half. A
+      target inside is seen through the near half only, so below 1 it keeps
+      more of its own colour, while the far wall still shows the zone.
+    """
+
+    owner: bool = True
+    deep_luma: float = 0.24
+    neutral: str = "#f2f2f2"
+    idle_tint: float = 0.6
+    idle_weight: float = 0.75
+    scoring_tint: float = 1.0
+    scoring_weight: float = 2.2
+    ramp_s: float = 0.35
+    ring_idle: float = 0.6
+    near_side: float = 0.12
+    fill: bool = False
+    fill_wake: float = 0.3
+    fill_rest: float = 1.0
+    lock: bool = False
+    marker_alpha: float = 0.95
+    marker_width: float = 1.6
+    note: str = ""
+
+
+STATES: dict[str, ConeState] = {
+    "green": ConeState(
+        owner=False,
+        ramp_s=0.15,
+        near_side=1.0,
+        note="the look's colour turns green while scoring (the first treatment)",
+    ),
+    "deepen": ConeState(
+        note="owner's colour, pale and thin when idle; deeper and denser while scoring",
+    ),
+    "fill": ConeState(
+        fill=True,
+        note="as deepen, and the time on target fills the zone from the near to the far "
+        "end behind a thin ring: the cone is the gauge, full at the win",
+    ),
+    "lock": ConeState(
+        lock=True,
+        note="as deepen, and a thin ring at the target's range while scoring",
+    ),
+}
+
+
+def _state(state: str | ConeState) -> ConeState:
+    if isinstance(state, ConeState):
+        return state
+    if state not in STATES:
+        raise ValueError(f"unknown cone state {state!r}; choose from {', '.join(STATES)}")
+    return STATES[state]
+
+
+def deep_color(owner: str, luma: float = 0.24) -> np.ndarray:
+    """The owner's colour (linear RGB) with its lightness raised, hue and
+    saturation kept, until its luminance reaches ``luma`` (unchanged if it
+    already does)."""
+    import colorsys
+
+    c = owner.lstrip("#")
+    h, lig, s = colorsys.rgb_to_hls(*(int(c[i : i + 2], 16) / 255.0 for i in (0, 2, 4)))
+    weights = np.array([0.2126, 0.7152, 0.0722])
+
+    def lin(lv: float) -> np.ndarray:
+        return srgb_to_linear(np.array(colorsys.hls_to_rgb(h, lv, s)))
+
+    if lin(lig) @ weights >= luma:
+        return lin(lig)
+    lo, hi = lig, 1.0
+    for _ in range(30):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if lin(mid) @ weights >= luma else (mid, hi)
+    return lin(hi)
+
+
+@dataclass(frozen=True)
+class StateColors:
+    """What a state treatment gives the volume and the lines (linear RGB)."""
+
+    body: np.ndarray  # fill colour of the zone (the unfilled part with ``fill``)
+    edge: np.ndarray  # shell and cap layers
+    gain: float  # density factor
+    line: np.ndarray  # rings
+    ring_alpha: float  # factor on the look's ring opacity
+    filled: np.ndarray  # colour of the filled part (``fill``)
+    filled_gain: float  # its density factor
+    marker: np.ndarray  # the front ring or the range ring
+
+
+def state_colors(look: ConeLook, state: str | ConeState, owner: str, level: float) -> StateColors:
+    """Colours and density factors of a look under a state treatment at a
+    scoring level (0 idle, 1 scoring)."""
+    st = _state(state)
+    if not st.owner:
+        fill, line, gain = look_colors(look, owner, level)
+        edge = edge_color(look, owner, level)
+        return StateColors(fill, edge, gain, line, 1.0, fill, gain, line)
+    neutral = _linear(st.neutral)
+    deep = deep_color(owner, st.deep_luma)
+    idle = neutral + (deep - neutral) * st.idle_tint
+    hot = neutral + (deep - neutral) * st.scoring_tint
+    line_idle = neutral + (deep - neutral) * min(1.0, st.idle_tint * 1.6)
+    ring_alpha = st.ring_idle + (1.0 - st.ring_idle) * level
+    if st.fill:
+        wake = level * st.fill_wake
+        body = idle + (hot - idle) * wake
+        gain = st.idle_weight + (st.scoring_weight - st.idle_weight) * wake
+        rest = st.idle_weight * st.fill_rest
+        filled_gain = rest + (st.scoring_weight - rest) * level
+        line = line_idle + (deep - line_idle) * level
+        return StateColors(body, body, gain, line, ring_alpha, hot, filled_gain, deep)
+    body = idle + (hot - idle) * level
+    gain = st.idle_weight + (st.scoring_weight - st.idle_weight) * level
+    line = line_idle + (deep - line_idle) * level
+    return StateColors(body, body, gain, line, ring_alpha, body, gain, deep)
+
+
 # --- the scene object ----------------------------------------------------------
 
 
@@ -390,6 +549,7 @@ class ScoringCone:
         look: str | ConeLook = "veil",
         geometry: ConeGeometry | None = None,
         ground_y: float = 0.0,
+        state: str | ConeState = "green",
     ) -> None:
         import pygfx as gfx
 
@@ -398,6 +558,7 @@ class ScoringCone:
                 raise ValueError(f"unknown cone look {look!r}; choose from {', '.join(LOOKS)}")
             look = LOOKS[look]
         self.look = look
+        self.state = _state(state)
         self.geometry = geometry or ConeGeometry()
         self.owner_color = owner_color
         self.ground_y = ground_y
@@ -405,6 +566,9 @@ class ScoringCone:
         self._apex = np.zeros(3)
         self._level = 0.0
         self._won = False
+        self._fraction = 0.0
+        self._target_range: float | None = None
+        self._colors = state_colors(look, self.state, owner_color, 0.0)
         Volume, Material = _gfx_classes()
         self.material = Material()
         self.volume = Volume(self.material)
@@ -452,6 +616,22 @@ class ScoringCone:
                 gfx.LineMaterial(thickness=1.0, color_mode="vertex", **line),
             )
             self.group.add(self._axis)
+        # The moving ring (the fill front or the target's range): a unit
+        # circle at z = 1, scaled to its place.
+        self._marker = None
+        if self.state.fill or self.state.lock:
+            phi = np.linspace(0, 2 * np.pi, RING_POINTS)
+            self._marker_phi = phi
+            pos = np.stack([np.cos(phi), np.sin(phi), np.ones_like(phi)], -1)
+            self._marker = gfx.Line(
+                gfx.Geometry(
+                    positions=pos.astype(np.float32),
+                    colors=np.zeros((len(phi), 4), np.float32),
+                ),
+                gfx.LineMaterial(thickness=self.state.marker_width, color_mode="vertex", **line),
+            )
+            self._marker.visible = False
+            self.group.add(self._marker)
         self._apply()
 
     # -- per frame
@@ -464,37 +644,64 @@ class ScoringCone:
         m[:3, 3] = self._apex
         self.group.local.matrix = m
 
-    def set_state(self, level: float, won: bool = False) -> None:
-        """``level`` 0 = not scoring, 1 = scoring (in between while it changes)."""
+    def set_state(
+        self,
+        level: float,
+        won: bool = False,
+        fraction: float = 0.0,
+        target_range: float | None = None,
+    ) -> None:
+        """``level`` 0 = not scoring, 1 = scoring (in between while it
+        changes); ``fraction`` the time on target as a share of the winning
+        time (the ``fill`` state); ``target_range`` the opponent's distance
+        from the apex, metres (the ``lock`` state; None: no opponent)."""
         level = float(np.clip(level, 0.0, 1.0))
-        if level != self._level or won != self._won:
-            self._level, self._won = level, won
+        fraction = float(np.clip(fraction, 0.0, 1.0))
+        if (level, won, fraction) != (self._level, self._won, self._fraction):
+            self._level, self._won, self._fraction = level, won, fraction
+            self._colors = state_colors(self.look, self.state, self.owner_color, level)
             self._apply()
+        self._target_range = target_range
+
+    def fill_front(self) -> float | None:
+        """Distance (m) of the fill front from the apex, or None: nothing
+        filled, or not the ``fill`` state."""
+        g = self.geometry
+        if not self.state.fill or self._fraction <= 0.0:
+            return None
+        return g.near_m + self._fraction * (g.far_m - g.near_m)
+
+    def _ring_front(self, local: np.ndarray, r: float, phi: np.ndarray) -> np.ndarray:
+        """0 for the far side of a ring of radius ``r`` seen from the eye
+        (cone axes), 1 for its near side."""
+        phi_c = np.arctan2(local[1], local[0])
+        rho_c = np.hypot(local[0], local[1])
+        # The near side of the ring faces the camera: the ring point's
+        # outward normal has a positive component towards the eye.
+        facing = rho_c * np.cos(phi - phi_c) - r
+        front = np.clip(0.5 + facing / max(abs(rho_c), r, 1e-3) * 4.0, 0.0, 1.0)
+        if rho_c < r * 0.999 and local[2] > 0:
+            front[:] = 1.0  # looking from inside the cone: all of it is near
+        return front
 
     def set_camera(self, eye_world: np.ndarray) -> None:
         """Shade the far side of the rings and place the silhouette lines."""
         local = self._rot.T @ (np.asarray(eye_world, dtype=np.float64) - self._apex)
-        _, line, _ = look_colors(self.look, self.owner_color, self._level, self._won)
+        sc = self._colors
+        line = sc.line
         lk = self.look
-        if self._rings:
-            phi_c = np.arctan2(local[1], local[0])
-            rho_c = np.hypot(local[0], local[1])
-            for dist, obj in self._rings:
-                r = self.geometry.rim(dist)[1]
-                # The near side of the ring faces the camera: the ring point's
-                # outward normal has a positive component towards the eye.
-                facing = rho_c * np.cos(self._ring_phi - phi_c) - r
-                front = np.clip(0.5 + facing / max(abs(rho_c), r, 1e-3) * 4.0, 0.0, 1.0)
-                if rho_c < r * 0.999 and local[2] > 0:
-                    front[:] = 1.0  # looking from inside the cone: all of it is near
-                alpha = lk.ring_alpha * (lk.ring_back + (1 - lk.ring_back) * front)
-                col = line
-                if self._won and dist == max(lk.rings):
-                    col, alpha = _linear(WIN_WHITE), np.maximum(alpha, 0.9)
-                buf = obj.geometry.colors
-                buf.data[:, :3] = col
-                buf.data[:, 3] = alpha
-                buf.update_full()
+        for dist, obj in self._rings:
+            front = self._ring_front(local, self.geometry.rim(dist)[1], self._ring_phi)
+            alpha = lk.ring_alpha * sc.ring_alpha * (lk.ring_back + (1 - lk.ring_back) * front)
+            col = line
+            if self._won and dist == max(lk.rings):
+                col, alpha = _linear(WIN_WHITE), np.maximum(alpha, 0.9)
+            buf = obj.geometry.colors
+            buf.data[:, :3] = col
+            buf.data[:, 3] = alpha
+            buf.update_full()
+        if self._marker is not None:
+            self._place_marker(local)
         if self._silhouette is not None:
             self._place_silhouette(local, line)
         if self._axis is not None:
@@ -503,6 +710,30 @@ class ScoringCone:
             buf.data[:, :3] = line
             buf.data[:, 3] = lk.axis_alpha * np.linspace(0.15, 1.0, n) ** 1.5
             buf.update_full()
+
+    def _place_marker(self, eye_local: np.ndarray) -> None:
+        """The fill front, or the ring at the target's range while scoring."""
+        g, st, obj = self.geometry, self.state, self._marker
+        dist, weight = None, 0.0
+        if st.fill:
+            front = self.fill_front()
+            if front is not None and not self._won and self._fraction < 1.0:
+                dist, weight = front, 0.35 + 0.65 * self._level
+        elif self._target_range is not None and self._level > 0.0:
+            dist = float(np.clip(self._target_range, g.near_m, g.far_m))
+            weight = self._level
+        if dist is None or weight <= 0.0:
+            obj.visible = False
+            return
+        z, r = g.rim(dist)
+        obj.local.scale = (r, r, z)
+        obj.visible = True
+        front = self._ring_front(eye_local, r, self._marker_phi)
+        back = self.look.ring_back
+        buf = obj.geometry.colors
+        buf.data[:, :3] = self._colors.marker
+        buf.data[:, 3] = st.marker_alpha * weight * (back + (1 - back) * front)
+        buf.update_full()
 
     def _place_silhouette(self, eye_local: np.ndarray, color: np.ndarray) -> None:
         g, lk = self.geometry, self.look
@@ -528,8 +759,9 @@ class ScoringCone:
         cols.update_full()
 
     def _apply(self) -> None:
-        lk, g = self.look, self.geometry
-        fill, _, gain = look_colors(lk, self.owner_color, self._level, self._won)
+        lk, g, sc = self.look, self.geometry, self._colors
+        gain = sc.gain
+        front = self.fill_front()
         m = self.material
         m.set(
             geo=(np.tan(g.half_angle), g.near_m, g.far_m, 1.0 if g.caps == "flat" else 0.0),
@@ -537,8 +769,17 @@ class ScoringCone:
             dens=(lk.body * gain, lk.shell * gain, lk.shell_width, lk.far_fade),
             prof=(lk.core, float(lk.steps), lk.band_width, 0.0),
             caps=(lk.cap * gain, lk.cap_width, lk.cap_far, lk.band),
-            color=(*fill, 1.0),
-            edge=(*edge_color(lk, self.owner_color, self._level), 1.0),
+            color=(*sc.body, 1.0),
+            edge=(*sc.edge, 1.0),
+            filled=(*sc.filled, 1.0),
+            # Front distance (negative: nothing filled), density relative to
+            # the rest, softness of the front (m); the near half's density.
+            fill=(
+                -1.0 if front is None else front,
+                sc.filled_gain / max(gain, 1e-6),
+                0.25,
+                self.state.near_side,
+            ),
         )
 
 
@@ -547,28 +788,47 @@ def attach_cones(
     look: str | ConeLook = "veil",
     geometry: ConeGeometry | None = None,
     colors: list[str] | None = None,
-    ramp_s: float = 0.15,
+    ramp_s: float | None = None,
+    state: str | ConeState = "green",
+    win_s: float = 1.0,
 ) -> list[ScoringCone]:
     """A cone for every aircraft of a ``SceneRenderer``, kept up to date at
     every frame (the renderer's ``updaters``). The state comes from the
-    aircraft's ``user.Scoring`` and ``user.ScoreTime`` channels, if any.
-    The ground is the renderer's world height zero."""
+    aircraft's ``user.Scoring`` and ``user.ScoreTime`` channels, if any;
+    ``win_s`` is the summed scoring time that wins, ``ramp_s`` the time a
+    change of state takes (default: the state treatment's). The target of
+    each aircraft is the nearest other aircraft. The ground is the
+    renderer's world height zero."""
+    st = _state(state)
+    ramp = st.ramp_s if ramp_s is None else ramp_s
     cones = []
     for i, ac in enumerate(renderer.aircraft):
-        cone = ScoringCone(colors[i] if colors else ac.color, look, geometry, 0.0)
+        cone = ScoringCone(colors[i] if colors else ac.color, look, geometry, 0.0, st)
         renderer.scene.add(cone.group)
         cones.append(cone)
 
     def update(t: float) -> None:
         eye = np.asarray(renderer.camera.local.position, dtype=np.float64)
-        for ac, cone in zip(renderer.aircraft, cones, strict=True):
-            ned, rot = ac.poses(np.array([t]), renderer.origin)
+        poses = [ac.poses(np.array([t]), renderer.origin) for ac in renderer.aircraft]
+        for i, (ac, cone) in enumerate(zip(renderer.aircraft, cones, strict=True)):
+            ned, rot = poses[i]
             ok = bool(np.isfinite(ned).all())
             cone.group.visible = ok
             if not ok:
                 continue
+            ranges = [
+                float(np.linalg.norm(p[0][0] - ned[0]))
+                for j, p in enumerate(poses)
+                if j != i and np.isfinite(p[0]).all()
+            ]
+            won = has_won(ac.flight, t, win_s)
             cone.set_pose(ned_to_world(ned[0]), NED_TO_WORLD @ nose_axis(rot[0]))
-            cone.set_state(scoring_level(ac.flight, t, ramp_s), has_won(ac.flight, t))
+            cone.set_state(
+                scoring_level(ac.flight, t, ramp),
+                won,
+                1.0 if won else score_fraction(ac.flight, t, win_s),
+                min(ranges) if ranges else None,
+            )
             cone.set_camera(eye)
 
     renderer.updaters.append(update)
@@ -578,6 +838,11 @@ def attach_cones(
 def with_look(name: str, **changes) -> ConeLook:
     """A named look with some fields changed (for trying variants)."""
     return replace(LOOKS[name], **changes)
+
+
+def with_state(name: str, **changes) -> ConeState:
+    """A named state treatment with some fields changed (for trying variants)."""
+    return replace(STATES[name], **changes)
 
 
 # --- the GPU side ----------------------------------------------------------------
@@ -603,6 +868,10 @@ def _gfx_classes():
             caps="4xf4",  # cap layer density, width (m), far cap share, band alpha
             color="4xf4",  # linear RGB of the body
             edge="4xf4",  # linear RGB of the shell and the cap layers
+            filled="4xf4",  # linear RGB of the filled part (the fill state)
+            # fill front (m, < 0: none), its relative density and softness (m);
+            # density of the near half of every ray relative to the far half
+            fill="4xf4",
         )
 
         def __init__(self) -> None:
@@ -811,25 +1080,38 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
     let m = 0.5 * (a + b);
     var t0 = m;
     var t1 = b;
+    var near_k = 1.0;
     if (t_frag < m) {
         t0 = a;
         t1 = m;
+        near_k = u_material.fill.w;
     } else if (a <= 0.5) {
         t0 = a;
     }
     let n = max(i32(u_material.prof.y), 4);
     let dt = (t1 - t0) / f32(n);
     var tau = vec2<f32>(0.0, 0.0);
+    var lit = vec3<f32>(0.0, 0.0, 0.0);
     var u_min = 9.0;
     let tan_a = u_material.geo.x;
+    let front = u_material.fill.x;
+    let fs = max(u_material.fill.z, 1e-3);
     for (var i = 0; i < n; i = i + 1) {
         let t = t0 + (f32(i) + 0.5) * dt;
         let p = o + t * d;
-        tau = tau + density(p) * dt;
         var dist = length(p);
         if (u_material.geo.w > 0.5) {
             dist = p.z;
         }
+        // The filled part (nearer than the front) has its own colour and density.
+        var f = 0.0;
+        if (front >= 0.0) {
+            f = 1.0 - smoothstep(front - fs, front + fs, dist);
+        }
+        let dd = density(p) * mix(1.0, u_material.fill.y, f) * near_k * dt;
+        tau = tau + dd;
+        lit = lit + mix(u_material.color.rgb, u_material.filled.rgb, f) * dd.x
+            + mix(u_material.edge.rgb, u_material.filled.rgb, f) * dd.y;
         if (dist >= u_material.geo.y && dist <= u_material.geo.z) {
             u_min = min(u_min, atan2(length(p.xy), p.z) / atan(tan_a));
         }
@@ -849,7 +1131,7 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
     if (alpha < 1.0 / 1024.0) {
         discard;
     }
-    let rgb = (u_material.color.rgb * tau.x + u_material.edge.rgb * tau.y) / max(total, 1e-9);
+    let rgb = lit / max(total, 1e-9);
     var out: FragmentOutput;
     out.color = vec4<f32>(rgb * vol * (1.0 - band) + u_material.edge.rgb * band, alpha);
     return out;

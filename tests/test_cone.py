@@ -10,12 +10,16 @@ import pytest
 from flight_hud.hud.projection import euler_to_dcm
 from flight_hud.scene.cone import (
     LOOKS,
+    STATES,
     ConeGeometry,
+    deep_color,
     has_won,
     in_zone,
     look_colors,
     nose_axis,
+    score_fraction,
     scoring_level,
+    state_colors,
     with_look,
 )
 from flight_hud.scene.frames import EARTH_RADIUS_M
@@ -204,6 +208,91 @@ def test_edge_colour_is_darker_and_turns_green():
     )  # no edge colour: the fill's
 
 
+# --- state treatments ----------------------------------------------------------
+
+
+def _hls(linear_rgb):
+    import colorsys
+
+    c = np.clip(np.asarray(linear_rgb, dtype=float), 0, 1)
+    srgb = np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
+    return colorsys.rgb_to_hls(*srgb)
+
+
+def _hue_gap(a, b):
+    d = abs(a - b) % 1.0
+    return min(d, 1.0 - d) * 360.0
+
+
+def test_states_are_kept_side_by_side():
+    assert {"green", "deepen", "fill", "lock"} <= set(STATES)
+    assert not STATES["green"].owner and STATES["green"].near_side == 1.0
+    assert STATES["fill"].fill and not STATES["fill"].lock
+    assert STATES["lock"].lock and not STATES["lock"].fill
+    for name, st in STATES.items():
+        assert st.note, name
+
+
+def test_green_state_is_the_first_treatment():
+    for level in (0.0, 0.4, 1.0):
+        sc = state_colors(LOOKS["rim"], "green", "#0072B2", level)
+        fill, line, gain = look_colors(LOOKS["rim"], "#0072B2", level)
+        assert np.allclose(sc.body, fill) and np.allclose(sc.line, line) and sc.gain == gain
+
+
+def test_unknown_state():
+    with pytest.raises(ValueError, match="unknown cone state 'flash'; choose from green"):
+        state_colors(LOOKS["rim"], "flash", "#0072B2", 0.0)
+
+
+def test_deep_colour_lifts_a_dark_blue_and_keeps_its_hue():
+    w = np.array([0.2126, 0.7152, 0.0722])
+    for owner in ("#0072B2", "#D55E00"):
+        from flight_hud.scene.cone import _linear
+
+        deep = deep_color(owner, 0.24)
+        assert deep @ w >= 0.24 - 1e-3
+        assert _hue_gap(_hls(deep)[0], _hls(_linear(owner))[0]) < 1.0
+    # A colour already light enough stays as it is.
+    assert np.allclose(deep_color("#D55E00", 0.1), _linear("#D55E00"))
+    assert deep_color("#0072B2") @ w > _linear("#0072B2") @ w
+
+
+@pytest.mark.parametrize("state", ["deepen", "fill", "lock"])
+@pytest.mark.parametrize("owner", ["#0072B2", "#D55E00"])
+def test_owner_states_deepen_within_the_owner_hue(state, owner):
+    look = LOOKS["rim"]
+    deep_h = _hls(deep_color(owner))[0]
+    idle = state_colors(look, state, owner, 0.0)
+    hot = state_colors(look, state, owner, 1.0)
+    for c in (idle.body, hot.body, hot.filled, hot.line, hot.marker):
+        assert _hue_gap(_hls(c)[0], deep_h) < 15.0
+    assert _hls(hot.filled)[2] > _hls(idle.body)[2] + 0.2  # more saturated
+    assert hot.filled_gain > 2 * idle.gain  # and denser
+    assert idle.gain < 1.0  # an idle zone is quieter than the look itself
+    assert idle.ring_alpha < hot.ring_alpha == 1.0
+
+
+def test_fill_keeps_the_filled_part_when_not_scoring():
+    look = LOOKS["rim"]
+    idle = state_colors(look, "fill", "#0072B2", 0.0)
+    hot = state_colors(look, "fill", "#0072B2", 1.0)
+    assert np.allclose(idle.filled, hot.filled)  # the colour stays; the weight drops
+    assert idle.filled_gain == pytest.approx(idle.gain) and hot.filled_gain > idle.filled_gain
+    assert hot.gain < hot.filled_gain  # the rest of the zone only wakes a little
+
+
+def test_score_fraction(tmp_path):
+    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
+    a = f.object("101").flight
+    assert score_fraction(a, 1.0) == 0.0
+    # ScoreTime counts from the 2.0 s sample on: 0.6 s at 2.5 s.
+    assert score_fraction(a, 2.5) == pytest.approx(0.6, abs=0.02)
+    assert score_fraction(a, 2.5, win_s=2.0) == pytest.approx(0.3, abs=0.01)
+    assert score_fraction(a, 3.8) == 1.0  # past the win: full, not more
+    assert score_fraction(f.object("102").flight, 3.0) == 0.0
+
+
 def test_unknown_look():
     pytest.importorskip("pygfx")
     from flight_hud.scene.cone import ScoringCone
@@ -215,7 +304,15 @@ def test_unknown_look():
 # --- drawn ---------------------------------------------------------------------
 
 
-def _scene(tmp_path, look=None, size=(640, 360), bearing=180.0, elevation=4.0, range_m=50.0):
+def _scene(
+    tmp_path,
+    look=None,
+    size=(640, 360),
+    bearing=180.0,
+    elevation=4.0,
+    range_m=50.0,
+    palette="clear",
+):
     pytest.importorskip("trimesh")
     from flight_hud.scene.camera import Orbit
     from flight_hud.scene.cone import attach_cones
@@ -230,7 +327,9 @@ def _scene(tmp_path, look=None, size=(640, 360), bearing=180.0, elevation=4.0, r
     ]
     # Square to A's cone, which points east: the camera south of its middle.
     cam = Orbit(target=0, range_m=range_m, bearing=bearing, elevation=elevation, fov=45.0)
-    r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=size, camera=cam, supersample=1.0)
+    r = SceneRenderer(
+        aircraft, (0.0, 0.0, 0.0), size=size, camera=cam, supersample=1.0, palette=palette
+    )
     cones = attach_cones(r, look) if look is not None else []
     return r, cones
 
@@ -274,12 +373,14 @@ def _mask(poly, shape, grow_px):
     return inside
 
 
-def _zone_outline(cone, n=48):
-    """World points on the zone's surface (side and caps)."""
+def _zone_outline(cone, n=48, distances=None):
+    """World points on the zone's surface (side and caps), from the near to
+    the far end or between two distances."""
     g = cone.geometry
+    lo, hi = distances or (g.near_m, g.far_m)
     phi = np.linspace(0, 2 * np.pi, n, endpoint=False)
     pts = []
-    for dist in np.linspace(g.near_m, g.far_m, 9):
+    for dist in np.linspace(lo, hi, 9):
         z, rad = g.rim(dist)
         pts.append(np.stack([rad * np.cos(phi), rad * np.sin(phi), np.full(n, z)], -1))
     m = np.asarray(cone.group.local.matrix, dtype=np.float64)
@@ -381,3 +482,92 @@ def test_camera_inside_the_zone(gpu, tmp_path):
     plain = plain_r.render(1.0)[..., :3].astype(int)
     changed = np.abs(inside - plain).max(axis=-1) > 2
     assert changed.mean() > 0.9
+
+
+def _cone_on(r, state, level, fraction=0.0, color="#0072B2", t=1.0):
+    """A's cone with a fixed state (no updater), posed at time t, its rings
+    shaded for the camera's current place."""
+    from flight_hud.scene.cone import ScoringCone
+    from flight_hud.scene.frames import NED_TO_WORLD, ned_to_world
+
+    cone = ScoringCone(color, "rim", state=state)
+    ned, rot = r.aircraft[0].poses(np.array([t]), r.origin)
+    cone.set_pose(ned_to_world(ned[0]), NED_TO_WORLD @ nose_axis(rot[0]))
+    cone.set_state(level, False, fraction)
+    cone.set_camera(np.asarray(r.camera.local.position, dtype=np.float64))
+    r.scene.add(cone.group)
+    return cone
+
+
+def _linear_image(img):
+    from flight_hud.scene.frames import srgb_to_linear
+
+    return srgb_to_linear(img[..., :3] / 255.0)
+
+
+def test_deepen_scores_in_the_owner_hue(gpu, tmp_path):
+    """The colour the zone adds, unmixed from two different skies behind it
+    (drawn = a * colour + (1 - a) * behind), stays the owner's hue while
+    scoring and gets denser and more saturated."""
+    deep_h = _hls(deep_color("#0072B2"))[0]
+    seen = {}
+    for level in (0.0, 1.0):
+        pairs = []
+        for palette in ("clear", "dusk"):
+            r, _ = _scene(tmp_path, palette=palette)
+            plain = _linear_image(r.render(1.0))
+            _cone_on(r, "deepen", level)
+            pairs.append((plain, _linear_image(r.render(1.0))))
+        (p1, d1), (p2, d2) = pairs
+        dp, dd = (p1 - p2).sum(-1), (d1 - d2).sum(-1)
+        ok = np.abs(dp) > 0.15
+        a = np.clip(1.0 - dd[ok] / dp[ok], 0.0, 1.0)
+        pre = d1[ok] - (1.0 - a)[:, None] * p1[ok]
+        sel = a > 0.05
+        assert sel.sum() > 3000
+        colour = pre[sel].sum(axis=0) / a[sel].sum()
+        seen[level] = (_hls(colour), a[sel].mean())
+    (idle_hls, idle_a), (hot_hls, hot_a) = seen[0.0], seen[1.0]
+    assert _hue_gap(idle_hls[0], deep_h) < 20.0
+    assert _hue_gap(hot_hls[0], deep_h) < 12.0
+    assert hot_hls[2] > idle_hls[2] + 0.15
+    assert hot_a > 2.0 * idle_a
+
+
+def test_fill_front_is_where_the_fraction_says(gpu, tmp_path):
+    """Half the winning time fills the zone from 20 m to 30 m: the picture
+    changes there (the filled part and the ring at its front) and not
+    beyond."""
+    r, _ = _scene(tmp_path)
+    r.render(1.0)  # places the camera, which the rings are shaded for
+    empty = _cone_on(r, "fill", 0.0, 0.0)
+    before = r.render(1.0)[..., :3].astype(int)
+    r.scene.remove(empty.group)
+    cone = _cone_on(r, "fill", 0.0, 0.5)
+    assert cone.fill_front() == pytest.approx(30.0)
+    after = r.render(1.0)[..., :3].astype(int)
+    changed = np.abs(after - before).max(axis=-1) > 2
+    # The near end is soft (to 19.4 m); the rim circle at 31 m lies beyond
+    # the 30 m sphere's bulge on the axis and the front's softness (0.25 m).
+    filled = _hull(_project(r, _zone_outline(cone, distances=(19.0, 31.0))))
+    rest = _hull(_project(r, _zone_outline(cone, distances=(32.0, 40.0))))
+    shape = changed.shape
+    # (4 px: the front ring is 1.6 px wide, anti-aliased)
+    assert changed[~_mask(filled, shape, 4.0)].sum() == 0  # nothing changes beyond 30 m
+    inner = _mask(filled, shape, -4.0) & ~_mask(rest, shape, 3.0)
+    assert inner.sum() > 1000
+    assert changed[inner].mean() > 0.6  # and the part up to it does
+
+
+@pytest.mark.parametrize("state", ["deepen", "fill", "lock"])
+def test_opponent_inside_keeps_its_colour(gpu, tmp_path, state):
+    from flight_hud.scene.cone import attach_cones
+
+    r, _ = _scene(tmp_path)
+    t = 3.0  # A is scoring: B is in its zone
+    xs0 = _red(r.render(t))[1]
+    cones = attach_cones(r, "rim", state=state)
+    xs = _red(r.render(t))[1]
+    assert cones[0]._level == 1.0
+    assert len(xs) > 0.8 * len(xs0)
+    assert cones[0]._marker is None or state == "fill" or cones[0]._marker.visible
