@@ -1,0 +1,144 @@
+"""Aircraft models: a mesh file, or the built-in placeholder.
+
+A model is a list of parts, each a triangle mesh in the model's own axes and
+in metres, with an optional colour of its own. Loading needs ``trimesh``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from flight_hud.scene.frames import model_to_body
+
+
+@dataclass(frozen=True)
+class Part:
+    name: str
+    positions: np.ndarray  # (N, 3) float32
+    indices: np.ndarray  # (M, 3) uint32
+    normals: np.ndarray  # (N, 3) float32
+    color: tuple[float, float, float] | None = None  # the file's own colour, 0 to 1
+
+
+@dataclass(frozen=True)
+class Model:
+    """Parts plus the rotation from the model's axes to body FRD.
+
+    ``origin`` is the point of the model (model axes, metres) that sits at the
+    aircraft's position; ``span`` is the wing span in metres.
+    """
+
+    parts: tuple[Part, ...]
+    to_body: np.ndarray
+    origin: np.ndarray
+    span: float
+
+    @property
+    def triangles(self) -> int:
+        return sum(len(p.indices) for p in self.parts)
+
+
+def vertex_normals(positions: np.ndarray, indices: np.ndarray) -> np.ndarray:
+    """Smooth normals: the area-weighted mean of the faces around each vertex."""
+    p = positions.astype(np.float64)
+    face = np.cross(p[indices[:, 1]] - p[indices[:, 0]], p[indices[:, 2]] - p[indices[:, 0]])
+    normals = np.zeros_like(p)
+    for k in range(3):
+        np.add.at(normals, indices[:, k], face)
+    length = np.linalg.norm(normals, axis=1, keepdims=True)
+    return (normals / np.where(length > 0, length, 1.0)).astype(np.float32)
+
+
+def _part(name: str, mesh, color=None, flat: bool = False) -> Part:
+    """``flat`` gives every triangle its own corners, so edges stay sharp."""
+    positions = np.ascontiguousarray(mesh.vertices, dtype=np.float32)
+    indices = np.ascontiguousarray(mesh.faces, dtype=np.uint32)
+    if flat:
+        positions = positions[indices.ravel()]
+        indices = np.arange(len(positions), dtype=np.uint32).reshape(-1, 3)
+    stored = None if flat else mesh._cache.cache.get("vertex_normals")
+    if stored is not None and len(stored) == len(positions):
+        normals = np.ascontiguousarray(stored, dtype=np.float32)
+    else:
+        normals = vertex_normals(positions, indices)
+    return Part(name, positions, indices, normals, color)
+
+
+def _finish(parts: list[Part], nose: str, up: str, origin) -> Model:
+    to_body = model_to_body(nose, up)
+    pts = np.concatenate([p.positions for p in parts])
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    if origin is None:
+        origin = (lo + hi) / 2
+    right = to_body[1]
+    span = float(np.abs(right) @ (hi - lo))
+    return Model(tuple(parts), to_body, np.asarray(origin, dtype=np.float64), span)
+
+
+def load_model(
+    path: str | Path,
+    nose: str = "+x",
+    up: str = "+z",
+    unit_m: float = 1.0,
+    origin: tuple[float, float, float] | None = None,
+) -> Model:
+    """Load a mesh file (glTF/GLB, OBJ, STL, PLY). ``unit_m`` is the length of
+    one file unit in metres. ``origin`` defaults to the centre of the bounding box."""
+    import trimesh
+
+    loaded = trimesh.load(str(path), process=False)
+    if isinstance(loaded, trimesh.Scene):
+        meshes = []
+        for node in loaded.graph.nodes_geometry:
+            transform, geom_name = loaded.graph[node]
+            mesh = loaded.geometry[geom_name].copy()
+            mesh.apply_transform(transform)
+            meshes.append((node, mesh))
+    else:
+        meshes = [(Path(path).stem, loaded)]
+    parts = []
+    for name, mesh in meshes:
+        if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+            continue
+        if unit_m != 1.0:
+            mesh.apply_scale(unit_m)
+        color = None
+        material = getattr(mesh.visual, "material", None)
+        base = getattr(material, "baseColorFactor", None)
+        if base is None:
+            base = getattr(material, "main_color", None)
+        if base is not None:
+            base = np.asarray(base, dtype=np.float64)
+            color = tuple((base[:3] / (255.0 if base.max() > 1.0 else 1.0)).tolist())
+        parts.append(_part(str(name), mesh, color))
+    if not parts:
+        raise ValueError(f"{path}: no triangle mesh in the file")
+    return _finish(parts, nose, up, origin)
+
+
+def placeholder_model(span: float = 2.0) -> Model:
+    """A plain aircraft shape (nose +x, up +z) for scenes without a model file."""
+    import trimesh
+    from trimesh.creation import box, capsule
+
+    s = span / 2.0
+    length = 1.25 * s
+    fuselage = capsule(height=length, radius=0.07 * s, count=[16, 16])  # along z, from 0
+    fuselage.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    fuselage.apply_translation((0.45 * s - fuselage.bounds[1][0], 0, 0))  # nose at 0.45 s
+    wing = box((0.3 * s, 2 * s, 0.03 * s))
+    wing.apply_translation((0.0, 0, 0.06 * s))
+    tail = box((0.18 * s, 0.7 * s, 0.02 * s))
+    tail.apply_translation((-0.78 * s, 0, 0.03 * s))
+    fin = box((0.2 * s, 0.02 * s, 0.28 * s))
+    fin.apply_translation((-0.78 * s, 0, 0.16 * s))
+    parts = [
+        _part("fuselage", fuselage),
+        _part("wing", wing, flat=True),
+        _part("tail", tail, flat=True),
+        _part("fin", fin, flat=True),
+    ]
+    return _finish(parts, "+x", "+z", (0.0, 0.0, 0.0))

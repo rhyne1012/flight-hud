@@ -14,6 +14,15 @@ dependencies = [
     "skia-python>=144.1",
 ]
 
+[project.optional-dependencies]
+# The 3D replay scene (docs/SCENE.md): GPU rendering and mesh loading.
+scene = [
+    "pygfx>=0.18",
+    "wgpu>=0.33",
+    "rendercanvas>=2.2",
+    "trimesh>=4.4",
+]
+
 [project.scripts]
 flight-hud = "flight_hud.cli:main"
 
@@ -28,6 +37,7 @@ packages = ["src/flight_hud"]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+    "flight-hud[scene]",
 ]
 
 [tool.ruff]

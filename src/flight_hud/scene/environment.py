@@ -1,0 +1,194 @@
+"""Sky, ground and haze of the scene, in the palettes of the HUD background.
+
+Three objects, drawn in this order before anything else and without depth
+testing (the camera is always above the ground and everything else is in
+front of them):
+
+- a sky dome centred on the camera: gradient to the zenith, clouds;
+- a ground plane with a repeating texture of fields;
+- a haze disc under the camera whose opacity grows with the slant range to
+  the ground, so the fields fade into the horizon.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import numpy as np
+
+from flight_hud.hud.background import PALETTES, Palette
+from flight_hud.scene.frames import srgb_to_linear
+
+SKY_RADIUS_M = 40_000.0
+GROUND_HALF_M = 60_000.0
+FIELD_U_M, FIELD_V_M = 90.0, 55.0  # size of one field
+FIELD_ANGLE = np.radians(17.0)  # field rows, clockwise from north
+CELLS_U, CELLS_V = 24, 40  # fields in one texture tile
+TEXTURE_PX = 4096
+SKY_MIN_EL = np.radians(-6.0)
+
+
+def _periodic_noise(x: np.ndarray, y: np.ndarray, period: int, seed: int) -> np.ndarray:
+    """Smooth value noise in [0, 1] that repeats every ``period`` in x and y."""
+    table = np.random.default_rng(seed).random((period, period)).astype(np.float32)
+    x0 = np.floor(x).astype(np.int64)
+    y0 = np.floor(y).astype(np.int64)
+    fx = (x - x0).astype(np.float32)
+    fy = (y - y0).astype(np.float32)
+    fx = fx * fx * (3 - 2 * fx)
+    fy = fy * fy * (3 - 2 * fy)
+    x0, y0, x1, y1 = x0 % period, y0 % period, (x0 + 1) % period, (y0 + 1) % period
+    a, b, c, d = table[y0, x0], table[y0, x1], table[y1, x0], table[y1, x1]
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+@lru_cache(maxsize=4)
+def ground_texture(pal: Palette, px: int = TEXTURE_PX) -> np.ndarray:
+    """One tile of fields, (px, px, 4) uint8, that repeats without a seam."""
+    u = (np.arange(px, dtype=np.float32) + 0.5) / px * CELLS_U
+    v = (np.arange(px, dtype=np.float32) + 0.5) / px * CELLS_V
+    uu, vv = np.meshgrid(u, v)
+    iu, iv = np.floor(uu).astype(np.int64), np.floor(vv).astype(np.int64)
+    rng = np.random.default_rng(11)
+    fields = np.array(pal.fields, np.float32)
+    col = fields[rng.integers(0, len(fields), (CELLS_V, CELLS_U))[iv, iu]]
+    shade = rng.uniform(0.92, 1.06, (CELLS_V, CELLS_U)).astype(np.float32)[iv, iu]
+    texture = 0.6 * _periodic_noise(uu * 8, vv * 5, 64, 3) + 0.4 * _periodic_noise(
+        uu * 31, vv * 19, 128, 4
+    )
+    col = col * (shade * (0.88 + 0.24 * texture))[..., None]
+    border = np.minimum(
+        np.minimum(uu - iu, 1 - (uu - iu)) * FIELD_U_M,
+        np.minimum(vv - iv, 1 - (vv - iv)) * FIELD_V_M,
+    )
+    col *= (0.75 + 0.25 * np.clip(border / 1.5, 0, 1))[..., None]
+    rgba = np.empty((px, px, 4), np.uint8)
+    rgba[..., :3] = np.clip(col, 0, 255)
+    rgba[..., 3] = 255
+    return rgba
+
+
+def ground_uv(north: np.ndarray, east: np.ndarray) -> np.ndarray:
+    """Texture coordinates of ground points (metres north and east of the origin)."""
+    c, s = np.cos(FIELD_ANGLE), np.sin(FIELD_ANGLE)
+    fu = (north * c + east * s) / (FIELD_U_M * CELLS_U)
+    fv = (-north * s + east * c) / (FIELD_V_M * CELLS_V)
+    return np.stack([fu, fv], axis=-1).astype(np.float32)
+
+
+@lru_cache(maxsize=4)
+def sky_texture(pal: Palette, width: int = 4096, height: int = 1024) -> np.ndarray:
+    """Sky by azimuth (x, once round) and elevation (y, top row = zenith), RGBA uint8.
+
+    The lowest part, down to ``SKY_MIN_EL``, runs into the haze colour so the
+    sky meets the hazy ground without a line.
+    """
+    az = (np.arange(width, dtype=np.float32) + 0.5) / width
+    el = np.pi / 2 - (np.arange(height, dtype=np.float32) + 0.5) / height * (np.pi / 2 - SKY_MIN_EL)
+    aa, ee = np.meshgrid(az, el)
+    t = np.clip(ee / (np.pi / 2), 0, 1) ** 0.45
+    zen, hor = np.array(pal.zenith, np.float32), np.array(pal.horizon, np.float32)
+    haze = np.array(pal.haze, np.float32)
+    col = hor + (zen - hor) * t[..., None]
+    n = 0.6 * _periodic_noise(aa * 24, ee * 18 + 64, 24, 1) + 0.4 * _periodic_noise(
+        aa * 72, ee * 41 + 64, 72, 2
+    )
+    cloud = np.clip((n - (1 - pal.cloud_cover)) / 0.25, 0, 1) * (1 - t * 0.6)
+    col = col + (np.array(pal.clouds, np.float32) - col) * cloud[..., None]
+    low = np.clip(1 - ee / np.radians(4.0), 0, 1) ** 2
+    col = col + (haze - col) * low[..., None]
+    rgba = np.empty((height, width, 4), np.uint8)
+    rgba[..., :3] = np.clip(col, 0, 255)
+    rgba[..., 3] = 255
+    return rgba
+
+
+def _sky_dome(rings: int = 32, sectors: int = 96):
+    """Vertices, texture coordinates and triangles of the dome (unit radius)."""
+    el = np.linspace(np.pi / 2, SKY_MIN_EL, rings + 1)
+    az = np.linspace(0, 2 * np.pi, sectors + 1)
+    aa, ee = np.meshgrid(az, el)
+    # World axes: x east, y up, z south; azimuth from north, clockwise.
+    pos = np.stack([np.cos(ee) * np.sin(aa), np.sin(ee), -np.cos(ee) * np.cos(aa)], -1)
+    uv = np.stack([aa / (2 * np.pi), (np.pi / 2 - ee) / (np.pi / 2 - SKY_MIN_EL)], -1)
+    return pos.reshape(-1, 3), uv.reshape(-1, 2), _grid_triangles(rings + 1, sectors + 1)
+
+
+def _grid_triangles(rows: int, cols: int) -> np.ndarray:
+    i = np.arange((rows - 1) * cols).reshape(rows - 1, cols)[:, :-1].ravel()
+    return np.concatenate(
+        [np.stack([i, i + cols, i + 1], -1), np.stack([i + 1, i + cols, i + cols + 1], -1)]
+    ).astype(np.uint32)
+
+
+class Environment:
+    """Builds the three objects and keeps them placed around the camera."""
+
+    def __init__(self, palette: str | Palette = "clear") -> None:
+        import pygfx as gfx
+
+        self.palette = PALETTES[palette] if isinstance(palette, str) else palette
+        pal = self.palette
+        back = {"depth_test": False, "depth_write": False}
+
+        pos, uv, tri = _sky_dome()
+        tex = gfx.Texture(sky_texture(pal), dim=2, generate_mipmaps=True)
+        self.sky = gfx.Mesh(
+            gfx.Geometry(
+                positions=(pos * SKY_RADIUS_M).astype(np.float32),
+                texcoords=uv.astype(np.float32),
+                indices=tri,
+            ),
+            gfx.MeshBasicMaterial(
+                map=gfx.TextureMap(tex, wrap_s="repeat", wrap_t="clamp"),
+                side="both", render_queue=1000, **back,
+            ),
+        )  # fmt: skip
+
+        g = GROUND_HALF_M
+        n, e = np.array([g, g, -g, -g]), np.array([-g, g, g, -g])
+        gpos = np.stack([e, np.zeros(4), -n], -1).astype(np.float32)
+        gtex = gfx.Texture(ground_texture(pal), dim=2, generate_mipmaps=True)
+        self.ground = gfx.Mesh(
+            gfx.Geometry(
+                positions=gpos,
+                texcoords=ground_uv(n, e),
+                indices=np.array([[0, 1, 2], [0, 2, 3]], np.uint32),
+            ),
+            gfx.MeshBasicMaterial(
+                map=gfx.TextureMap(gtex, wrap="repeat", filter="linear", mipmap_filter="linear"),
+                side="both", render_queue=1001, **back,
+            ),
+        )  # fmt: skip
+
+        # Haze: rings at growing radius under the camera.
+        self._radius = np.concatenate([[0.0], np.geomspace(4.0, 1.6 * GROUND_HALF_M, 72)])
+        az = np.linspace(0, 2 * np.pi, 65)
+        rr, aa = np.meshgrid(self._radius, az, indexing="ij")
+        hpos = np.stack([rr * np.sin(aa), np.zeros_like(rr), -rr * np.cos(aa)], -1)
+        self._haze_shape = rr.shape
+        colors = np.empty((*rr.shape, 4), np.float32)
+        colors[..., :3] = srgb_to_linear(np.array(pal.haze) / 255.0)
+        colors[..., 3] = 0.0
+        self.haze = gfx.Mesh(
+            gfx.Geometry(
+                positions=hpos.reshape(-1, 3).astype(np.float32),
+                colors=colors.reshape(-1, 4),
+                indices=_grid_triangles(*rr.shape),
+            ),
+            gfx.MeshBasicMaterial(
+                color_mode="vertex", side="both", alpha_mode="blend", render_queue=1002, **back
+            ),
+        )
+        self.objects = [self.sky, self.ground, self.haze]
+
+    def place(self, camera_world: np.ndarray) -> None:
+        """Centre the sky and the haze on the camera (world position, y = height)."""
+        x, y, z = (float(c) for c in camera_world)
+        self.sky.local.position = (x, y, z)
+        self.haze.local.position = (x, 0.0, z)
+        slant = np.hypot(self._radius, max(y, 0.1))
+        alpha = 1.0 - np.exp(-slant / self.palette.haze_distance)
+        colors = self.haze.geometry.colors
+        colors.data[:, 3] = np.repeat(alpha.astype(np.float32), self._haze_shape[1])
+        colors.update_full()
