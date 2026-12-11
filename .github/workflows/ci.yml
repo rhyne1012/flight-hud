@@ -13,15 +13,27 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      # skia-python needs the EGL/GL libraries; clips need ffmpeg.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 ffmpeg
+      # skia-python needs the EGL/GL libraries; clips need ffmpeg. The 3D scene
+      # tests render on Mesa's software Vulkan driver (llvmpipe), as there is no GPU.
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libegl1 libgl1 ffmpeg mesa-vulkan-drivers libvulkan1
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # The adapters wgpu finds, for reading a failed run.
+      - run: >-
+          uv run python -c "import wgpu;
+          print(*(a.summary for a in wgpu.gpu.enumerate_adapters_sync()), sep=chr(10))"
+      # Render the scene on llvmpipe: left to itself wgpu may take an OpenGL
+      # adapter, which lacks features pygfx needs. With the name set, the scene
+      # reference tests fail instead of skipping when llvmpipe is missing.
       - run: uv run pytest
+        env:
+          WGPUPY_WGPU_ADAPTER_NAME: llvmpipe
       # On a reference-image mismatch: expected | actual | changed pixels.
       - if: failure()
         uses: actions/upload-artifact@v4

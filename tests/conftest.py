@@ -163,3 +163,44 @@ def flight_log(tmp_path_factory) -> str:
     path = tmp_path_factory.mktemp("logs") / "synthetic.ulg"
     write_ulog(path, flight_spec())
     return str(path)
+
+
+# --- the 3D scene (tests/test_scene.py, tests/test_scene_reference.py) -------
+
+
+@pytest.fixture(scope="session")
+def _scene_data(tmp_path_factory):
+    return tmp_path_factory.mktemp("scene-data")
+
+
+@pytest.fixture
+def scene_cache(_scene_data, monkeypatch):
+    """The scene's textures are cached on disk. Keep the tests out of the
+    user's cache, in one folder for the whole run: making the textures of a
+    palette takes seconds."""
+    monkeypatch.setenv("FLIGHT_HUD_DATA", str(_scene_data))
+    return _scene_data
+
+
+@pytest.fixture
+def gpu(scene_cache) -> str:
+    """The adapter the scene renders on, or a skip when there is none.
+
+    The device is made here, with the features pygfx asks for, so that an
+    adapter without them (an OpenGL one, say) is reported as such and not as
+    a failed render. When WGPUPY_WGPU_ADAPTER_NAME names an adapter, as in
+    CI, a missing one is a failure, not a skip.
+    """
+    import os
+
+    pytest.importorskip("pygfx")
+    import wgpu
+
+    forced = os.environ.get("WGPUPY_WGPU_ADAPTER_NAME")
+    try:
+        device = wgpu.utils.get_default_device()
+    except Exception as e:  # no Vulkan/Metal/DX12 driver, or not one pygfx can use
+        if forced:
+            pytest.fail(f"WGPUPY_WGPU_ADAPTER_NAME={forced!r}: {e}")
+        pytest.skip(f"no usable GPU adapter: {e}")
+    return device.adapter.summary

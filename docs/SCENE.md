@@ -105,7 +105,8 @@ horizon that is level when the camera is level; the clip plays smoothly.
 
 ### S2: models and scene file
 
-STEP conversion as a command (`flight-hud model`), cached by file hash. The
+STEP conversion as a command (`flight-hud model`, built): made once and
+reused while the file, the options and the converter stay the same. The
 scene file (TOML): aircraft, models, colours, display scale, environment,
 camera shots over time, playback speed. Several aircraft. Ground shadow.
 
@@ -127,6 +128,60 @@ Map tiles on the ground (the tile cache already exists), terrain height,
 markers for a runway or an arena. Each is a variant of the environment that
 can be chosen in the scene file.
 
+### S6: fleet and comparison views
+
+A second use of the scene (asked for by the user on 2026-12-11): the
+animations of training and hardware-in-the-loop results that were made with
+Blender scripts. Three kinds of picture:
+
+- **Fleet.** A hundred aircraft at once, each on its own place of a grid or
+  in its own lane, each showing its deviation from its own trim; the camera
+  follows the middle of the fleet; an aircraft that is lost disappears.
+- **Comparison.** Two or more runs from the same start in one picture, one
+  solid and the others half transparent.
+- **Captions and counters.** A title, lines of explanation, a bar that fills
+  ("7 / 100 near trim"), one bar per lane.
+
+What the scene needs for them, beyond S1 to S3:
+
+- **Tracks in local metres.** A neutral input next to ACMI: time, position
+  north-east-down in metres, attitude, and any further channels, one table
+  per aircraft (NPZ or CSV). Where each aircraft stands on the grid, and what
+  its deviation from trim is, is worked out by the task that makes the file,
+  not by flight-hud.
+- **Colour from a channel.** The colour of an aircraft and of its trail
+  follows a channel through a colour scale (green near trim, red far from it).
+- **Opacity** per aircraft, and visibility from a channel.
+- **Trails as ribbons** with a width in metres, as well as lines with a width
+  in pixels.
+- **A grid ground** as an environment variant: dark, with lines every few
+  metres, fading into the horizon.
+- **A camera that follows a group**: the median or the bounding box of chosen
+  aircraft.
+- **Scene-level overlays** in the 2D layer: text, counter and bar elements
+  that read scene channels (values that belong to the whole scene, not to one
+  aircraft).
+- **Many copies of one model** drawn efficiently.
+
+The moving control surfaces below are part of the same family: one of the
+Blender animations shows the ailerons moving, a failed one in red.
+
+### Pending: moving control surfaces
+
+Ailerons, elevator, rudder and flaps that move with the data (asked for by
+the user on 2026-12-11; not yet placed in a stage). It needs three things:
+
+- the model's surfaces as separate parts, each with a hinge line (two points
+  in model axes). The SkyTalon CAD has the cut lines of the surfaces but the
+  surfaces are not separate solids, so they must be split off in CAD or cut
+  from the mesh along those lines;
+- deflection channels. A ULog has actuator outputs; an ACMI file needs the
+  simulator to write them as extra properties;
+- in the model entry of the scene file: which part turns about which hinge,
+  driven by which channel, with sign and gain.
+
+Until then a model is one rigid body.
+
 ## 5. Rules carried over
 
 - No real positions in the repository. Tests and documentation images use
@@ -140,3 +195,36 @@ can be chosen in the scene file.
 - The project name, after S3.
 - Whether the encoder should read frames straight from the GPU. Only worth
   doing if the copy to memory turns out to limit speed.
+
+## 7. Moving to a newer graphics library
+
+`pygfx` and `wgpu` release often and change how things are drawn, so
+`pyproject.toml` holds them to one release line. The reference set
+`tests/test_scene_reference.py` (images in `tests/reference/scene/`) says
+in one run whether the scene still comes out the same: aircraft attitude
+from several sides, sky, ground and haze in every palette, from high up and
+from near the ground, two aircraft with trails, and a portrait frame.
+
+1. Raise the bounds of `pygfx`, `wgpu` and, if needed, `rendercanvas` in
+   `pyproject.toml`, then run `uv lock` and `uv sync`.
+2. Run the whole test suite, the reference set included:
+   `uv run pytest`. The reference set runs on any adapter; to choose one,
+   set `WGPUPY_WGPU_ADAPTER_NAME` to part of its name (`NVIDIA`,
+   `llvmpipe`).
+3. If a shot fails, look at `build/reference-diff/scene-<shot>.png`
+   (expected | actual | changed squares in red) and read the library's
+   change log until the difference is explained.
+4. Only when the change is understood and wanted, regenerate the references
+   on the NVIDIA GPU, look at every new image, and commit them together with
+   the new bounds and lock file:
+   `FLIGHT_HUD_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA uv run pytest tests/test_scene_reference.py`.
+   A change that is not wanted is fixed in the scene code, or the old
+   bounds stay.
+
+The comparison averages colours over 8 px and 32 px squares and over the
+whole frame, so the differences between GPUs (edge anti-aliasing, the
+mipmap level of the far ground, rounding) pass, while a moved camera or
+aircraft, another colour, haze or texture fails. The tolerances and the
+measurements behind them are at the top of the test file. CI renders the set
+on Mesa's software Vulkan driver (llvmpipe), which also tells whether a new
+release still runs without a GPU.

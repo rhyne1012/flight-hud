@@ -31,18 +31,9 @@ from flight_hud.source.ulog import LogInfo
 from flight_hud.timeline import FlightData
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _cache(tmp_path_factory):
-    """Textures are cached on disk; keep the tests out of the user's cache."""
-    mp = pytest.MonkeyPatch()
-    mp.setenv("FLIGHT_HUD_DATA", str(tmp_path_factory.mktemp("data")))
+def test_cached_texture_round_trip(scene_cache, monkeypatch, tmp_path):
+    monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path))  # its own, empty cache
     env.cached_texture.cache_clear()
-    yield
-    mp.undo()
-    env.cached_texture.cache_clear()
-
-
-def test_cached_texture_round_trip():
     pal = PALETTES["dusk"]
     first = env.cached_texture("sky", pal)
     env.cached_texture.cache_clear()
@@ -184,16 +175,6 @@ def test_orbit_camera():
     assert low[2] <= -1.0  # never under the ground
 
 
-@pytest.fixture(scope="module")
-def gpu():
-    import wgpu
-
-    try:
-        wgpu.gpu.request_adapter_sync(power_preference="high-performance")
-    except Exception as e:  # no Vulkan/Metal/DX12 driver, not even a software one
-        pytest.skip(f"no GPU adapter: {e}")
-
-
 def _red(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Pixels of a red aircraft, lit or in shade."""
     r, g, b = (img[..., k].astype(int) for k in range(3))
@@ -307,7 +288,7 @@ def test_cli_scene_frame_and_clip(gpu, tmp_path):
     assert probe(mp4).frames == 20
 
 
-def test_cli_scene_errors(tmp_path):
+def test_cli_scene_errors(scene_cache, tmp_path):
     from typer.testing import CliRunner
 
     from flight_hud.cli import app

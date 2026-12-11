@@ -54,6 +54,25 @@ class Aircraft:
         return ned, quat_to_dcm_many(q)
 
 
+class GpuError(ValueError):
+    """No graphics adapter the scene can render on."""
+
+
+def _gpu_help(cause: Exception) -> str:
+    import wgpu
+
+    try:
+        found = "; ".join(a.summary for a in wgpu.gpu.enumerate_adapters_sync()) or "none"
+    except Exception:
+        found = "none"
+    return (
+        f"the 3D scene could not start on a graphics adapter ({cause}). It needs Vulkan, "
+        f"Metal or DX12; an OpenGL adapter lacks features it uses. Adapters found: {found}. "
+        "Set WGPUPY_WGPU_ADAPTER_NAME to part of the name of the one to use (for "
+        "example NVIDIA, or llvmpipe for Mesa's software Vulkan driver)."
+    )
+
+
 def _library_fov(camera, vertical_deg: float) -> float:
     """The library's ``fov`` value that gives this vertical field of view.
 
@@ -92,7 +111,10 @@ class SceneRenderer:
         self.size = size
         self.camera_mode = camera or Orbit()
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
-        self._renderer = gfx.WgpuRenderer(self._canvas, pixel_scale=supersample)
+        try:
+            self._renderer = gfx.WgpuRenderer(self._canvas, pixel_scale=supersample)
+        except Exception as e:
+            raise GpuError(_gpu_help(e)) from e
         self.scene = gfx.Scene()
         self.environment = Environment(palette)
         self.scene.add(*self.environment.objects)

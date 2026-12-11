@@ -23,7 +23,8 @@ from flight_hud.preview import save_png
 from flight_hud.source.report import build_report, format_report
 from flight_hud.source.ulog import load_ulog
 from flight_hud.timeline import build_flight, resolve_profile
-from tests.test_reference import ALLOWED, BACKGROUND, DIFF_LEVEL, read_png, write_diff
+from tests.reference_images import read_png, write_diff
+from tests.test_reference import ALLOWED, BACKGROUND, DIFF_LEVEL
 
 ANCHORS = Path(__file__).resolve().parent / "anchors"
 UPDATE = os.environ.get("FLIGHT_HUD_UPDATE_ANCHOR") == "1"
