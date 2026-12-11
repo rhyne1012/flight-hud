@@ -28,10 +28,13 @@ so that the first time stamp is t = 0 (``AcmiFile.t0`` keeps it on the ACMI
 clock). Channels: ``lat``, ``lon``, ``alt.amsl``, ``attitude.q`` (when the
 object has attitude), ``vel.n/e/d`` (central differences of position, see
 ``_velocity``), ``utc`` (when the file has ``ReferenceTime``), the standard
-numeric properties that have a registry channel (``REGISTRY_PROPERTIES``) and
-every other numeric property as ``user.<Name>``; then the usual derived
-channels (roll, pitch, heading, ground speed, track ...). Text properties are
-kept on the object, not as channels.
+numeric properties that have a registry channel (``REGISTRY_PROPERTIES``:
+``IAS``, ``CAS``, ``TAS``, ``AGL``, ``AOA``, ``AOS``, ``Throttle``, ``Flaps``,
+``AileronLeft``, ``AileronRight``, ``Elevator``, ``Rudder``,
+``VerticalGForce``) and every other numeric property as ``user.<Name>``; then
+the usual derived channels (roll, pitch, heading, ground speed, track ...).
+Text properties are kept on the object, not as channels. docs/ACMI.md lists
+what the scene reads.
 
 A record is a keyframe: Tacview interpolates between an object's records
 however far apart they are, and an object stays where it was last written
@@ -117,17 +120,24 @@ TEXT_PROPERTIES = frozenset(
 # Standard numeric properties with a registry channel: property -> (channel, scale to SI).
 REGISTRY_PROPERTIES: dict[str, tuple[str, float]] = {
     "IAS": ("airspeed.ias", 1.0),  # m/s
+    "CAS": ("airspeed.cas", 1.0),  # m/s
     "TAS": ("airspeed.tas", 1.0),  # m/s
+    "AGL": ("alt.agl", 1.0),  # m above the ground below
     "AOA": ("aoa", DEG),  # deg -> rad
     "AOS": ("aos", DEG),  # deg -> rad
     "Throttle": ("throttle", 1.0),  # 0 to 1 (above 1 with afterburner)
+    "Flaps": ("flaps", 1.0),  # ratio
+    "AileronLeft": ("aileron.left", 1.0),  # ratio
+    "AileronRight": ("aileron.right", 1.0),  # ratio
+    "Elevator": ("elevator", 1.0),  # ratio
+    "Rudder": ("rudder", 1.0),  # ratio
     "VerticalGForce": ("nz", 1.0),  # g
 }
 
 # Units of standard numeric properties kept as user channels; any other: "-".
+# Custom properties the scene reads (G, Nz, LoadFactor, Kts, AglFt) are
+# user channels too; their units are those of docs/ACMI.md.
 PROPERTY_UNITS: dict[str, str] = {
-    "AGL": "m",
-    "CAS": "m/s",
     "Mach": "1",
     "HDG": "deg",
     "HDM": "deg",
@@ -139,6 +149,21 @@ PROPERTY_UNITS: dict[str, str] = {
     "Width": "m",
     "Height": "m",
     "Radius": "m",
+    **dict.fromkeys(
+        (
+            "Throttle2",
+            "Afterburner",
+            "AirBrakes",
+            "LandingGear",
+            "LandingGearHandle",
+            *(
+                f"{axis}Control{kind}"
+                for axis in ("Roll", "Pitch", "Yaw")
+                for kind in ("Input", "Position")
+            ),
+        ),
+        "1",
+    ),  # ratios
 }
 
 _UNESCAPED_COMMA = re.compile(r"(?<!\\),")

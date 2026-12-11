@@ -59,6 +59,7 @@ _ALL = [
     _c("lon", "deg", "linear", "position", "Longitude"),
     _c("alt.amsl", "m", "linear", "position", "Altitude above mean sea level"),
     _c("alt.rel", "m", "linear", "position", "Height above the local origin"),
+    _c("alt.agl", "m", "linear", "position", "Height above the ground below"),
     # Velocity
     _c("vel.n", "m/s", "linear", "velocity", "Velocity north"),
     _c("vel.e", "m/s", "linear", "velocity", "Velocity east"),
@@ -69,6 +70,7 @@ _ALL = [
     _c("fpa", "rad", "angle", "velocity", "Flight path angle, up positive", wrap=Wrap.PI),
     # Air data
     _c("airspeed.ias", "m/s", "linear", "air data", "Indicated airspeed"),
+    _c("airspeed.cas", "m/s", "linear", "air data", "Calibrated airspeed"),
     _c("airspeed.tas", "m/s", "linear", "air data", "True airspeed"),
     _c("aoa", "rad", "angle", "air data", "Angle of attack", wrap=Wrap.PI, reserved=True),
     _c("aos", "rad", "angle", "air data", "Angle of sideslip", wrap=Wrap.PI, reserved=True),
@@ -87,6 +89,11 @@ _ALL = [
     _c("cmd.vs", "m/s", "linear", "commands", "Vertical speed command, up positive"),
     # Actuation
     _c("throttle", "1", "linear", "actuation", "Throttle, 0 to 1"),
+    _c("flaps", "1", "linear", "actuation", "Flaps position, 0 (up) to 1 (fully down)"),
+    _c("aileron.left", "1", "linear", "actuation", "Left aileron position, ratio of full travel"),
+    _c("aileron.right", "1", "linear", "actuation", "Right aileron position, ratio of full travel"),
+    _c("elevator", "1", "linear", "actuation", "Elevator position, ratio of full travel"),
+    _c("rudder", "1", "linear", "actuation", "Rudder position, ratio of full travel"),
     # Status
     _c("mode", "-", "step", "status", "Flight mode"),
     _c("armed", "-", "step", "status", "Armed, 1 or 0"),

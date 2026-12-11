@@ -399,7 +399,9 @@ def test_numeric_properties(tmp_path):
         return (
             f"T=0|0|100,Scoring={int(k >= 10)},ScoreTime={score_time:.1f},Count={k % 4},"
             f"AglFt={300 + k},Dist={42.5 + 0.1 * k:.1f},IAS=20,TAS=22.5,AOA=5,AOS=-2,"
-            "Throttle=0.7,VerticalGForce=1.5,AGL=91.4,CallSign=101,Status=ok"
+            "Throttle=0.7,VerticalGForce=1.5,AGL=91.4,CallSign=101,Status=ok,CAS=21,"
+            f"Flaps=0.25,AileronLeft={0.01 * k:.2f},AileronRight={-0.01 * k:.2f},Elevator=-0.2,"
+            "Rudder=0.05,Afterburner=0,G=2.5"
         )
 
     rows = {oid: [props(oid, k) for k in range(30)] for oid in ("101", "102")}
@@ -414,9 +416,10 @@ def test_numeric_properties(tmp_path):
             "user.Count": Kind.STEP,
             "user.AglFt": Kind.LINEAR,  # whole numbers, but 30 levels
             "user.Dist": Kind.LINEAR,
-            "user.AGL": Kind.LINEAR,
+            "user.Afterburner": Kind.STEP,
+            "user.G": Kind.LINEAR,  # 2.5 is not a whole number
         }
-        assert f["user.AGL"].spec.unit == "m" and f["user.Dist"].spec.unit == "-"
+        assert f["user.Afterburner"].spec.unit == "1" and f["user.Dist"].spec.unit == "-"
         res = f.resolutions["user.Scoring"]
         assert (res.status, res.source) == ("mapped", "acmi Scoring")
         assert "step" in res.note
@@ -428,6 +431,14 @@ def test_numeric_properties(tmp_path):
         assert s["aos"] == pytest.approx(np.radians(-2))
         assert s["throttle"] == pytest.approx(0.7)
         assert s["nz"] == 1.5 and f.resolutions["nz"].status == "mapped"
+        # Standard properties that now have registry channels.
+        assert s["alt.agl"] == pytest.approx(91.4)
+        assert f.resolutions["alt.agl"].source == "acmi AGL"
+        assert s["airspeed.cas"] == 21.0 and s["flaps"] == 0.25
+        assert s["aileron.left"] == pytest.approx(0.095)
+        assert s["aileron.right"] == pytest.approx(-0.095)
+        assert s["elevator"] == pytest.approx(-0.2) and s["rudder"] == pytest.approx(0.05)
+        assert s["user.G"] == 2.5
         assert o.callsign == "101" and o.properties == {"Status": "ok"}
 
 
