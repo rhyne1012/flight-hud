@@ -166,6 +166,13 @@ replaces it.
 - Review of names, licences (font, tiles), and repository history for data
   that must not be published
 
+## Scene stages S1 to S5 — 3D replay (in progress)
+
+A 3D view from an outside camera, for flights and for fights between several
+aircraft, with ACMI files as input. It has its own plan and stages in
+[SCENE.md](SCENE.md). S1 (one command renders aircraft, trails, ground and
+sky to a PNG or MP4) is built on the branch `scene-3d`.
+
 ## Open points to settle with the user
 
 - Meaning of the custom topic fields in the development log (`debug_array`,

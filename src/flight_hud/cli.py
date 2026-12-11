@@ -715,6 +715,203 @@ def get_tiles(
             raise typer.Exit(1)
 
 
+scene_app = typer.Typer(
+    no_args_is_help=True,
+    help="3D replay from an outside camera: aircraft, trails, ground and sky. "
+    "Needs the extra flight-hud[scene] and a GPU (or a software Vulkan driver).",
+)
+app.add_typer(scene_app, name="scene")
+
+AcmiArg = Annotated[Path, typer.Argument(help="Tacview ACMI 2.2 text file (.acmi)")]
+ModelOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--model",
+        "-m",
+        help="Aircraft mesh (GLB/glTF, OBJ, STL, PLY) in metres. Default: a plain placeholder.",
+    ),
+]
+# ACMI colour names as the scene draws them.
+SCENE_COLORS = {
+    "blue": "#2f7bd6", "red": "#e0483a", "green": "#3fa557", "orange": "#ee8a2b",
+    "violet": "#8e5bd0", "cyan": "#2bb6c8", "grey": "#c9d0d8",
+}  # fmt: skip
+
+
+def _scene(
+    acmi: Path, model: Path | None, nose: str, up: str, scale: float, span: float,
+    trail: float, target: str | None, range_m: float, bearing: float, elevation: float,
+    fov: float, turn_rate: float, ground: float | None, background: str, size: str,
+):  # fmt: skip
+    """The renderer for the scene commands, and the loaded file."""
+    try:
+        from flight_hud.scene.camera import Orbit
+        from flight_hud.scene.model import load_model, placeholder_model
+        from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    except ModuleNotFoundError as e:
+        raise ValueError(
+            f"the 3D scene needs the extra packages ({e.name} is missing): "
+            "install flight-hud[scene]"
+        ) from None
+    from flight_hud.source.acmi import load_acmi
+
+    if background not in PALETTES:
+        raise ValueError(f"unknown background {background!r}; choose from {', '.join(PALETTES)}")
+    file = load_acmi(acmi)
+    flying = [o for o in file.objects.values() if o.flight.has("lat")]
+    if not flying:
+        raise ValueError(f"{acmi}: no object with a position")
+    shape = load_model(model, nose, up) if model else placeholder_model(span)
+    aircraft = [
+        Aircraft(
+            o.flight, shape, name=o.label,
+            color=SCENE_COLORS.get((o.color or "").lower(), SCENE_COLORS["grey"]),
+            scale=scale, trail_s=trail,
+        )
+        for o in flying
+    ]  # fmt: skip
+    index = 0
+    if target is not None:
+        try:
+            index = flying.index(file.object(target))
+        except KeyError as e:
+            raise ValueError(e.args[0]) from None
+    origin = file.origin()
+    cam = Orbit(index, range_m, bearing, elevation, fov, turn_rate)
+    ground_alt = origin.alt if ground is None else ground
+    renderer = SceneRenderer(
+        aircraft, (origin.lat, origin.lon, ground_alt), _size(size), background, cam
+    )
+    return renderer, file
+
+
+NoseOpt = Annotated[str, typer.Option(help="Model axis that points to the nose: +x, -x, +y ...")]
+UpOpt = Annotated[str, typer.Option(help="Model axis that points to the top of the aircraft.")]
+ScaleOpt = Annotated[
+    float,
+    typer.Option(min=0.01, help="Draw the aircraft this many times larger than life."),
+]
+SpanOpt = Annotated[float, typer.Option(min=0.1, help="Wing span of the placeholder, metres.")]
+TrailOpt = Annotated[float, typer.Option(min=0, help="Trail length, seconds of flight; 0 = none.")]
+TargetOpt = Annotated[
+    str | None,
+    typer.Option(help="Object the camera looks at, by its ACMI id (default: the first)."),
+]
+RangeOpt = Annotated[float, typer.Option("--range", min=0.5, help="Camera distance, metres.")]
+BearingOpt = Annotated[
+    float,
+    typer.Option(help="Where the camera stands, seen from the aircraft: degrees from north."),
+]
+ElevationOpt = Annotated[
+    float,
+    typer.Option(min=-89, max=89.9, help="Camera height angle above the aircraft, degrees."),
+]
+FovOpt = Annotated[float, typer.Option(min=1, max=150, help="Vertical field of view, degrees.")]
+TurnOpt = Annotated[float, typer.Option(help="Camera circling rate, degrees per second of flight.")]
+GroundOpt = Annotated[
+    float | None,
+    typer.Option(help="Ground level, metres AMSL (default: the file's reference, usually 0)."),
+]
+SceneBgOpt = Annotated[str, typer.Option(help="Sky and ground: " + ", ".join(PALETTES))]
+
+
+@scene_app.command(name="frame")
+def scene_frame(
+    acmi: AcmiArg,
+    at: Annotated[float, typer.Option("--at", help="Time in seconds from the file's start.")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")],
+    model: ModelOpt = None,
+    nose: NoseOpt = "+x",
+    up: UpOpt = "+z",
+    scale: ScaleOpt = 1.0,
+    span: SpanOpt = 2.0,
+    trail: TrailOpt = 10.0,
+    target: TargetOpt = None,
+    range_m: RangeOpt = 30.0,
+    bearing: BearingOpt = 200.0,
+    elevation: ElevationOpt = 20.0,
+    fov: FovOpt = 40.0,
+    ground: GroundOpt = None,
+    background: SceneBgOpt = "clear",
+    size: SizeOpt = "1920x1080",
+) -> None:
+    """Render one frame of the 3D scene, to check the camera before a clip."""
+    from flight_hud.preview import save_png
+
+    with _errors():
+        renderer, file = _scene(
+            acmi, model, nose, up, scale, span, trail, target, range_m, bearing, elevation,
+            fov, 0.0, ground, background, size,
+        )  # fmt: skip
+        if not 0.0 <= at <= file.duration:
+            raise ValueError(f"--at must be within 0 to {file.duration:.1f} s (file length)")
+        save_png(renderer.render(at), out)
+    typer.echo(f"wrote {out}", err=True)
+
+
+@scene_app.command(name="clip")
+def scene_clip(
+    acmi: AcmiArg,
+    out: Annotated[Path, typer.Option("--out", "-o", help="MP4 file to write.")],
+    start: Annotated[
+        float, typer.Option("--from", help="Start, seconds from the file's start.")
+    ] = 0.0,
+    end: Annotated[
+        float | None, typer.Option("--to", help="End (default: the file's end).")
+    ] = None,
+    speed: Annotated[
+        float, typer.Option(min=0.01, help="Playback speed: 2 shows the flight twice as fast.")
+    ] = 1.0,
+    fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 30.0,
+    encoder: EncoderOpt = "nvenc",
+    model: ModelOpt = None,
+    nose: NoseOpt = "+x",
+    up: UpOpt = "+z",
+    scale: ScaleOpt = 1.0,
+    span: SpanOpt = 2.0,
+    trail: TrailOpt = 10.0,
+    target: TargetOpt = None,
+    range_m: RangeOpt = 30.0,
+    bearing: BearingOpt = 200.0,
+    elevation: ElevationOpt = 20.0,
+    fov: FovOpt = 40.0,
+    turn_rate: TurnOpt = 0.0,
+    ground: GroundOpt = None,
+    background: SceneBgOpt = "clear",
+    size: SizeOpt = "1920x1080",
+) -> None:
+    """Render a stretch of the flight as a 3D scene video (H.264 MP4).
+
+    Rendering does not wait for real time: the time it takes depends on the
+    number of frames only.
+    """
+    from flight_hud.video.encode import codec_args, ffmpeg_path
+
+    with _errors():
+        ffmpeg_path()
+        codec_args(encoder)
+        renderer, file = _scene(
+            acmi, model, nose, up, scale, span, trail, target, range_m, bearing, elevation,
+            fov, turn_rate, ground, background, size,
+        )  # fmt: skip
+        end = file.duration if end is None else end
+        if not 0.0 <= start < end <= file.duration:
+            raise ValueError(
+                f"--from/--to must satisfy 0 <= from < to <= {file.duration:.1f} s (file length)"
+            )
+        from flight_hud.scene.clip import render_clip
+
+        stats = render_clip(
+            renderer, start, end, out, fps, speed, encoder,
+            progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
+        )  # fmt: skip
+    typer.echo(
+        f"wrote {out} ({stats.frames} frames, {stats.video_s:.1f} s of video showing "
+        f"{stats.flight_s:.1f} s of flight, made in {stats.wall_s:.1f} s)",
+        err=True,
+    )
+
+
 class _errors:
     """Turn expected failures into a one-line message and exit code 2."""
 

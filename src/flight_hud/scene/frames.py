@@ -14,6 +14,11 @@ import numpy as np
 # world = NED_TO_WORLD @ ned
 NED_TO_WORLD = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]])
 
+# The scene puts positions on a sphere of the mean earth radius. Simulators
+# that write ACMI from local metres do the same (with 6371000 m, a difference
+# of 1.4 parts in a million), so distances in the scene are the simulator's.
+# ``source.acmi.local_ned`` uses the WGS-84 ellipsoid instead, which is right
+# for real positions and differs from the sphere by up to 0.5 %.
 EARTH_RADIUS_M = 6_371_008.8
 
 _AXES = {

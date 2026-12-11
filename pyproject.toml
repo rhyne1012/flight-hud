@@ -16,10 +16,12 @@ dependencies = [
 
 [project.optional-dependencies]
 # The 3D replay scene (docs/SCENE.md): GPU rendering and mesh loading.
+# pygfx and wgpu change often and are held to the release line the scene's
+# reference images were made with; SCENE.md says how to move to a newer one.
 scene = [
-    "pygfx>=0.18",
-    "wgpu>=0.33",
-    "rendercanvas>=2.2",
+    "pygfx>=0.18,<0.19",
+    "wgpu>=0.33,<0.34",
+    "rendercanvas>=3.1,<4",
     "trimesh>=4.4",
 ]
 

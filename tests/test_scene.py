@@ -264,3 +264,62 @@ def test_render_clip(gpu, tmp_path):
     assert stats.frames == 20 and stats.video_s == pytest.approx(1.0)
     info = probe(out)
     assert (info.width, info.height) == (320, 180)
+
+
+def _acmi(path: Path) -> Path:
+    """Two aircraft on straight legs, 10 s at 10 Hz, as ACMI text."""
+    lines = [
+        "FileType=text/acmi/tacview",
+        "FileVersion=2.2",
+        "0,ReferenceTime=2026-01-01T00:00:00Z",
+        "0,ReferenceLongitude=20.0",
+        "0,ReferenceLatitude=10.0",
+    ]
+    for i in range(101):
+        t = i / 10
+        lines.append(f"#{t:.1f}")
+        static_a = ",Name=A,Color=Blue" if i == 0 else ""
+        static_b = ",Name=B,Color=Red" if i == 0 else ""
+        lines.append(f"101,T={t * 2e-4:.7f}|0.0000000|80.0|0.0|0.0|90.0{static_a}")
+        lines.append(f"102,T={t * 2e-4:.7f}|0.0003000|90.0|20.0|0.0|90.0{static_b}")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_cli_scene_frame_and_clip(gpu, tmp_path):
+    from typer.testing import CliRunner
+
+    from flight_hud.cli import app
+    from flight_hud.video.probe import probe
+
+    runner = CliRunner()
+    acmi = _acmi(tmp_path / "duel.acmi")
+    png = tmp_path / "f.png"
+    common = ["--size", "320x180", "--range", "60", "--scale", "3"]
+    r = runner.invoke(app, ["scene", "frame", str(acmi), "--at", "5", "-o", str(png), *common])
+    assert r.exit_code == 0, r.output
+    assert png.stat().st_size > 1000
+    mp4 = tmp_path / "c.mp4"
+    args = ["scene", "clip", str(acmi), "-o", str(mp4), "--from", "2", "--to", "6", "--speed", "2"]
+    r = runner.invoke(app, [*args, "--fps", "10", "--encoder", "x264", "--target", "102", *common])
+    assert r.exit_code == 0, r.output
+    assert "20 frames" in r.output
+    assert probe(mp4).frames == 20
+
+
+def test_cli_scene_errors(tmp_path):
+    from typer.testing import CliRunner
+
+    from flight_hud.cli import app
+
+    runner = CliRunner()
+    acmi = _acmi(tmp_path / "duel.acmi")
+    out = str(tmp_path / "f.png")
+    r = runner.invoke(app, ["scene", "frame", str(acmi), "--at", "50", "-o", out])
+    assert r.exit_code == 2 and "--at must be within" in r.output
+    r = runner.invoke(app, ["scene", "frame", str(acmi), "--at", "5", "-o", out, "--target", "7"])
+    assert r.exit_code == 2 and "no object" in r.output
+    r = runner.invoke(
+        app, ["scene", "frame", str(acmi), "--at", "5", "-o", out, "--background", "x"]
+    )
+    assert r.exit_code == 2 and "unknown background" in r.output

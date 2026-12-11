@@ -420,6 +420,8 @@ copy" for why not on the GPU).
 | `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
 | `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
+| `flight-hud scene frame ACMI --at T -o F.png [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E]` | S1 | one PNG of the 3D scene |
+| `flight-hud scene clip ACMI -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D]` | S1 | H.264 video of the 3D scene |
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.
@@ -481,6 +483,14 @@ needed, but no general abstraction layer is built up front.
   deliberate change with `FLIGHT_HUD_UPDATE_ANCHOR=1`. An anchor can be
   replaced by another, later one with footage.
 
-## 11. Later
+## 11. 3D replay scene
+
+A second kind of picture: one or more aircraft seen from an outside camera,
+read from Tacview ACMI files (`source/acmi.py`) and rendered on the GPU
+(`scene/`). It reuses channels, `FlightData`, the palettes of the preview
+background and the encoder, and needs the optional extra `flight-hud[scene]`.
+Its plan, parts and stages (S1 to S5) are in [SCENE.md](SCENE.md).
+
+## 12. Later
 
 - **Transparent layer.** The HUD alone, for a video editor.
