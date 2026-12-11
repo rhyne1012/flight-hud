@@ -1,0 +1,337 @@
+"""The scoring cone: the rule, its geometry and how it is drawn (synthetic duels only)."""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+import pytest
+
+from flight_hud.hud.projection import euler_to_dcm
+from flight_hud.scene.cone import (
+    LOOKS,
+    ConeGeometry,
+    has_won,
+    in_zone,
+    look_colors,
+    nose_axis,
+    scoring_level,
+    with_look,
+)
+from flight_hud.scene.frames import EARTH_RADIUS_M
+from flight_hud.source.acmi import load_acmi
+
+ALPHA = np.radians(10.0)
+
+
+def test_geometry_of_the_rule():
+    g = ConeGeometry()
+    assert (g.half_angle_deg, g.near_m, g.far_m, g.caps) == (10.0, 20.0, 40.0, "sphere")
+    # Spherical caps: the edge circles lie on spheres round the apex.
+    z, r = g.rim(40.0)
+    assert np.hypot(z, r) == pytest.approx(40.0)
+    assert np.degrees(np.arctan2(r, z)) == pytest.approx(10.0)
+    # Flat caps (the old add-on): discs at 20 and 40 m along the axis.
+    zf, rf = ConeGeometry(caps="flat").rim(20.0)
+    assert (zf, rf) == pytest.approx((20.0, 20.0 * np.tan(ALPHA)))
+    with pytest.raises(ValueError):
+        ConeGeometry(near_m=40.0, far_m=20.0)
+    with pytest.raises(ValueError):
+        ConeGeometry(caps="round")
+
+
+@pytest.mark.parametrize("roll", [0.0, 0.7, -2.5])
+def test_axis_is_the_nose_whatever_the_roll(roll):
+    pitch, yaw = np.radians(12.0), np.radians(250.0)
+    axis = nose_axis(euler_to_dcm(roll, pitch, yaw))
+    want = [np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), -np.sin(pitch)]
+    assert axis == pytest.approx(want)
+
+
+def _at(distance, off_deg, around_deg=30.0):
+    """A point at a distance from the apex (origin) and an angle off the axis (+x)."""
+    o, a = np.radians(off_deg), np.radians(around_deg)
+    return distance * np.array([np.cos(o), np.sin(o) * np.cos(a), np.sin(o) * np.sin(a)])
+
+
+@pytest.mark.parametrize(
+    ("distance", "off", "sphere", "flat"),
+    [
+        (30.0, 0.0, True, True),
+        (30.0, 9.9, True, True),
+        (30.0, 10.1, False, False),
+        (19.9, 0.0, False, False),
+        (20.0, 0.0, True, True),  # the limits are part of the zone
+        (40.0, 0.0, True, True),
+        (40.1, 0.0, False, False),
+        (30.0, 180.0, False, False),  # behind
+        (20.1, 9.5, True, False),  # inside the near sphere's bulge, short of the flat disc
+        (40.2, 9.5, False, True),  # beyond the far sphere, short of the flat disc
+    ],
+)
+def test_in_zone_cases(distance, off, sphere, flat):
+    apex, axis, p = np.zeros(3), np.array([1.0, 0.0, 0.0]), _at(distance, off)
+    assert bool(in_zone(apex, axis, p)) is sphere
+    assert bool(in_zone(apex, axis, p, ConeGeometry(caps="flat"))) is flat
+
+
+def test_the_angle_limit_is_strict():
+    """The referee's test is off < ang_max: just inside scores, just outside not."""
+    apex, axis = np.zeros(3), np.array([0.0, 0.0, 1.0])
+    for off, want in ((ALPHA - 1e-7, True), (ALPHA + 1e-7, False)):
+        p = 30.0 * np.array([np.sin(off), 0.0, np.cos(off)])
+        assert bool(in_zone(apex, axis, p)) is want
+
+
+def _referee(own_ned, theta, psi, target_ned):
+    """The duel referee's own test, written as it is: north, east and height,
+    the nose from pitch and heading only."""
+    r_n = target_ned[0] - own_ned[0]
+    r_e = target_ned[1] - own_ned[1]
+    r_d = -((-target_ned[2]) - (-own_ned[2]))  # heights in, down out
+    d = np.sqrt(r_n * r_n + r_e * r_e + r_d * r_d)
+    bx = np.cos(theta) * (np.cos(psi) * r_n + np.sin(psi) * r_e) - np.sin(theta) * r_d
+    off = np.arccos(np.clip(bx / max(d, 1e-6), -1.0, 1.0))
+    return bool(off < 0.17453292519943295 and 20.0 <= d <= 40.0)
+
+
+def test_in_zone_agrees_with_the_referee():
+    rng = np.random.default_rng(7)
+    agree = 0
+    scoring = 0
+    for _ in range(3000):
+        own = rng.uniform(-50, 50, 3)
+        roll, pitch, yaw = rng.uniform(-3, 3), rng.uniform(-1.2, 1.2), rng.uniform(-3.2, 3.2)
+        axis = nose_axis(euler_to_dcm(roll, pitch, yaw))
+        # Targets near the zone, so both answers are common.
+        target = own + axis * rng.uniform(10, 50) + rng.normal(0, 4, 3)
+        want = _referee(own, pitch, yaw, target)
+        agree += bool(in_zone(own, axis, target)) == want
+        scoring += want
+    assert agree == 3000
+    assert 300 < scoring < 2700
+
+
+def test_in_zone_many_at_once():
+    apex = np.zeros((3, 3))
+    axis = np.tile([1.0, 0.0, 0.0], (3, 1))
+    pts = np.array([_at(30, 0), _at(30, 20), _at(50, 0)])
+    assert in_zone(apex, axis, pts).tolist() == [True, False, False]
+
+
+# --- the state from the file's channels -------------------------------------
+
+
+def _deg(metres):
+    return np.degrees(metres / EARTH_RADIUS_M)
+
+
+def write_duel(path, ahead_m=30.0, duration=4.0, score_from=2.0, step=0.1):
+    """Two aircraft flying east at 60 m, B ``ahead_m`` in front of A. A's
+    Scoring property is 1 from ``score_from`` on, its ScoreTime adds up."""
+    lines = [
+        "FileType=text/acmi/tacview",
+        "FileVersion=2.2",
+        "0,ReferenceTime=2026-01-01T00:00:00Z",
+        "0,ReferenceLongitude=0",
+        "0,ReferenceLatitude=0",
+    ]
+    score_time = 0.0
+    for k, t in enumerate(np.arange(0.0, duration + step / 2, step)):
+        lines.append(f"#{t:.2f}")
+        east_a = 15.0 * t
+        scoring = int(t >= score_from - 1e-9)
+        score_time += step * scoring if k else 0.0
+        for oid, east, alt, s, st, color in (
+            ("101", east_a, 60.0, scoring, score_time, "Blue"),
+            ("102", east_a + ahead_m, 61.0, 0, 0.0, "Red"),
+        ):
+            row = f"{oid},T={_deg(east):.9f}|0|{alt:.2f}|0|0|90,Scoring={s},ScoreTime={st:.1f}"
+            if k == 0:
+                row += f",Type=Air+FixedWing,Color={color}"
+            lines.append(row)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_scoring_level_ramps_over_150_ms(tmp_path):
+    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
+    a = f.object("101").flight
+    assert scoring_level(a, 1.9) == 0.0
+    assert scoring_level(a, 2.2) == 1.0
+    assert 0.3 < scoring_level(a, 2.07) < 0.7
+    assert scoring_level(f.object("102").flight, 3.0) == 0.0
+
+
+def test_win_after_one_second(tmp_path):
+    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
+    a = f.object("101").flight
+    assert not has_won(a, 2.5)
+    assert has_won(a, 3.1)
+
+
+def test_look_colours_turn_green_while_scoring():
+    for name, look in LOOKS.items():
+        idle, _, gain0 = look_colors(look, "#2f7bd6", 0.0)
+        hit, line, gain1 = look_colors(look, "#2f7bd6", 1.0)
+        assert gain0 == 1.0 and gain1 >= gain0, name
+        assert hit[1] > hit[0] and hit[1] > hit[2], name  # green
+        assert line[1] > line[0] and line[1] > line[2], name
+        assert np.all((idle >= 0) & (idle <= 1)), name
+
+
+def test_unknown_look():
+    pytest.importorskip("pygfx")
+    from flight_hud.scene.cone import ScoringCone
+
+    with pytest.raises(ValueError, match="unknown cone look"):
+        ScoringCone("#ffffff", "neon")
+
+
+# --- drawn ---------------------------------------------------------------------
+
+
+def _scene(tmp_path, look=None, size=(640, 360), bearing=180.0, elevation=4.0, range_m=50.0):
+    pytest.importorskip("trimesh")
+    from flight_hud.scene.camera import Orbit
+    from flight_hud.scene.cone import attach_cones
+    from flight_hud.scene.model import placeholder_model
+    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+
+    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
+    colors = ("#2050ff", "#ff2020")
+    aircraft = [
+        Aircraft(o.flight, placeholder_model(2.0), color=colors[i], scale=4.0, trail_s=0)
+        for i, o in enumerate(f.objects.values())
+    ]
+    # Square to A's cone, which points east: the camera south of its middle.
+    cam = Orbit(target=0, range_m=range_m, bearing=bearing, elevation=elevation, fov=45.0)
+    r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=size, camera=cam, supersample=1.0)
+    cones = attach_cones(r, look) if look is not None else []
+    return r, cones
+
+
+def _project(r, world):
+    m = np.asarray(r.camera.camera_matrix, dtype=np.float64)
+    h = np.c_[world, np.ones(len(world))] @ m.T
+    ndc = h[:, :2] / h[:, 3:4]
+    w, hgt = r.size
+    return np.c_[(ndc[:, 0] + 1) / 2 * w, (1 - ndc[:, 1]) / 2 * hgt]
+
+
+def _cross2(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _hull(pts):
+    pts = sorted(map(tuple, pts))
+
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and _cross2(out[-2], out[-1], p) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+
+    lower, upper = half(pts), half(reversed(pts))
+    return np.array(lower[:-1] + upper[:-1])
+
+
+def _mask(poly, shape, grow_px):
+    """Pixels inside a convex polygon moved outwards (or inwards) by ``grow_px``."""
+    c = poly.mean(axis=0)
+    v = poly - c
+    poly = c + v * (1 + grow_px / np.linalg.norm(v, axis=1, keepdims=True))
+    ys, xs = np.mgrid[0 : shape[0], 0 : shape[1]] + 0.5
+    inside = np.ones(shape, bool)
+    for a, b in itertools.pairwise(np.vstack([poly, poly[:1]])):
+        inside &= (b[0] - a[0]) * (ys - a[1]) - (b[1] - a[1]) * (xs - a[0]) >= 0
+    return inside
+
+
+def _zone_outline(cone, n=48):
+    """World points on the zone's surface (side and caps)."""
+    g = cone.geometry
+    phi = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    pts = []
+    for dist in np.linspace(g.near_m, g.far_m, 9):
+        z, rad = g.rim(dist)
+        pts.append(np.stack([rad * np.cos(phi), rad * np.sin(phi), np.full(n, z)], -1))
+    m = np.asarray(cone.group.local.matrix, dtype=np.float64)
+    local = np.concatenate(pts)
+    return local @ m[:3, :3].T + m[:3, 3]
+
+
+def _red(img):
+    """Pixels of the red aircraft, also seen through a veil."""
+    r, g, b = (img[..., k].astype(int) for k in range(3))
+    return np.nonzero((r > 80) & (r - np.maximum(g, b) > 45))
+
+
+def test_cone_changes_pixels_inside_its_outline_only(gpu, tmp_path):
+    r, _ = _scene(tmp_path)
+    plain = r.render(1.0).astype(int)
+    from flight_hud.scene.cone import attach_cones
+
+    (cone, _) = attach_cones(r, with_look("veil", body=0.08, rings=()))
+    drawn = r.render(1.0).astype(int)
+    changed = np.abs(drawn[..., :3] - plain[..., :3]).max(axis=-1) > 2
+    hull = _hull(_project(r, _zone_outline(cone)))
+    shape = changed.shape
+    outside = ~_mask(hull, shape, 3.0)
+    inner = _mask(hull, shape, -4.0)
+    assert inner.sum() > 1500  # the zone is well in the frame
+    assert changed[outside].sum() == 0
+    assert changed[inner].mean() > 0.6
+
+
+def test_opponent_inside_stays_visible(gpu, tmp_path):
+    from flight_hud.scene.cone import attach_cones
+
+    r, _ = _scene(tmp_path)
+    t = 3.0  # A is scoring: B is in its zone and the zone is green
+    ys0, xs0 = _red(r.render(t))
+    assert len(xs0) > 40
+    for name in LOOKS:
+        r.updaters.clear()
+        cones = attach_cones(r, name)
+        assert cones[0]._level == 0.0
+        img = r.render(t)
+        assert cones[0]._level == 1.0
+        ys, xs = _red(img)
+        assert len(xs) > 0.7 * len(xs0), name
+        assert abs(xs.mean() - xs0.mean()) < 3 and abs(ys.mean() - ys0.mean()) < 3, name
+        for c in cones:
+            r.scene.remove(c.group)
+
+
+def test_looks_differ(gpu, tmp_path):
+    from flight_hud.scene.cone import attach_cones
+
+    r, _ = _scene(tmp_path)
+    images = {}
+    for name in LOOKS:
+        r.updaters.clear()
+        cones = attach_cones(r, name)
+        images[name] = r.render(1.0)[..., :3].astype(float)
+        for c in cones:
+            r.scene.remove(c.group)
+    for a, b in itertools.combinations(images, 2):
+        assert np.abs(images[a] - images[b]).mean() > 0.05, (a, b)
+
+
+def test_camera_inside_the_zone(gpu, tmp_path):
+    """From inside, the zone covers the whole frame (no near side to draw it)."""
+    from flight_hud.scene.camera import Orbit
+
+    r, _ = _scene(tmp_path, look=with_look("veil", body=0.08, rings=()))
+    plain_r, _ = _scene(tmp_path)
+    # A's cone points east from A: 26 m east and 1.4 m up is inside it, looking
+    # back at A (B is behind the camera).
+    for rr in (r, plain_r):
+        rr.camera_mode = Orbit(target=0, range_m=26.0, bearing=90.0, elevation=3.0, fov=45.0)
+    inside = r.render(1.0)[..., :3].astype(int)
+    plain = plain_r.render(1.0)[..., :3].astype(int)
+    changed = np.abs(inside - plain).max(axis=-1) > 2
+    assert changed.mean() > 0.9

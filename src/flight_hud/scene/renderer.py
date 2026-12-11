@@ -6,6 +6,7 @@ needed. ``SceneRenderer.render(t)`` returns the frame as an RGBA array.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -110,6 +111,10 @@ class SceneRenderer:
         self.origin = origin
         self.size = size
         self.camera_mode = camera or Orbit()
+        # Called with the flight time at the end of every update, once the
+        # aircraft and the camera are placed: extra scene objects (scoring
+        # cones) follow the frame here.
+        self.updaters: list[Callable[[float], None]] = []
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
         try:
             self._renderer = gfx.WgpuRenderer(self._canvas, pixel_scale=supersample)
@@ -183,6 +188,8 @@ class SceneRenderer:
         self.camera.local.position = tuple(eye_w)
         self.camera.look_at(tuple(ned_to_world(target)))
         self.environment.place(eye_w)
+        for update in self.updaters:
+            update(t)
 
     def render(self, t: float) -> np.ndarray:
         """The frame at flight time ``t`` (seconds), (H, W, 4) uint8 RGBA."""
