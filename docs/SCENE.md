@@ -81,7 +81,17 @@ src/flight_hud/
     clip.py              frame loop and encoder
     convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]
     config.py            the scene file: check, resolve against the ACMI [S2]
-    overlay.py           2D layer: labels, line of sight, title, clock [S3]
+    screen.py            aircraft on screen: projected points, size; coverage mask [S3]
+    overlay/             2D layer: labels, line of sight, title, clock [S3]
+      rules.py           the duel's scoring rule: off-nose angle, zone
+      measure.py         every quantity shown, measured once over the file
+      hold.py            digits held against flicker, at most 4 changes a second
+      state.py           readouts and scoring states as shown
+      placement.py       where labels and the readout go, planned over the file
+      look.py            sizes and colours of each studied variant
+      elements.py        drawing of each element through hud/draw.py
+      config.py          the scene file's [overlay] table
+      layer.py           Overlay: all of it over one rendered frame
 ```
 
 Technology: `pygfx` on `wgpu` (Vulkan), rendering to an offscreen canvas. On
@@ -151,6 +161,7 @@ trail_width = 3.0              # pixels
 [[aircraft]]                   # optional; objects not listed use the defaults
 object = "101"                 # ACMI id as in the file
 name = "A"                     # default: CallSign, Name or id
+role = "AI gen 3"              # overlay: text after the callsign (default: the file's Pilot)
 color = "#2f7bd6"              # or an ACMI colour name; default: the object's Color
 # show = false                 # leave the object out
 
@@ -235,12 +246,14 @@ radius; 0 = hard edge). Library shadow maps were not used: the ground is
 unlit, and one shadow camera would have to cover metres of aircraft in a
 scene kilometres wide.
 
-### S3: 2D layer
+### S3: 2D layer (built)
 
-Labels pinned to aircraft (speed, altitude, load factor, range, user
-channels), the line of sight with range and angle, title bar, clock. Label
-placement that avoids the aircraft and other labels. Scoring cone in 3D.
-The look is agreed with the user before it is built.
+The 2D information layer over the rendered frame, from the look the owner
+chose among three studied directions (mock-ups in the working files):
+direction B, "ATC data block", with the title of direction C. Details in
+"Overlay" below. Not built yet: the scoring cone in 3D (a separate branch,
+`scene/cone.py`; the rule functions of `overlay/rules.py` are kept small to
+merge with it), user channels in labels.
 
 ### S4: picture in picture
 
@@ -306,6 +319,116 @@ the user on 2026-12-11; not yet placed in a stage). It needs three things:
   driven by which channel, with sign and gain.
 
 Until then a model is one rigid body.
+
+## Overlay
+
+Drawn when the scene file has an `[overlay]` table (`--no-overlay` leaves it
+out); `flight-hud scene overlay` lists every option with its help. All
+sizes are pixels of a frame 1080 lines high and scale with the frame.
+
+```toml
+[overlay]
+units = "aviation"             # aviation: KT, FT; metric: KM/H, M
+range_unit = "m"               # range on the line of sight: m or ft
+# pair = ["101", "102"]        # the duel's two aircraft (default: the first two shown)
+digit_rate = 4.0               # digits change at most this often a second
+
+[overlay.title]
+text = "AI gen 3 vs BEM pilot v3"   # any language; Chinese uses the bundled Noto Sans TC
+subtitle = "Seed 16 · extra start 321 · HITL"
+style = "shadow"               # shadow (chosen) | plate | outline
+
+[overlay.clock]
+style = "shadow"               # flight time mm:ss.s, top right, level with the title
+
+[overlay.label]
+style = "block"                # block (chosen) | outline | chip
+rows = ["speed", "height", "g", "off_angle"]   # two to a row
+role = "pilot"                 # after the callsign: pilot | name | none
+score = true                   # AIM: own time on target, rule to the winning time
+hit = true                     # HIT: time against this aircraft (the opponent's AIM)
+leaders = [70, 110, 150]       # leader lengths placement may use
+
+[overlay.line_of_sight]
+style = "plate"                # range R and closure VC on the line between the two
+
+[overlay.designator]
+show = true                    # square round the aircraft being scored on
+
+[overlay.trail]
+style = "dots"                 # dots (chosen) | line | ribbon | 3d | none
+
+[overlay.scoring]              # the referee's rule; the file's user.Scoring and
+half_angle = 10.0              # user.ScoreTime are used when both aircraft have them
+min_range = 20.0               # (source = "auto"), else computed from this rule
+max_range = 40.0
+win_time = 1.0
+
+[overlay.placement]
+dwell = 0.5                    # a label stays at least this long in a place
+ease = 0.3                     # and eases (at least this long) to a new one
+safe_area = 0.05               # margin kept free at each edge, share of the frame
+```
+
+**Data block.** Callsign and role; speed and height, load factor and
+off-nose angle ("ATA": antenna train angle, 0 = dead ahead); then a state
+row only while there is something to show. AIM is the aircraft's own time
+on target with a rule to the winning time; it turns green while scoring and
+gets a white box on a win. HIT is the time accumulated *against* it (the
+opponent's time on target), smaller, beside AIM on the same line: amber
+while it grows, white once it stops. "HIT" was chosen over "TGT" because a
+reader takes it as something received (hits taken), while "TGT" reads as the
+aircraft's own target. The identity bar on the leader side keeps the
+aircraft's colour; it turns green while it scores, amber while it is scored
+on, and splits (green over amber) when both happen at once; the row text
+repeats the state, so colour is not the only cue. Each readout has a fixed
+width (its widest value in the file), so blocks keep their size.
+
+**Digits.** Values are rounded to their step (1 kt, 5 ft, 0.1 G, 1 deg, 1
+m), changed at most 4 times a second on ticks fixed to the file's clock, each
+tick reading the value half a tick ahead; a value only moves when it is 0.6
+step away from what is shown, and in steps twice as coarse while it moves
+faster than 4 steps a second. Time on target counts in tenths, rounded down.
+Load factor is measured from the track (local quadratic fit over 0.8 s) and
+shown as `--` within 0.4 s of the ends of the data and across gaps.
+
+**Placement.** Planned offline over the whole file (not only the clip), so a
+frame depends on its time alone and `scene frame --at T` is the clip's frame
+at T. Every 0.1 s each label has 30 candidate places (10 directions round
+its aircraft times 3 leader lengths); each is scored for covering an
+aircraft, the line of sight, the other label, the readout, the title and
+clock, the safe area, the last 2 s of trail, and for taste (behind the
+motion, away from the opponent). A Viterbi pass picks the cheapest sequence;
+moving costs extra, more for a longer turn and for whatever the label would
+sweep over on its way. Stays shorter than 0.5 s plus the move out of them
+are merged into a neighbour. A move eases (smootherstep) over 0.3 s, up to
+1.2 s for a long turn or a change of side, ending when the new place becomes
+the better one; labels orbit round their aircraft rather than cut across
+it. The readout is planned the same way along the line of sight. Two
+rounds let labels and readout see each other's eased positions. A camera cut
+(a shot without blend) lets everything move at once. A label passing from
+one side of the line of sight to the other has to cross it; it does so only
+while moving.
+
+**Trails.** The 2D trails (dots once a second, line, ribbon) are drawn on a
+layer under the aircraft: the renderer's coverage pass (the aircraft meshes
+alone, rendered with the same camera) cuts them where an aircraft covers
+them, and plates cut them too. Style `3d` keeps the renderer's ribbon trail
+instead; the others switch it off.
+
+**From the renderer.** `SceneRenderer.projector` gives each aircraft's
+screen position, depth, projected outline points and the projected radius of
+its model (the designator's size); `SceneRenderer.coverage()` returns the
+coverage of the last frame. Measured on an RTX 3090 at 1920x1080 on the
+12.9 s duel: planning about 6 s once per run, coverage pass 5 to 13 ms and
+overlay drawing 17 to 40 ms a frame (more with long trails over much of
+the frame).
+
+**Fonts.** B612 (labels), Barlow Semi Condensed Medium (title and clock of
+the shadow style) and a subset of Noto Sans TC Medium (the Big5 common
+characters, for Chinese titles; 1.9 MB, made by
+`scripts/subset_cjk_font.py`), all under the SIL Open Font License, in
+`hud/fonts/`.
 
 ## 5. Rules carried over
 
