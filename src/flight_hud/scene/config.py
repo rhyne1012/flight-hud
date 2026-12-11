@@ -1,0 +1,748 @@
+"""The scene file: one TOML file that says what a 3D scene shows and how.
+
+The annotated example is in docs/SCENE.md ("Scene file"). Loading has three
+steps, so that a mistake is reported early and names the key to change:
+
+1. ``read_scene_data`` reads the TOML into a dict and ``apply_overrides``
+   puts the command-line options over it (the command line wins).
+2. ``parse_scene`` checks every key and value on its own (``SceneConfig``).
+3. ``resolve`` checks the scene against its ACMI file (objects, models,
+   times) and returns a ``Scene``, which can print a summary and build the
+   renderer.
+
+Steps 1 to 3 need no GPU; ``Scene.load_models`` needs ``trimesh`` and
+``Scene.renderer`` a GPU.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+import tomllib
+import types
+import typing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from flight_hud.hud.background import PALETTES
+from flight_hud.scene.camera import CAMERAS, CameraMode, Director, Orbit, Shot
+
+if typing.TYPE_CHECKING:
+    from flight_hud.scene.model import Model
+    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_hud.source.acmi import AcmiFile, AcmiObject
+
+# ACMI colour names as the scene draws them.
+SCENE_COLORS = {
+    "blue": "#2f7bd6", "red": "#e0483a", "green": "#3fa557", "orange": "#ee8a2b",
+    "violet": "#8e5bd0", "cyan": "#2bb6c8", "grey": "#c9d0d8",
+}  # fmt: skip
+PLACEHOLDER = "placeholder"  # the model of aircraft that name none
+COMMAND_LINE_MODEL = "command-line"  # the model given with --model
+PLACEHOLDER_SPAN_M = 2.0
+
+Axis = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
+_HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+class SceneError(ValueError):
+    """A scene file, or the command-line options over it, cannot be used; the
+    message names each key and what to change."""
+
+
+def parse_size(text: str) -> tuple[int, int]:
+    try:
+        w, h = (int(x) for x in str(text).lower().split("x"))
+    except ValueError:
+        raise ValueError(f"size must look like 1920x1080, got {text!r}") from None
+    if not (16 <= w <= 8192 and 16 <= h <= 8192):
+        raise ValueError(f"size {w}x{h} is out of range (16 to 8192 pixels each way)")
+    return w, h
+
+
+def _check_color(v: str | None) -> str | None:
+    if v is None or _HEX_COLOR.match(v):
+        return v
+    if v.lower() in SCENE_COLORS:
+        return SCENE_COLORS[v.lower()]
+    raise ValueError(f'colour must be "#rrggbb" or one of {", ".join(SCENE_COLORS)}, got {v!r}')
+
+
+def _id_text(v):
+    """ACMI ids may be written as TOML numbers: 101 -> "101"."""
+    return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
+
+
+class _Table(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class OutputConfig(_Table):
+    """[output]: the frames that are made."""
+
+    size: str = "1920x1080"  # frame size WIDTHxHEIGHT, pixels
+    fps: float = Field(30.0, ge=1, le=240)  # frames per second of the video
+    speed: float = Field(1.0, gt=0, le=1000)  # flight seconds per video second
+    start: float = Field(0.0, ge=0, alias="from")  # clip start, s of flight from the file start
+    end: float | None = Field(None, gt=0, alias="to")  # clip end, s (default: the file end)
+
+    @field_validator("size")
+    @classmethod
+    def _size(cls, v: str) -> str:
+        parse_size(v)
+        return v
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.end is not None and self.end <= self.start:
+            raise ValueError(f"to ({self.end:g}) must be later than from ({self.start:g})")
+        return self
+
+    @property
+    def frame_size(self) -> tuple[int, int]:
+        return parse_size(self.size)
+
+
+class EnvironmentConfig(_Table):
+    """[environment]: sky and ground."""
+
+    palette: str = "clear"  # sky and ground colours (the HUD background palettes)
+    ground: float | None = None  # ground level, metres above sea level (default: the file's 0)
+
+    @field_validator("palette")
+    @classmethod
+    def _palette(cls, v: str) -> str:
+        if v not in PALETTES:
+            raise ValueError(f"unknown palette {v!r}; choose from {', '.join(PALETTES)}")
+        return v
+
+
+class ModelConfig(_Table):
+    """[models.NAME]: a mesh file, or the built-in placeholder when ``file`` is left out."""
+
+    file: str | None = None  # mesh (GLB, glTF, OBJ, STL, PLY) relative to this file; none: built-in
+    nose: Axis = "+x"  # model axis that points to the nose (with file)
+    up: Axis = "+z"  # model axis that points to the top of the aircraft (with file)
+    unit: float = Field(1.0, gt=0)  # length of one file unit in metres, e.g. 0.001 (with file)
+    origin: tuple[float, float, float] | None = None  # model point at the aircraft position, metres
+    scale: float = Field(1.0, ge=0.01, le=1000)  # display scale: drawn this many times life size
+    span: float | None = Field(None, gt=0)  # wing span of the placeholder, metres (default 2)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.file is None:
+            given = [k for k in ("nose", "up", "unit") if k in self.model_fields_set]
+            if given:
+                raise ValueError(
+                    f"{', '.join(given)} describe a model file; this model has no file (it is "
+                    'the built-in placeholder): add file = "..." or remove them'
+                )
+        else:
+            if self.span is not None:
+                raise ValueError(
+                    "span sets the size of the built-in placeholder; a model file has its own "
+                    "size: remove span (use unit for the file's length unit, scale to enlarge)"
+                )
+            if self.nose[1] == self.up[1]:
+                raise ValueError(f"nose {self.nose!r} and up {self.up!r} must be different axes")
+        return self
+
+
+class AircraftDefaults(_Table):
+    """[aircraft_defaults]: applies to every object unless its [[aircraft]] entry says otherwise."""
+
+    model: str = PLACEHOLDER  # name of a [models.NAME] table
+    color: str | None = None  # "#rrggbb" or an ACMI colour name (default: the object's Color)
+    trail: float = Field(10.0, ge=0)  # trail length, seconds of flight (0: none)
+    trail_width: float = Field(3.0, gt=0, le=50)  # trail width, pixels
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v):
+        return _check_color(v)
+
+
+class AircraftEntry(_Table):
+    """[[aircraft]]: one object of the ACMI file; objects not listed use the defaults."""
+
+    object: str  # ACMI id as written in the file, e.g. "101"
+    name: str | None = None  # label (default: the file's CallSign, Name or id)
+    show: bool = True  # false: leave this object out
+    model: str | None = None  # name of a [models.NAME] table (default: aircraft_defaults)
+    color: str | None = None  # "#rrggbb" or an ACMI colour name (default: aircraft_defaults)
+    trail: float | None = Field(None, ge=0)  # trail length, seconds (default: aircraft_defaults)
+    trail_width: float | None = Field(None, gt=0, le=50)  # trail width, pixels
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v):
+        return _check_color(v)
+
+    @field_validator("object", mode="before")
+    @classmethod
+    def _object(cls, v):
+        return _id_text(v)
+
+
+class ShotConfig(BaseModel):
+    """[[shot]]: a camera from ``from`` until the next shot's ``from``; the
+    camera mode's own options go in the same table."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    start: float = Field(0.0, ge=0, alias="from")  # shot start, s of flight from the file start
+    camera: str = "orbit"  # camera mode: `flight-hud scene cameras` lists them with their options
+    blend: float = Field(0.0, ge=0)  # seconds of smooth change from the previous shot (0: cut)
+
+    _mode: CameraMode = PrivateAttr()
+
+    @field_validator("camera")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        if v not in CAMERAS:
+            hint = _did_you_mean(v, CAMERAS)
+            raise ValueError(
+                f"unknown camera {v!r}{hint}; choose from {', '.join(sorted(CAMERAS))}"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _options(self):
+        cls = CAMERAS[self.camera]
+        try:
+            self._mode = cls.model_validate(self.model_extra or {})
+        except ValidationError as err:
+            allowed = ["from", "camera", "blend", *_keys(cls)]
+            lines = [_explain_error(e, allowed) for e in err.errors()]
+            raise ValueError(f"camera {self.camera!r}: " + "; ".join(lines)) from None
+        return self
+
+    @property
+    def mode(self) -> CameraMode:
+        return self._mode
+
+
+class SceneConfig(_Table):
+    """The whole scene file."""
+
+    input: str | None = None  # ACMI file, relative to the scene file
+    output: OutputConfig = Field(default_factory=OutputConfig)  # [output]
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)  # [environment]
+    models: dict[str, ModelConfig] = Field(default_factory=dict)  # [models.NAME]
+    aircraft_defaults: AircraftDefaults = Field(default_factory=AircraftDefaults)  # the table
+    aircraft: list[AircraftEntry] = Field(default_factory=list)  # [[aircraft]]
+    shot: list[ShotConfig] = Field(default_factory=list)  # [[shot]] (none: one orbit shot)
+
+    @model_validator(mode="after")
+    def _references(self):
+        problems = []
+        models = {PLACEHOLDER, *self.models}
+        uses = [("aircraft_defaults.model", self.aircraft_defaults.model)] + [
+            (f"aircraft[{i}].model", a.model) for i, a in enumerate(self.aircraft) if a.model
+        ]
+        for key, name in uses:
+            if name not in models:
+                hint = _did_you_mean(name, models)
+                problems.append(
+                    f"{key}: no [models.{name}] table{hint}; models: {', '.join(sorted(models))}"
+                )
+        seen: dict[str, int] = {}
+        for i, a in enumerate(self.aircraft):
+            if a.object in seen:
+                problems.append(
+                    f"aircraft[{i}].object: {a.object!r} is already aircraft[{seen[a.object]}]"
+                )
+            seen.setdefault(a.object, i)
+        starts = [s.start for s in self.shot]
+        for i in range(1, len(starts)):
+            if starts[i] <= starts[i - 1]:
+                problems.append(
+                    f"shot[{i}].from: {starts[i]} must be later than shot[{i - 1}].from "
+                    f"({starts[i - 1]}); shots are listed in time order"
+                )
+        if self.shot and self.shot[0].blend > 0:
+            problems.append("shot[0].blend: the first shot has nothing to blend from; remove it")
+        if problems:
+            raise ValueError("\n".join(problems))
+        return self
+
+    def model_config_for(self, name: str) -> ModelConfig:
+        return self.models.get(name) or ModelConfig()
+
+
+# --- errors --------------------------------------------------------------------
+
+
+def _did_you_mean(word: str, choices) -> str:
+    close = difflib.get_close_matches(str(word), [str(c) for c in choices], n=1, cutoff=0.6)
+    return f" (did you mean {close[0]!r}?)" if close else ""
+
+
+def _keys(cls: type[BaseModel]) -> list[str]:
+    return [f.alias or name for name, f in cls.model_fields.items()]
+
+
+def _path(loc) -> str:
+    out = ""
+    for p in loc:
+        out += f"[{p}]" if isinstance(p, int) else (f".{p}" if out else str(p))
+    return out
+
+
+def _explain_error(e: dict, allowed: list[str] | None) -> str:
+    """One pydantic error as 'key: what to change'."""
+    path = _path(e["loc"])
+    kind = e["type"]
+    if kind == "extra_forbidden":
+        name = str(e["loc"][-1])
+        msg = f"unknown key{_did_you_mean(name, allowed or [])}"
+        if allowed:
+            msg += f"; allowed here: {', '.join(allowed)}"
+    elif kind == "missing":
+        msg = "required, but missing"
+    else:
+        msg = e["msg"].removeprefix("Value error, ")
+        given = e.get("input")
+        if not isinstance(given, dict | list) and kind != "value_error":
+            msg += f" (got {given!r})"
+    return f"{path}: {msg}" if path else msg
+
+
+def _model_at(loc) -> type[BaseModel] | None:
+    """The model class whose keys are allowed at ``loc`` in a scene file."""
+    cls: Any = SceneConfig
+    for part in loc:
+        if isinstance(part, int):
+            continue
+        if isinstance(cls, tuple):  # inside a dict: the part is the key
+            cls = cls[1]
+            continue
+        if not (isinstance(cls, type) and issubclass(cls, BaseModel)):
+            return None
+        found = next((f for n, f in cls.model_fields.items() if part in (n, f.alias)), None)
+        if found is None:
+            return None
+        cls = _inner(found.annotation)
+    return cls if isinstance(cls, type) and issubclass(cls, BaseModel) else None
+
+
+def _inner(annotation):
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+    if origin in (list, tuple):
+        return _inner(args[0])
+    if origin is dict:
+        return ("dict", _inner(args[1]))
+    if origin in (typing.Union, types.UnionType):
+        for a in args:
+            if a is not type(None):
+                return _inner(a)
+    return annotation
+
+
+def _explain(where: str, err: ValidationError) -> str:
+    lines = [f"{where}: invalid scene"]
+    for e in err.errors():
+        if e["type"] == "value_error" and "\n" in e["msg"]:
+            lines += [f"  {m}" for m in e["msg"].removeprefix("Value error, ").splitlines()]
+            continue
+        parent = _model_at(e["loc"][:-1]) if e["type"] == "extra_forbidden" else None
+        lines.append("  " + _explain_error(e, _keys(parent) if parent else None))
+    return "\n".join(lines)
+
+
+# --- loading -------------------------------------------------------------------
+
+
+def read_scene_data(path: str | Path | None) -> dict[str, Any]:
+    """The scene file as a dict (empty without a file). Relative paths in it
+    are made absolute here, so the file's place stops mattering."""
+    if path is None:
+        return {}
+    path = Path(path)
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        raise SceneError(f"scene file not found: {path}") from None
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise SceneError(f"{path}: not valid TOML: {e}") from None
+    base = path.resolve().parent
+    if isinstance(data.get("input"), str):
+        data["input"] = str(base / data["input"])
+    for m in (data.get("models") or {}).values():
+        if isinstance(m, dict) and isinstance(m.get("file"), str):
+            m["file"] = str(base / m["file"])
+    return data
+
+
+@dataclass
+class Overrides:
+    """Command-line options over the scene file; None = not given."""
+
+    input: Path | None = None
+    size: str | None = None
+    fps: float | None = None
+    speed: float | None = None
+    start: float | None = None
+    end: float | None = None
+    palette: str | None = None
+    ground: float | None = None
+    model: Path | None = None
+    nose: str | None = None
+    up: str | None = None
+    span: float | None = None
+    scale: float | None = None
+    trail: float | None = None
+    camera: str | None = None
+    # Camera options by their scene-file key: target, range, bearing, ...
+    shot: dict[str, Any] = field(default_factory=dict)
+
+
+def apply_overrides(data: dict[str, Any], o: Overrides) -> dict[str, Any]:
+    """Put the command-line options over the scene file's data (a new dict).
+
+    - The ACMI file, [output] and [environment] keys: replaced.
+    - --model (with --nose, --up): every aircraft uses that mesh.
+    - --scale: the display scale of every model; --span: the span of every
+      placeholder model.
+    - --trail: every aircraft's trail.
+    - --camera: the file's shots are replaced by one shot of that mode.
+    - Camera options (--target, --range, --bearing, --elevation, --fov,
+      --turn-rate): set in every shot whose camera mode has that option.
+    """
+    import copy
+
+    d = copy.deepcopy(data)
+    if o.input is not None:
+        d["input"] = str(Path(o.input).resolve())
+    out = d.setdefault("output", {})
+    for key, v in (("size", o.size), ("fps", o.fps), ("speed", o.speed), ("from", o.start),
+                   ("to", o.end)):  # fmt: skip
+        if v is not None:
+            out[key] = v
+    env = d.setdefault("environment", {})
+    if o.palette is not None:
+        env["palette"] = o.palette
+    if o.ground is not None:
+        env["ground"] = o.ground
+    models = d.setdefault("models", {})
+    if not isinstance(models, dict):
+        return d  # reported when the data is checked
+    models.setdefault(PLACEHOLDER, {})
+    if o.model is not None:
+        entry = {"file": str(Path(o.model).resolve())}
+        entry.update({k: v for k, v in (("nose", o.nose), ("up", o.up)) if v is not None})
+        models[COMMAND_LINE_MODEL] = entry
+        d.setdefault("aircraft_defaults", {})["model"] = COMMAND_LINE_MODEL
+        for a in d.get("aircraft") or []:
+            if isinstance(a, dict):
+                a.pop("model", None)
+    elif o.nose is not None or o.up is not None:
+        raise SceneError(
+            "--nose and --up describe the --model file: give --model too, or set nose and up "
+            "in the scene file's [models.NAME] table"
+        )
+    for m in models.values():
+        if not isinstance(m, dict):
+            continue
+        if o.scale is not None:
+            m["scale"] = o.scale
+        if o.span is not None and "file" not in m:
+            m["span"] = o.span
+    if o.trail is not None:
+        d.setdefault("aircraft_defaults", {})["trail"] = o.trail
+        for a in d.get("aircraft") or []:
+            if isinstance(a, dict):
+                a.pop("trail", None)
+    if o.camera is not None:
+        d["shot"] = [{"camera": o.camera}]
+    if o.shot:
+        shots = d.get("shot") or [{"camera": "orbit"}]
+        d["shot"] = shots
+        for key, v in o.shot.items():
+            used = False
+            for s in shots:
+                cls = CAMERAS.get(s.get("camera", "orbit")) if isinstance(s, dict) else None
+                if cls is not None and key in _keys(cls):
+                    s[key] = v
+                    used = True
+            if not used:
+                modes = ", ".join(sorted({str(s.get("camera", "orbit")) for s in shots}))
+                have = sorted(n for n, c in CAMERAS.items() if key in _keys(c))
+                raise SceneError(
+                    f"--{key.replace('_', '-')}: no shot's camera has the option {key} "
+                    f"(the shots use {modes}; cameras that have it: {', '.join(have)})"
+                )
+    return d
+
+
+def parse_scene(data: dict[str, Any], where: str = "scene") -> SceneConfig:
+    try:
+        return SceneConfig.model_validate(data)
+    except ValidationError as e:
+        raise SceneError(_explain(where, e)) from None
+
+
+# --- the scene checked against its file ------------------------------------------
+
+
+@dataclass(frozen=True)
+class AircraftPlan:
+    object: AcmiObject
+    name: str
+    color: str
+    model: str
+    trail: float
+    trail_width: float
+
+    @property
+    def key(self) -> str:
+        return self.object.id_text
+
+
+@dataclass
+class Scene:
+    """A scene file checked against its ACMI file: what will be rendered."""
+
+    config: SceneConfig
+    file: AcmiFile
+    origin: tuple[float, float, float]  # lat, lon (deg), ground (m AMSL)
+    aircraft: list[AircraftPlan]
+    hidden: list[AcmiObject]
+    shots: list[Shot]
+    start: float
+    end: float
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.config.output.frame_size
+
+    @property
+    def fps(self) -> float:
+        return self.config.output.fps
+
+    @property
+    def speed(self) -> float:
+        return self.config.output.speed
+
+    @property
+    def palette(self) -> str:
+        return self.config.environment.palette
+
+    @property
+    def frames(self) -> int:
+        return max(1, round((self.end - self.start) / self.speed * self.fps))
+
+    def director(self) -> Director:
+        return Director(self.shots)
+
+    def shot_end(self, i: int) -> float:
+        return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
+
+    def load_models(self) -> dict[str, Model]:
+        """The models the shown aircraft use, loaded (needs trimesh)."""
+        from flight_hud.scene.model import load_model, placeholder_model
+
+        out = {}
+        for name in sorted({a.model for a in self.aircraft}):
+            m = self.config.model_config_for(name)
+            try:
+                if m.file is None:
+                    out[name] = placeholder_model(m.span or PLACEHOLDER_SPAN_M, m.origin)
+                else:
+                    out[name] = load_model(m.file, m.nose, m.up, m.unit, m.origin)
+            except Exception as e:  # trimesh raises many kinds
+                raise SceneError(f"models.{name}.file: cannot load {m.file}: {e}") from None
+        return out
+
+    def build_aircraft(self, models: dict[str, Model] | None = None) -> list[Aircraft]:
+        from flight_hud.scene.renderer import Aircraft
+
+        models = models or self.load_models()
+        return [
+            Aircraft(
+                a.object.flight, models[a.model], name=a.name, color=a.color,
+                scale=self.config.model_config_for(a.model).scale, trail_s=a.trail,
+                trail_width=a.trail_width, key=a.key,
+            )
+            for a in self.aircraft
+        ]  # fmt: skip
+
+    def renderer(self, supersample: float = 2.0) -> SceneRenderer:
+        from flight_hud.scene.renderer import SceneRenderer
+
+        return SceneRenderer(
+            self.build_aircraft(), self.origin, self.size, self.palette, self.director(),
+            supersample=supersample,
+        )  # fmt: skip
+
+    def describe_shot(self, i: int) -> str:
+        shot = self.shots[i]
+        mode = shot.camera
+        opts = mode.model_dump(by_alias=True, include=mode.model_fields_set)
+        text = ", ".join(f"{k} {_value(v)}" for k, v in opts.items()) or "defaults"
+        blend = f", blend {shot.blend:g} s" if shot.blend > 0 else ""
+        return (
+            f"{i + 1}  {shot.start:6.2f} - {self.shot_end(i):6.2f} s  {mode.name:<6} {text}{blend}"
+        )
+
+    def summary(self) -> str:
+        """What will be rendered, for an agent to check before rendering."""
+        from flight_hud.scene.frames import geodetic_to_ned
+
+        f = self.file
+        w, h = self.size
+        lines = [
+            f"input     {f.path}: {f.duration:.2f} s, {len(f.objects)} objects",
+            f"origin    lat {self.origin[0]:.6f}, lon {self.origin[1]:.6f}, "
+            f"ground {self.origin[2]:.1f} m above sea level",
+            f"output    {w}x{h}, {self.fps:g} fps, speed {self.speed:g}: flight "
+            f"{self.start:.2f} to {self.end:.2f} s -> {self.frames} frames, "
+            f"{self.frames / self.fps:.1f} s of video",
+            f"palette   {self.palette}",
+            "aircraft  (id, name, colour, model, trail; first position north/east/height, m)",
+        ]
+        for a in self.aircraft:
+            m = self.config.model_config_for(a.model)
+            what = (
+                Path(m.file).name if m.file else f"placeholder {m.span or PLACEHOLDER_SPAN_M:g} m"
+            )
+            fl = a.object.flight
+            t0 = float(fl["lat"].t[0])
+            s = fl.sample_many(np.array([t0]), ("lat", "lon", "alt.amsl"))
+            ned = geodetic_to_ned(s["lat"], s["lon"], s["alt.amsl"], self.origin)[0]
+            lines.append(
+                f"  {a.key:<6} {a.name:<12} {a.color}  {a.model} ({what}, scale {m.scale:g})  "
+                f"trail {a.trail:g} s  at {t0:.1f} s: {ned[0]:.0f} / {ned[1]:.0f} / "
+                f"{-ned[2]:.0f}"
+            )
+        if self.hidden:
+            lines.append("  hidden: " + ", ".join(f"{o.id_text} ({o.label})" for o in self.hidden))
+        lines.append("shots     (number, from - to, camera, options set in the file)")
+        lines += [f"  {self.describe_shot(i)}" for i in range(len(self.shots))]
+        return "\n".join(lines)
+
+
+def _value(v) -> str:
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, list | tuple):
+        return ",".join(_value(x) for x in v)
+    return str(v)
+
+
+def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
+    """Check the scene against its ACMI file (read from ``config.input``
+    unless given) and work out what will be rendered."""
+    from flight_hud.source.acmi import load_acmi
+
+    if file is None:
+        if config.input is None:
+            raise SceneError(
+                'no ACMI file: give it on the command line, or set input = "FILE.acmi" '
+                "in the scene file"
+            )
+        file = load_acmi(config.input)
+    problems: list[str] = []
+    dur = file.duration
+    flying = [o for o in file.objects.values() if o.flight.has("lat")]
+    entries: dict[int, tuple[int, AircraftEntry]] = {}
+    for i, e in enumerate(config.aircraft):
+        try:
+            o = file.object(e.object)
+        except KeyError as err:
+            problems.append(f"aircraft[{i}].object: {err.args[0]}")
+            continue
+        if not o.flight.has("lat"):
+            problems.append(f"aircraft[{i}].object: {e.object!r} has no position in {file.path}")
+        entries[o.id] = (i, e)
+    d = config.aircraft_defaults
+    shown, hidden = [], []
+    for o in flying:
+        e = entries.get(o.id, (None, None))[1]
+        if e is not None and not e.show:
+            hidden.append(o)
+            continue
+        color = (e and e.color) or d.color
+        if color is None:
+            color = SCENE_COLORS.get((o.color or "").lower(), SCENE_COLORS["grey"])
+        shown.append(
+            AircraftPlan(
+                o,
+                (e and e.name) or o.label,
+                color,
+                (e and e.model) or d.model,
+                d.trail if e is None or e.trail is None else e.trail,
+                d.trail_width if e is None or e.trail_width is None else e.trail_width,
+            )
+        )
+    if not shown:
+        problems.append(
+            f"no aircraft to show: {file.path} has no object with a position"
+            if not flying
+            else "no aircraft to show: every object has show = false"
+        )
+    for name in sorted({a.model for a in shown}):
+        m = config.model_config_for(name)
+        if m.file is not None and not Path(m.file).is_file():
+            problems.append(f"models.{name}.file: file not found: {m.file}")
+    out = config.output
+    start, end = out.start, dur if out.end is None else out.end
+    if not start < dur:
+        problems.append(f"output.from: {start:g} s is not before the end of the file ({dur:.2f} s)")
+    if end > dur + 1e-9:
+        problems.append(f"output.to: {end:g} s is after the end of the file ({dur:.2f} s)")
+    shown_keys = [a.key for a in shown]
+    hidden_keys = {o.id_text for o in hidden}
+    shots = [Shot(s.start, s.mode, s.blend) for s in config.shot] or [Shot(0.0, Orbit())]
+    for i, s in enumerate(shots):
+        if s.start >= dur:
+            problems.append(
+                f"shot[{i}].from: {s.start:g} s is not before the end of the file ({dur:.2f} s)"
+            )
+        length = (shots[i + 1].start if i + 1 < len(shots) else dur) - s.start
+        if s.blend > length + 1e-9:
+            problems.append(
+                f"shot[{i}].blend: {s.blend:g} s is longer than the shot ({length:.2f} s); "
+                "make it shorter or the shot longer"
+            )
+        for key in s.camera.aircraft_keys():
+            if key in shown_keys:
+                continue
+            if key in hidden_keys:
+                problems.append(f"shot[{i}] ({s.camera.name}): aircraft {key!r} has show = false")
+            else:
+                hint = _did_you_mean(key, shown_keys)
+                problems.append(
+                    f"shot[{i}] ({s.camera.name}): no aircraft {key!r}{hint}; "
+                    f"aircraft: {', '.join(shown_keys)}"
+                )
+    if problems:
+        raise SceneError("scene does not fit its file " + str(file.path) + ":\n  "
+                         + "\n  ".join(problems))  # fmt: skip
+    origin = file.origin()
+    ground = origin.alt if config.environment.ground is None else config.environment.ground
+    return Scene(config, file, (origin.lat, origin.lon, ground), shown, hidden, shots, start, end)
+
+
+def load_scene(
+    path: str | Path | None, overrides: Overrides | None = None, file: AcmiFile | None = None
+) -> Scene:
+    """Read, check and resolve a scene file with command-line options over it."""
+    data = apply_overrides(read_scene_data(path), overrides or Overrides())
+    config = parse_scene(data, str(path) if path else "command line")
+    return resolve(config, file)

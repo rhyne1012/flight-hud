@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from flight_hud.hud.background import Palette
-from flight_hud.scene.camera import Orbit
+from flight_hud.scene.camera import CameraMode, Director, Orbit, Subject, Tracks, View
 from flight_hud.scene.environment import Environment
 from flight_hud.scene.frames import (
     geodetic_to_ned,
@@ -37,6 +37,7 @@ class Aircraft:
     flight: FlightData
     model: Model
     name: str = ""
+    key: str = ""  # how cameras name it: the ACMI id (default: its place in the list)
     color: str = "#2f7bd6"
     scale: float = 1.0
     trail_s: float = 10.0
@@ -52,6 +53,16 @@ class Aircraft:
         level = ~np.isfinite(q).all(axis=1)
         q = np.where(level[:, None], np.array([1.0, 0.0, 0.0, 0.0]), q)
         return ned, quat_to_dcm_many(q)
+
+    def subject(self, origin, key: str) -> Subject:
+        """The aircraft as the camera sees it: poses, drawn size, time span."""
+        t = self.flight["lat"].t if self.flight.has("lat") else np.array([0.0])
+        return Subject(
+            self.key or key,
+            lambda times: self.poses(times, origin),
+            self.model.radius * self.scale,
+            (float(t[0]), float(t[-1])),
+        )
 
 
 class GpuError(ValueError):
@@ -73,25 +84,27 @@ def _gpu_help(cause: Exception) -> str:
     )
 
 
-def _library_fov(camera, vertical_deg: float) -> float:
+def library_fov(vertical_deg: float, camera_aspect: float, view_aspect: float) -> float:
     """The library's ``fov`` value that gives this vertical field of view.
 
-    The library spreads its angle over both sides of the frame in its own way,
-    so the value is found from the projection matrix it actually builds.
+    pygfx 0.18 (``PerspectiveCamera._update_projection_matrix``) spreads its
+    ``fov`` over the mean of width and height: with ``a`` the camera's
+    ``aspect``, the frustum's height at the near plane ``n`` is
+    ``4 n tan(fov / 2) / (1 + a)``, and when ``a`` is not below the view's
+    aspect ``A`` the height grows by ``a / A`` (the width grows instead when
+    ``a < A``). So ``tan(v / 2) = 2 tan(fov / 2) / (1 + a) * max(a / A, 1)``.
     """
-    want = 1.0 / np.tan(np.radians(vertical_deg) / 2)
-    lo, hi = 0.5, 175.0
-    for _ in range(50):
-        camera.fov = mid = (lo + hi) / 2
-        if camera.projection_matrix[1, 1] > want:  # too narrow
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / 2
+    a, big = camera_aspect, camera_aspect / view_aspect
+    t = np.tan(np.radians(vertical_deg) / 2) * (1 + a) / 2 / max(big, 1.0)
+    return float(np.degrees(2 * np.arctan(t)))
 
 
 class SceneRenderer:
-    """``origin`` is (lat, lon, ground altitude): the world's zero point."""
+    """``origin`` is (lat, lon, ground altitude): the world's zero point.
+
+    ``camera`` is one camera mode for the whole time, or a ``Director`` with
+    shots (default: ``Orbit()``).
+    """
 
     def __init__(
         self,
@@ -99,7 +112,7 @@ class SceneRenderer:
         origin: tuple[float, float, float],
         size: tuple[int, int] = (1920, 1080),
         palette: str | Palette = "clear",
-        camera: Orbit | None = None,
+        camera: CameraMode | Director | None = None,
         supersample: float = 2.0,
     ) -> None:
         import pygfx as gfx
@@ -109,7 +122,12 @@ class SceneRenderer:
         self.aircraft = aircraft
         self.origin = origin
         self.size = size
-        self.camera_mode = camera or Orbit()
+        self.director = (
+            camera if isinstance(camera, Director) else Director.single(camera or Orbit())
+        )
+        self.tracks = Tracks(
+            [ac.subject(origin, str(i)) for i, ac in enumerate(aircraft)], size[0] / size[1]
+        )
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
         try:
             self._renderer = gfx.WgpuRenderer(self._canvas, pixel_scale=supersample)
@@ -127,10 +145,6 @@ class SceneRenderer:
         for ac in aircraft:
             self._add(ac)
         self._canvas.request_draw(lambda: self._renderer.render(self.scene, self.camera))
-        # The first draw tells the camera the frame's shape; only then does its
-        # projection matrix show what a ``fov`` value means.
-        self._canvas.draw()
-        self.camera.fov = _library_fov(self.camera, self.camera_mode.fov)
 
     def _add(self, ac: Aircraft) -> None:
         gfx = self._gfx
@@ -162,12 +176,10 @@ class SceneRenderer:
             self.scene.add(ac._trail)
 
     def _update(self, t: float) -> None:
-        positions = []
         for ac in self.aircraft:
             ned, rot = ac.poses(np.array([t]), self.origin)
             visible = bool(np.isfinite(ned).all())
             ac._mesh.visible = visible
-            positions.append(ned[0])
             if visible:
                 ac._mesh.local.matrix = object_matrix(
                     ned_to_world(ned[0]), rot[0], ac.model.to_body, ac.scale
@@ -178,10 +190,20 @@ class SceneRenderer:
                 buf = ac._trail.geometry.positions
                 buf.data[:] = ned_to_world(trail)
                 buf.update_full()
-        eye, target = self.camera_mode.view(t, positions)
-        eye_w = ned_to_world(eye)
+        self._aim(self.view(t))
+
+    def view(self, t: float) -> View:
+        """Where the camera is at flight time ``t``."""
+        return self.director.view(t, self.tracks)
+
+    def _aim(self, view: View) -> None:
+        eye_w = ned_to_world(view.eye)
         self.camera.local.position = tuple(eye_w)
-        self.camera.look_at(tuple(ned_to_world(target)))
+        # The picture's up, square to the line of sight: never along it, so
+        # looking straight down has a defined orientation.
+        self.camera.world.reference_up = tuple(ned_to_world(view.basis()[2]))
+        self.camera.look_at(tuple(ned_to_world(view.target)))
+        self.camera.fov = library_fov(view.fov, self.camera.aspect, self.size[0] / self.size[1])
         self.environment.place(eye_w)
 
     def render(self, t: float) -> np.ndarray:

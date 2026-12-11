@@ -41,11 +41,14 @@ def test_cached_texture_round_trip(scene_cache, monkeypatch, tmp_path):
     assert np.array_equal(first, again)
 
 
-def straight_flight(heading_deg=90.0, roll_deg=0.0, speed=20.0, alt=50.0, duration=10.0):
-    """A level leg from the origin (lat 0, lon 0) as FlightData."""
+def straight_flight(
+    heading_deg=90.0, roll_deg=0.0, speed=20.0, alt=50.0, duration=10.0, start=(0.0, 0.0)
+):
+    """A level leg from ``start`` (metres north and east of lat 0, lon 0) as FlightData."""
     t = np.arange(0.0, duration, 0.02)
     h = np.radians(heading_deg)
-    north, east = speed * t * np.cos(h), speed * t * np.sin(h)
+    north = start[0] + speed * t * np.cos(h)
+    east = start[1] + speed * t * np.sin(h)
     half_y, half_r = h / 2, np.radians(roll_deg) / 2
     q = np.array(
         [
@@ -166,19 +169,32 @@ def test_sky_texture_meets_the_haze():
     assert sky[0, :, 2].mean() > sky[0, :, 0].mean()  # blue at the zenith
 
 
-def test_orbit_camera():
-    cam = Orbit(range_m=100.0, bearing=90.0, elevation=30.0)
-    eye, target = cam.view(0.0, [np.array([10.0, 20.0, -200.0])])
-    assert target.tolist() == [10.0, 20.0, -200.0]
-    assert eye == pytest.approx([10.0, 20.0 + 100 * np.cos(np.radians(30)), -250.0])
-    low, _ = Orbit(range_m=50.0, elevation=-80.0).view(0.0, [np.array([0.0, 0.0, -10.0])])
-    assert low[2] <= -1.0  # never under the ground
+def test_library_fov_is_exact():
+    """The formula for pygfx's fov gives the vertical angle its projection matrix has."""
+    import pygfx as gfx
+
+    from flight_hud.scene.renderer import library_fov
+
+    for size in [(320, 180), (180, 320), (1000, 1000)]:
+        for view in [size, size[::-1]]:  # also when the frame's shape differs from the camera's
+            cam = gfx.PerspectiveCamera(50, size[0] / size[1])
+            cam.set_view_size(*view)
+            for vertical in (5.0, 40.0, 100.0):
+                cam.fov = library_fov(vertical, cam.aspect, view[0] / view[1])
+                got = np.degrees(2 * np.arctan(1 / cam.projection_matrix[1, 1]))
+                assert got == pytest.approx(vertical, abs=1e-9)
 
 
 def _red(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Pixels of a red aircraft, lit or in shade."""
     r, g, b = (img[..., k].astype(int) for k in range(3))
     return np.nonzero((r > 50) & (r > 1.8 * g) & (r > 1.8 * b))
+
+
+def _magenta(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pixels of a magenta aircraft, lit or in shade."""
+    r, g, b = (img[..., k].astype(int) for k in range(3))
+    return np.nonzero((r > 50) & (b > 50) & (r > 1.8 * g) & (b > 1.8 * g))
 
 
 def test_render_frame(gpu):
@@ -299,8 +315,110 @@ def test_cli_scene_errors(scene_cache, tmp_path):
     r = runner.invoke(app, ["scene", "frame", str(acmi), "--at", "50", "-o", out])
     assert r.exit_code == 2 and "--at must be within" in r.output
     r = runner.invoke(app, ["scene", "frame", str(acmi), "--at", "5", "-o", out, "--target", "7"])
-    assert r.exit_code == 2 and "no object" in r.output
+    assert r.exit_code == 2 and "no aircraft '7'" in r.output
     r = runner.invoke(
         app, ["scene", "frame", str(acmi), "--at", "5", "-o", out, "--background", "x"]
     )
     assert r.exit_code == 2 and "unknown background" in r.output
+
+
+# --- camera modes in rendered frames -------------------------------------------------
+
+
+def _pair():
+    """A red aircraft flying east and a magenta one 40 m north of it flying west;
+    they pass each other at 1.75 s."""
+    from flight_hud.scene.renderer import Aircraft
+
+    model = placeholder_model(2.0)
+    return [
+        Aircraft(straight_flight(90.0, alt=60.0), model, color="#ff2020", scale=8.0, trail_s=0,
+                 key="101"),
+        Aircraft(straight_flight(270.0, alt=90.0, start=(40.0, 70.0)), model, color="#ff20ff",
+                 scale=8.0, trail_s=0, key="102"),
+    ]  # fmt: skip
+
+
+def _check_blobs(img, view, aircraft, t, size, margin):
+    """Each aircraft's pixels surround where the view projects it, inside the
+    frame less the margin."""
+    w, h = size
+    for ac, find in zip(aircraft, (_red, _magenta), strict=True):
+        ys, xs = find(img)
+        assert len(xs) > 20, ac.key
+        ned, _ = ac.poses(np.array([t]), (0.0, 0.0, 0.0))
+        px, py = view.pixels(ned, size)[0]
+        assert xs.min() - 3 <= px <= xs.max() + 3 and ys.min() - 3 <= py <= ys.max() + 3, ac.key
+        m = margin / 2 * np.array([w, h]) - 2  # the free border on each side, less 2 px
+        assert xs.min() >= m[0] and xs.max() <= w - m[0], ac.key
+        assert ys.min() >= m[1] and ys.max() <= h - m[1], ac.key
+
+
+@pytest.mark.parametrize("size", [(320, 180), (180, 320)])
+def test_fit_frame_shows_both_aircraft(gpu, size):
+    from flight_hud.scene.camera import Fit
+    from flight_hud.scene.renderer import SceneRenderer
+
+    aircraft = _pair()
+    cam = Fit(bearing=200.0, elevation=25.0, margin=0.25)
+    r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=size, camera=cam, supersample=1.0)
+    for t in (1.0, 2.5):
+        _check_blobs(r.render(t), r.view(t), aircraft, t, size, 0.25)
+
+
+def test_top_frame_is_north_up(gpu):
+    from flight_hud.scene.camera import Top
+    from flight_hud.scene.renderer import SceneRenderer
+
+    aircraft = _pair()
+    r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=(320, 240), camera=Top(margin=0.3),
+                      supersample=1.0)  # fmt: skip
+    img = r.render(2.5)
+    _check_blobs(img, r.view(2.5), aircraft, 2.5, (320, 240), 0.3)
+    red_y, red_x = _red(img)
+    mag_y, mag_x = _magenta(img)
+    assert mag_y.mean() < red_y.mean() - 30  # north is up
+    assert mag_x.mean() < red_x.mean()  # 102 is west of 101 at 2.5 s: to the left
+
+
+def test_blend_frame_matches_the_projection(gpu):
+    """Half-way through a blend into a top view, the renderer and the view's
+    projection still agree (the turned up vector reaches the GPU camera)."""
+    from flight_hud.scene.camera import Director, Fit, Shot, Top
+    from flight_hud.scene.renderer import SceneRenderer
+
+    aircraft = _pair()
+    d = Director([Shot(0.0, Fit(bearing=20.0, margin=0.4)), Shot(1.0, Top(margin=0.4), 2.0)])
+    r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=(320, 180), camera=d, supersample=1.0)
+    _check_blobs(r.render(2.0), r.view(2.0), aircraft, 2.0, (320, 180), 0.0)
+
+
+def test_cli_scene_file(gpu, tmp_path):
+    from typer.testing import CliRunner
+
+    from flight_hud.cli import app
+
+    runner = CliRunner()
+    _acmi(tmp_path / "duel.acmi")
+    scene = tmp_path / "duel.toml"
+    scene.write_text(
+        'input = "duel.acmi"\n[output]\nsize = "320x180"\nfps = 10\n'
+        "[models.big]\nscale = 3.0\n[aircraft_defaults]\nmodel = 'big'\n"
+        "[[aircraft]]\nobject = '102'\ncolor = '#ff20ff'\n"
+        "[[shot]]\ncamera = 'fit'\n[[shot]]\nfrom = 4\ncamera = 'chase'\ntarget = 101\nblend = 2\n"
+    )
+    png = tmp_path / "f.png"
+    r = runner.invoke(app, ["scene", "frame", "--scene", str(scene), "--at", "5", "-o", str(png)])
+    assert r.exit_code == 0, r.output
+    assert "shot 2, chase, 50% blended from shot 1" in r.output
+    from flight_hud.video.encode import ffmpeg_path
+
+    try:
+        ffmpeg_path()
+    except Exception as e:
+        pytest.skip(str(e))
+    mp4 = tmp_path / "c.mp4"
+    args = ["scene", "clip", "--scene", str(scene), "-o", str(mp4), "--from", "3", "--to", "5"]
+    r = runner.invoke(app, [*args, "--encoder", "x264"])
+    assert r.exit_code == 0, r.output
+    assert "20 frames" in r.output
