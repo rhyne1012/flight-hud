@@ -135,7 +135,9 @@ One TOML file describes a scene. Everything is optional except what the
 ACMI file cannot supply; `flight-hud scene check FILE` checks it against its
 ACMI file and prints what will be rendered (no GPU needed), and
 `flight-hud scene frame --scene FILE --at T -o F.png` renders the shot active
-at T. Paths are relative to the scene file.
+at T. Paths are relative to the scene file. What the scene reads from the
+ACMI file, and what a simulator should write for it, is in
+[ACMI.md](ACMI.md) (a draft proposal).
 
 ```toml
 input = "duel.acmi"            # the ACMI file; the command's ACMI argument overrides it
