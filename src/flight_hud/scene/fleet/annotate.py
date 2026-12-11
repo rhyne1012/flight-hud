@@ -281,7 +281,7 @@ class Annotator:
         u = self.u
         w = st.rect[2] - st.rect[0]
         h = st.rect[3] - st.rect[1]
-        field = self.cfg.labels.text
+        field = st.panel.config.annotations.labels.text
         face = self.small.with_cap(self.small.cap * u)
         for i in np.flatnonzero(style.highlight):
             if st.opacity[i] <= 0 or not np.isfinite(st.positions[i]).all():
@@ -340,7 +340,7 @@ class Annotator:
             right = st.rect[2] / u - (self.safe[0] if k == len(states) - 1 else 12.0)
             y = below if len(states) > 1 or st.caption else self.header_bottom
             bottom = y1
-            for c in cfg.counter:
+            for c in st.panel.config.annotations.counter:
                 if c.of == "group":
                     if static:
                         bottom -= LANE_STRIP_H + GAP
@@ -353,7 +353,7 @@ class Annotator:
                 ok, member = counted(st.panel, c, t)
                 y = self._counter(pen, right, y, c.label, int(ok.sum()), int(member.sum()),
                                   c.color) + 10  # fmt: skip
-            if cfg.labels.show and not static:
+            if st.panel.config.annotations.labels.show and not static:
                 self._labels(pen, st, t)
             if cfg.legend.show and static and not legend_done:
                 pos = cfg.legend.position

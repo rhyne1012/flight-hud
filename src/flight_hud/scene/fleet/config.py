@@ -38,7 +38,7 @@ from flight_hud.scene.config import (
     _check_color,
     _explain,
 )
-from flight_hud.scene.fleet.style import COLORMAPS, OVER, PALETTES
+from flight_hud.scene.fleet.style import COLORMAPS, PALETTES
 
 _COLOR = r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
 
@@ -153,14 +153,14 @@ class ColorOptions(_Table):
     range: tuple[float, float] | None = Field(
         None, description="values at the two ends of the colour map (default: 2nd-98th percentile)"
     )
-    over: Literal[OVER] = Field(  # type: ignore[valid-type]
+    over: Literal["time", "peak", "final", "mean"] = Field(
         "time",
         description=(
             "by channel: time (the colour follows the value), or one colour per flight from its "
             "peak (largest magnitude), final or mean value"
         ),
     )
-    fixed: str = "#2f7bd6"  # by fixed: the colour
+    fixed: str = Field("#2f7bd6", description="by fixed: the colour")
 
     @field_validator("palette", "colormap")
     @classmethod
@@ -301,7 +301,9 @@ class LegendOptions(_Table):
 
     show: bool = True  # draw the legend
     title: str = ""  # its heading (default: the colour's channel or nothing)
-    position: Literal["bottom-left", "bottom-right", "top-right"] = "bottom-left"
+    position: Literal["bottom-left", "bottom-right", "top-right"] = Field(
+        "bottom-left", description="corner of the frame (top-right: below the counters)"
+    )
     names: dict[str, str] = Field(
         default_factory=dict, description="text shown for a group (default: its value)"
     )
@@ -319,7 +321,7 @@ class CounterEntry(_Table):
     )
     by: str | None = None  # of = group: metadata field with one bar per value
     names: dict[str, str] = Field(default_factory=dict)  # of = group: text shown for a value
-    color: str = "#22d65a"  # filled part of the bar
+    color: str = Field("#22d65a", description="filled part of the bar")
 
     @model_validator(mode="after")
     def _one(self):
@@ -343,8 +345,8 @@ class AnnotationsConfig(_Table):
 
     show: bool = True  # draw the annotations
     safe_area: float = Field(
-        0.05, ge=0, le=0.2
-    )  # margin kept free at each edge, share of the frame
+        0.05, ge=0, le=0.2, description="margin kept free at each edge, share of the frame"
+    )
     title: TitleOptions = Field(default_factory=TitleOptions)  # [annotations.title]
     clock: ClockOptions = Field(default_factory=ClockOptions)  # [annotations.clock]
     legend: LegendOptions = Field(default_factory=LegendOptions)  # [annotations.legend]
@@ -365,6 +367,11 @@ class PanelEntry(_Table):
     fleet: dict[str, Any] = Field(
         default_factory=dict, description="keys of [fleet] that differ (tables merged key by key)"
     )
+    annotations: dict[str, Any] = Field(
+        default_factory=dict,
+        description="keys of [annotations] that differ: counter and labels are drawn per panel "
+        "(a counter list here replaces the scene's for this panel)",
+    )
     shot: list[dict[str, Any]] | None = None  # own [[shot]] list (default: the scene's)
 
 
@@ -373,7 +380,7 @@ class ComparisonOptions(_Table):
 
     gap: float = Field(6.0, ge=0, le=200)  # between panels, px at 1080 lines
     caption_cap: float = Field(22.0, gt=4, le=200)  # caption cap height, px at 1080 lines
-    gap_color: str = "#0b0f14"  # colour between panels
+    gap_color: str = Field("#0b0f14", description="colour between panels")
 
     @field_validator("gap_color")
     @classmethod
@@ -433,6 +440,7 @@ def panel_data(data: dict[str, Any], i: int) -> dict[str, Any]:
     d = {k: copy.deepcopy(v) for k, v in data.items() if k != "panel"}
     d["tracks"] = _merge(d.get("tracks", {}), p.get("tracks", {}))
     d["fleet"] = _merge(d.get("fleet", {}), p.get("fleet", {}))
+    d["annotations"] = _merge(d.get("annotations", {}), p.get("annotations", {}))
     if p.get("shot") is not None:
         d["shot"] = p["shot"]
     return d
