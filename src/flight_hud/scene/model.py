@@ -28,13 +28,15 @@ class Model:
     """Parts plus the rotation from the model's axes to body FRD.
 
     ``origin`` is the point of the model (model axes, metres) that sits at the
-    aircraft's position; ``span`` is the wing span in metres.
+    aircraft's position; ``span`` is the wing span in metres; ``radius`` is
+    the distance from the origin to the farthest vertex, metres.
     """
 
     parts: tuple[Part, ...]
     to_body: np.ndarray
     origin: np.ndarray
     span: float
+    radius: float = 0.0
 
     @property
     def triangles(self) -> int:
@@ -73,9 +75,11 @@ def _finish(parts: list[Part], nose: str, up: str, origin) -> Model:
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     if origin is None:
         origin = (lo + hi) / 2
+    origin = np.asarray(origin, dtype=np.float64)
     right = to_body[1]
     span = float(np.abs(right) @ (hi - lo))
-    return Model(tuple(parts), to_body, np.asarray(origin, dtype=np.float64), span)
+    radius = float(np.linalg.norm(pts - origin, axis=1).max())
+    return Model(tuple(parts), to_body, origin, span, radius)
 
 
 def load_model(
@@ -119,8 +123,9 @@ def load_model(
     return _finish(parts, nose, up, origin)
 
 
-def placeholder_model(span: float = 2.0) -> Model:
-    """A plain aircraft shape (nose +x, up +z) for scenes without a model file."""
+def placeholder_model(span: float = 2.0, origin: tuple[float, float, float] | None = None) -> Model:
+    """A plain aircraft shape (nose +x, up +z) for scenes without a model file.
+    ``origin`` (model axes, metres) defaults to the middle of the wing root."""
     import trimesh
     from trimesh.creation import box, capsule
 
@@ -141,4 +146,4 @@ def placeholder_model(span: float = 2.0) -> Model:
         _part("tail", tail, flat=True),
         _part("fin", fin, flat=True),
     ]
-    return _finish(parts, "+x", "+z", (0.0, 0.0, 0.0))
+    return _finish(parts, "+x", "+z", (0.0, 0.0, 0.0) if origin is None else origin)

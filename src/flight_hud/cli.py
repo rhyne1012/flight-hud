@@ -718,168 +718,245 @@ def get_tiles(
 
 scene_app = typer.Typer(
     no_args_is_help=True,
-    help="3D replay from an outside camera: aircraft, trails, ground and sky. "
-    "Needs the extra flight-hud[scene] and a GPU (or a software Vulkan driver).",
+    help="3D replay from an outside camera: aircraft, trails, ground and sky. A scene is "
+    "described by one TOML file (--scene; see docs/SCENE.md) or by options alone. Options "
+    "given on the command line override the scene file, which overrides the built-in "
+    "defaults. Rendering needs the extra flight-hud\\[scene] and a GPU (or a software Vulkan "
+    "driver); `scene check` and `scene cameras` need no GPU.",
 )
 app.add_typer(scene_app, name="scene")
 
-AcmiArg = Annotated[Path, typer.Argument(help="Tacview ACMI 2.2 text file (.acmi)")]
+AcmiArg = Annotated[
+    Path | None,
+    typer.Argument(
+        help="Tacview ACMI 2.2 text file (.acmi). Overrides the scene file's input; "
+        "optional when the scene file names one."
+    ),
+]
+SceneOpt = Annotated[
+    Path | None,
+    typer.Option("--scene", "-s", help="Scene file (TOML); the other options override it."),
+]
 ModelOpt = Annotated[
     Path | None,
     typer.Option(
         "--model",
         "-m",
-        help="Aircraft mesh (GLB/glTF, OBJ, STL, PLY) in metres. Default: a plain placeholder.",
+        help="Aircraft mesh (GLB/glTF, OBJ, STL, PLY) in metres, for every aircraft "
+        "(replaces the scene file's models). Default: a plain placeholder.",
     ),
 ]
-# ACMI colour names as the scene draws them.
-SCENE_COLORS = {
-    "blue": "#2f7bd6", "red": "#e0483a", "green": "#3fa557", "orange": "#ee8a2b",
-    "violet": "#8e5bd0", "cyan": "#2bb6c8", "grey": "#c9d0d8",
-}  # fmt: skip
+NoseOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="With --model: model axis that points to the nose: +x, -x, +y ... Default: +x."
+    ),
+]
+UpOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="With --model: model axis that points to the top of the aircraft. Default: +z."
+    ),
+]
+ScaleOpt = Annotated[
+    float | None,
+    typer.Option(
+        min=0.01, help="Draw every aircraft this many times larger than life. Default: 1."
+    ),
+]
+SpanOpt = Annotated[
+    float | None,
+    typer.Option(min=0.1, help="Wing span of the placeholder model, metres. Default: 2."),
+]
+TrailOpt = Annotated[
+    float | None,
+    typer.Option(
+        min=0, help="Trail length of every aircraft, seconds of flight; 0 = none. Default: 10."
+    ),
+]
+SceneCameraOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="Camera mode for the whole time, replacing the scene file's shots: "
+        "orbit, fit, chase, fixed, top (`flight-hud scene cameras` lists their options). "
+        "Default: the scene file's shots, else orbit."
+    ),
+]
+_IN_SHOTS = " Set in every shot whose camera has it."
+TargetOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="Aircraft the camera looks at, by its ACMI id. Default: the first." + _IN_SHOTS
+    ),
+]
+RangeOpt = Annotated[
+    float | None,
+    typer.Option("--range", min=0.5, help="Camera distance, metres. Default: 30." + _IN_SHOTS),
+]
+BearingOpt = Annotated[
+    float | None,
+    typer.Option(
+        help="Where the camera stands, seen from the aircraft: degrees from north (orbit, "
+        "fit) or clockwise from straight behind (chase). Default: 200, chase 0." + _IN_SHOTS
+    ),
+]
+ElevationOpt = Annotated[
+    float | None,
+    typer.Option(
+        min=-89,
+        max=89.9,
+        help="Camera height angle above the aircraft, degrees. Default: 20." + _IN_SHOTS,
+    ),
+]
+FovOpt = Annotated[
+    float | None,
+    typer.Option(min=1, max=150, help="Vertical field of view, degrees. Default: 40." + _IN_SHOTS),
+]
+TurnOpt = Annotated[
+    float | None,
+    typer.Option(
+        help="Orbit circling rate, degrees per second of flight. Default: 0." + _IN_SHOTS,
+    ),
+]
+GroundOpt = Annotated[
+    float | None,
+    typer.Option(help="Ground level, metres AMSL (default: the file's reference, usually 0)."),
+]
+SceneBgOpt = Annotated[
+    str | None, typer.Option(help="Sky and ground: " + ", ".join(PALETTES) + ". Default: clear.")
+]
+SceneSizeOpt = Annotated[
+    str | None, typer.Option(help="Frame size WIDTHxHEIGHT. Default: 1920x1080.")
+]
 
 
-def _scene(
-    acmi: Path, model: Path | None, nose: str, up: str, scale: float, span: float,
-    trail: float, target: str | None, range_m: float, bearing: float, elevation: float,
-    fov: float, turn_rate: float, ground: float | None, background: str, size: str,
-):  # fmt: skip
-    """The renderer for the scene commands, and the loaded file."""
+def _scene_extra():
     try:
-        from flight_hud.scene.camera import Orbit
-        from flight_hud.scene.model import load_model, placeholder_model
-        from flight_hud.scene.renderer import Aircraft, SceneRenderer
+        import pygfx  # noqa: F401
+        import trimesh  # noqa: F401
     except ModuleNotFoundError as e:
         raise ValueError(
             f"the 3D scene needs the extra packages ({e.name} is missing): "
             "install flight-hud[scene]"
         ) from None
-    from flight_hud.source.acmi import load_acmi
-
-    if background not in PALETTES:
-        raise ValueError(f"unknown background {background!r}; choose from {', '.join(PALETTES)}")
-    file = load_acmi(acmi)
-    flying = [o for o in file.objects.values() if o.flight.has("lat")]
-    if not flying:
-        raise ValueError(f"{acmi}: no object with a position")
-    shape = load_model(model, nose, up) if model else placeholder_model(span)
-    aircraft = [
-        Aircraft(
-            o.flight, shape, name=o.label,
-            color=SCENE_COLORS.get((o.color or "").lower(), SCENE_COLORS["grey"]),
-            scale=scale, trail_s=trail,
-        )
-        for o in flying
-    ]  # fmt: skip
-    index = 0
-    if target is not None:
-        try:
-            index = flying.index(file.object(target))
-        except KeyError as e:
-            raise ValueError(e.args[0]) from None
-    origin = file.origin()
-    cam = Orbit(index, range_m, bearing, elevation, fov, turn_rate)
-    ground_alt = origin.alt if ground is None else ground
-    renderer = SceneRenderer(
-        aircraft, (origin.lat, origin.lon, ground_alt), _size(size), background, cam
-    )
-    return renderer, file
 
 
-NoseOpt = Annotated[str, typer.Option(help="Model axis that points to the nose: +x, -x, +y ...")]
-UpOpt = Annotated[str, typer.Option(help="Model axis that points to the top of the aircraft.")]
-ScaleOpt = Annotated[
-    float,
-    typer.Option(min=0.01, help="Draw the aircraft this many times larger than life."),
-]
-SpanOpt = Annotated[float, typer.Option(min=0.1, help="Wing span of the placeholder, metres.")]
-TrailOpt = Annotated[float, typer.Option(min=0, help="Trail length, seconds of flight; 0 = none.")]
-TargetOpt = Annotated[
-    str | None,
-    typer.Option(help="Object the camera looks at, by its ACMI id (default: the first)."),
-]
-RangeOpt = Annotated[float, typer.Option("--range", min=0.5, help="Camera distance, metres.")]
-BearingOpt = Annotated[
-    float,
-    typer.Option(help="Where the camera stands, seen from the aircraft: degrees from north."),
-]
-ElevationOpt = Annotated[
-    float,
-    typer.Option(min=-89, max=89.9, help="Camera height angle above the aircraft, degrees."),
-]
-FovOpt = Annotated[float, typer.Option(min=1, max=150, help="Vertical field of view, degrees.")]
-TurnOpt = Annotated[float, typer.Option(help="Camera circling rate, degrees per second of flight.")]
-GroundOpt = Annotated[
-    float | None,
-    typer.Option(help="Ground level, metres AMSL (default: the file's reference, usually 0)."),
-]
-SceneBgOpt = Annotated[str, typer.Option(help="Sky and ground: " + ", ".join(PALETTES))]
+def _load_scene(scene: Path | None, overrides):
+    from flight_hud.scene.config import load_scene
+
+    if overrides.palette is not None and overrides.palette not in PALETTES:
+        choices = ", ".join(PALETTES)
+        raise ValueError(f"unknown background {overrides.palette!r}; choose from {choices}")
+    return load_scene(scene, overrides)
+
+
+def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
+               elevation, fov, turn_rate, ground, background, size, **output):  # fmt: skip
+    from flight_hud.scene.config import Overrides
+
+    shot = {
+        "target": target, "range": range_m, "bearing": bearing, "elevation": elevation,
+        "fov": fov, "turn_rate": turn_rate,
+    }  # fmt: skip
+    return Overrides(
+        input=acmi, size=size, palette=background, ground=ground, model=model, nose=nose,
+        up=up, span=span, scale=scale, trail=trail, camera=camera,
+        shot={k: v for k, v in shot.items() if v is not None}, **output,
+    )  # fmt: skip
 
 
 @scene_app.command(name="frame")
 def scene_frame(
-    acmi: AcmiArg,
-    at: Annotated[float, typer.Option("--at", help="Time in seconds from the file's start.")],
-    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")],
-    model: ModelOpt = None,
-    nose: NoseOpt = "+x",
-    up: UpOpt = "+z",
-    scale: ScaleOpt = 1.0,
-    span: SpanOpt = 2.0,
-    trail: TrailOpt = 10.0,
+    acmi: AcmiArg = None,
+    at: Annotated[
+        float, typer.Option("--at", help="Flight time, seconds from the file's start.")
+    ] = ...,
+    out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")] = ...,
+    scene: SceneOpt = None,
+    camera: SceneCameraOpt = None,
     target: TargetOpt = None,
-    range_m: RangeOpt = 30.0,
-    bearing: BearingOpt = 200.0,
-    elevation: ElevationOpt = 20.0,
-    fov: FovOpt = 40.0,
+    range_m: RangeOpt = None,
+    bearing: BearingOpt = None,
+    elevation: ElevationOpt = None,
+    fov: FovOpt = None,
+    turn_rate: TurnOpt = None,
+    model: ModelOpt = None,
+    nose: NoseOpt = None,
+    up: UpOpt = None,
+    scale: ScaleOpt = None,
+    span: SpanOpt = None,
+    trail: TrailOpt = None,
     ground: GroundOpt = None,
-    background: SceneBgOpt = "clear",
-    size: SizeOpt = "1920x1080",
+    background: SceneBgOpt = None,
+    size: SceneSizeOpt = None,
 ) -> None:
-    """Render one frame of the 3D scene, to check the camera before a clip."""
+    """Render one frame of the 3D scene, to check a shot before a clip.
+
+    The frame shows the shot that is active at --at (blended, if it is
+    within a shot's blend), exactly as the clip shows it then.
+    """
     from flight_hud.preview import save_png
 
     with _errors():
-        renderer, file = _scene(
-            acmi, model, nose, up, scale, span, trail, target, range_m, bearing, elevation,
-            fov, 0.0, ground, background, size,
+        _scene_extra()
+        s = _load_scene(
+            scene,
+            _overrides(
+                acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
+                elevation, fov, turn_rate, ground, background, size,
+            ),
         )  # fmt: skip
-        if not 0.0 <= at <= file.duration:
-            raise ValueError(f"--at must be within 0 to {file.duration:.1f} s (file length)")
+        if not 0.0 <= at <= s.file.duration:
+            raise ValueError(f"--at must be within 0 to {s.file.duration:.1f} s (file length)")
+        renderer = s.renderer()
         save_png(renderer.render(at), out)
-    typer.echo(f"wrote {out}", err=True)
+        director = renderer.director
+        i = director.active(at)
+        share = director.blending(at)
+        blend = "" if share is None else f", {share:.0%} blended from shot {i}"
+    typer.echo(
+        f"wrote {out} (t = {at:g} s: shot {i + 1}, {s.shots[i].camera.name}{blend})", err=True
+    )
 
 
 @scene_app.command(name="clip")
 def scene_clip(
-    acmi: AcmiArg,
-    out: Annotated[Path, typer.Option("--out", "-o", help="MP4 file to write.")],
+    acmi: AcmiArg = None,
+    out: Annotated[Path, typer.Option("--out", "-o", help="MP4 file to write.")] = ...,
+    scene: SceneOpt = None,
     start: Annotated[
-        float, typer.Option("--from", help="Start, seconds from the file's start.")
-    ] = 0.0,
+        float | None,
+        typer.Option("--from", help="Start, flight seconds from the file's start. Default: 0."),
+    ] = None,
     end: Annotated[
-        float | None, typer.Option("--to", help="End (default: the file's end).")
+        float | None, typer.Option("--to", help="End, flight seconds. Default: the file's end.")
     ] = None,
     speed: Annotated[
-        float, typer.Option(min=0.01, help="Playback speed: 2 shows the flight twice as fast.")
-    ] = 1.0,
-    fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 30.0,
+        float | None,
+        typer.Option(
+            min=0.01, help="Playback speed: 2 shows the flight twice as fast. Default: 1."
+        ),
+    ] = None,
+    fps: Annotated[
+        float | None, typer.Option(min=1, max=240, help="Frames per second. Default: 30.")
+    ] = None,
     encoder: EncoderOpt = "nvenc",
-    model: ModelOpt = None,
-    nose: NoseOpt = "+x",
-    up: UpOpt = "+z",
-    scale: ScaleOpt = 1.0,
-    span: SpanOpt = 2.0,
-    trail: TrailOpt = 10.0,
+    camera: SceneCameraOpt = None,
     target: TargetOpt = None,
-    range_m: RangeOpt = 30.0,
-    bearing: BearingOpt = 200.0,
-    elevation: ElevationOpt = 20.0,
-    fov: FovOpt = 40.0,
-    turn_rate: TurnOpt = 0.0,
+    range_m: RangeOpt = None,
+    bearing: BearingOpt = None,
+    elevation: ElevationOpt = None,
+    fov: FovOpt = None,
+    turn_rate: TurnOpt = None,
+    model: ModelOpt = None,
+    nose: NoseOpt = None,
+    up: UpOpt = None,
+    scale: ScaleOpt = None,
+    span: SpanOpt = None,
+    trail: TrailOpt = None,
     ground: GroundOpt = None,
-    background: SceneBgOpt = "clear",
-    size: SizeOpt = "1920x1080",
+    background: SceneBgOpt = None,
+    size: SceneSizeOpt = None,
 ) -> None:
     """Render a stretch of the flight as a 3D scene video (H.264 MP4).
 
@@ -889,21 +966,21 @@ def scene_clip(
     from flight_hud.video.encode import codec_args, ffmpeg_path
 
     with _errors():
+        _scene_extra()
         ffmpeg_path()
         codec_args(encoder)
-        renderer, file = _scene(
-            acmi, model, nose, up, scale, span, trail, target, range_m, bearing, elevation,
-            fov, turn_rate, ground, background, size,
+        s = _load_scene(
+            scene,
+            _overrides(
+                acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
+                elevation, fov, turn_rate, ground, background, size,
+                start=start, end=end, speed=speed, fps=fps,
+            ),
         )  # fmt: skip
-        end = file.duration if end is None else end
-        if not 0.0 <= start < end <= file.duration:
-            raise ValueError(
-                f"--from/--to must satisfy 0 <= from < to <= {file.duration:.1f} s (file length)"
-            )
         from flight_hud.scene.clip import render_clip
 
         stats = render_clip(
-            renderer, start, end, out, fps, speed, encoder,
+            s.renderer(), s.start, s.end, out, s.fps, s.speed, encoder,
             progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
         )  # fmt: skip
     typer.echo(
@@ -911,6 +988,62 @@ def scene_clip(
         f"{stats.flight_s:.1f} s of flight, made in {stats.wall_s:.1f} s)",
         err=True,
     )
+
+
+@scene_app.command(name="check")
+def scene_check(
+    scene: Annotated[Path, typer.Argument(help="Scene file (TOML).")],
+    acmi: Annotated[
+        Path | None, typer.Option("--input", "-i", help="ACMI file instead of the file's input.")
+    ] = None,
+) -> None:
+    """Check a scene file against its ACMI file and print what will be rendered.
+
+    Checks every key, that the objects exist, that the models load, that the
+    shots are in order and inside the file. Needs no GPU.
+    """
+    from flight_hud.scene.config import Overrides, load_scene
+
+    with _errors():
+        s = load_scene(scene, Overrides(input=acmi))
+        try:
+            models = s.load_models()
+        except ModuleNotFoundError as e:
+            raise ValueError(
+                f"loading models needs flight-hud[scene] ({e.name} is missing)"
+            ) from None
+        typer.echo(f"scene     {scene}")
+        typer.echo(s.summary())
+        for name, m in models.items():
+            typer.echo(
+                f"model     {name}: {m.triangles} triangles, span {m.span:.2f} m, "
+                f"radius {m.radius:.2f} m from its origin"
+            )
+    typer.echo("ok", err=True)
+
+
+@scene_app.command(name="cameras")
+def scene_cameras(
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """List the camera modes a shot of a scene file can use, with their options."""
+    from flight_hud.scene.camera import describe_cameras
+
+    items = describe_cameras()
+    if as_json:
+        typer.echo(json.dumps(items, indent=2, ensure_ascii=False, default=str))
+        return
+    typer.echo(
+        "Every [[shot]] also takes: from (start, s), camera (the mode), blend (s, 0 = cut).\n"
+    )
+    for item in items:
+        typer.echo(item["camera"])
+        typer.echo(f"  {item['summary']}")
+        for o in item["options"]:
+            default = json.dumps(o["default"], ensure_ascii=False, default=str)
+            line = f"    {o['name']} = {default}"
+            typer.echo(f"{line:<34} {o['type']:<22} {o['help']}".rstrip())
+        typer.echo("")
 
 
 model_app = typer.Typer(

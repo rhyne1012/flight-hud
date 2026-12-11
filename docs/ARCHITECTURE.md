@@ -420,8 +420,14 @@ copy" for why not on the GPU).
 | `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
 | `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
-| `flight-hud scene frame ACMI --at T -o F.png [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E]` | S1 | one PNG of the 3D scene |
-| `flight-hud scene clip ACMI -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D]` | S1 | H.264 video of the 3D scene |
+| `flight-hud scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E]` | S1, S2 | one PNG of the 3D scene: the shot active at T |
+| `flight-hud scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D]` | S1, S2 | H.264 video of the 3D scene |
+| `flight-hud scene check SCENE [--input ACMI]` | S2 | checks a scene file against its ACMI file; prints aircraft, models and shots (no GPU) |
+| `flight-hud scene cameras [--json]` | S2 | every camera mode with its options |
+
+The scene commands take a scene file (`--scene`, see [SCENE.md](SCENE.md),
+"Scene file"); an option given on the command line overrides the file,
+which overrides the built-in default.
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.

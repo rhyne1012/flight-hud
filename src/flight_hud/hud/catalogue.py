@@ -10,6 +10,7 @@ import inspect
 import re
 from typing import Any
 
+from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 import flight_hud.hud.elements  # noqa: F401  (registers the built-in elements)
@@ -18,11 +19,13 @@ from flight_hud.hud.elements.base import REGISTRY, Element, Options
 _OPTION_LINE = re.compile(r"^\s+(\w+)\s*:[^#]*#\s*(.+)$")
 
 
-def _comments(options: type[Options]) -> dict[str, str]:
+def _comments(options: type[BaseModel]) -> dict[str, str]:
     """Trailing comments of option lines, the nearest class definition first."""
     out: dict[str, str] = {}
     for cls in options.__mro__:
-        if not (isinstance(cls, type) and issubclass(cls, Options)) or cls is Options:
+        if not (isinstance(cls, type) and issubclass(cls, BaseModel)):
+            continue
+        if cls in (BaseModel, Options):
             continue
         try:
             lines = inspect.getsource(cls).splitlines()
@@ -41,11 +44,12 @@ def _type_name(annotation: Any) -> str:
     return text.replace("typing.", "").replace("NoneType", "None")
 
 
-def describe(cls: type[Element]) -> dict[str, Any]:
-    doc = inspect.getdoc(cls) or ""
-    comments = _comments(cls.Options)
+def describe_options(model: type[BaseModel]) -> list[dict[str, Any]]:
+    """Name (as written in a file), type, default and help of every option of
+    a pydantic model whose option lines end in a comment."""
+    comments = _comments(model)
     options = []
-    for name, field in cls.Options.model_fields.items():
+    for name, field in model.model_fields.items():
         if field.default is not PydanticUndefined:
             default = field.default
         elif field.default_factory is not None:
@@ -54,12 +58,18 @@ def describe(cls: type[Element]) -> dict[str, Any]:
             default = "(required)"
         options.append(
             {
-                "name": name,
+                "name": field.alias or name,
                 "type": _type_name(field.annotation),
                 "default": default,
                 "help": comments.get(name, ""),
             }
         )
+    return options
+
+
+def describe(cls: type[Element]) -> dict[str, Any]:
+    doc = inspect.getdoc(cls) or ""
+    options = describe_options(cls.Options)
     needs = cls.__dict__.get("needs", getattr(cls, "needs", ()))
     needs = list(needs) if isinstance(needs, tuple) else ["(set by the options)"]
     return {

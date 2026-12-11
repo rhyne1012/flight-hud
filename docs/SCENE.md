@@ -1,6 +1,7 @@
 # 3D replay scene: plan
 
-Status: stage S1 in progress on the branch `scene-3d`. Read together with
+Status: stage S1 built and S2 in progress on the branch `scene-3d` (the scene
+file, camera shots and several models are built; ground shadows are not). Read together with
 [ARCHITECTURE.md](ARCHITECTURE.md). The project keeps its name for now; a
 rename is decided once the scene has proven itself.
 
@@ -75,12 +76,12 @@ src/flight_hud/
     environment.py       sky dome, ground, haze; palettes from hud/background.py
     shadow.py            the aircraft's shadows on the ground
     track.py             the trail behind an aircraft
-    camera.py            camera modes: orbit, chase, fixed, fit-all
+    camera.py            camera modes (orbit, fit, chase, fixed, top), shots, blends
     renderer.py          builds the scene, renders one frame for a time
     clip.py              frame loop and encoder
     convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]
+    config.py            the scene file: check, resolve against the ACMI [S2]
     overlay.py           2D layer: labels, line of sight, title, clock [S3]
-    config.py            the scene file                                [S2]
 ```
 
 Technology: `pygfx` on `wgpu` (Vulkan), rendering to an offscreen canvas. On
@@ -108,8 +109,114 @@ horizon that is level when the camera is level; the clip plays smoothly.
 
 STEP conversion as a command (`flight-hud model`, built): made once and
 reused while the file, the options and the converter stay the same. The
-scene file (TOML): aircraft, models, colours, display scale, environment,
-camera shots over time, playback speed. Several aircraft. Ground shadow.
+scene file (TOML, built, see below): aircraft, models, colours, display
+scale, environment, camera shots over time, playback speed. Several aircraft
+and several models (built). Ground shadow (not yet).
+
+## Scene file
+
+One TOML file describes a scene. Everything is optional except what the
+ACMI file cannot supply; `flight-hud scene check FILE` checks it against its
+ACMI file and prints what will be rendered (no GPU needed), and
+`flight-hud scene frame --scene FILE --at T -o F.png` renders the shot active
+at T. Paths are relative to the scene file.
+
+```toml
+input = "duel.acmi"            # the ACMI file; the command's ACMI argument overrides it
+
+[output]
+size = "1920x1080"
+fps = 30
+speed = 1.0                    # flight seconds per video second
+from = 0.0                     # flight time; default the whole file
+to = 12.9
+
+[environment]
+palette = "clear"              # clear, bright, overcast, dusk ... (the HUD background palettes)
+ground = 0.0                   # ground level, m AMSL (default: the file's reference, 0)
+
+[models.fighter]               # any number of named models
+file = "models/fighter.glb"    # omitted: the built-in placeholder (then `span` applies)
+nose = "-x"                    # model axes to the nose and to the top
+up = "+z"
+unit = 1.0                     # metres per file unit (0.001 for millimetres)
+scale = 6.0                    # display scale: drawn this many times life size
+# origin = [x, y, z]           # model point at the aircraft position, model axes, metres
+
+[aircraft_defaults]            # every object unless its [[aircraft]] entry says otherwise
+model = "fighter"              # default "placeholder": the built-in shape, 2 m span
+trail = 10.0                   # seconds; 0 = none
+trail_width = 3.0              # pixels
+
+[[aircraft]]                   # optional; objects not listed use the defaults
+object = "101"                 # ACMI id as in the file
+name = "A"                     # default: CallSign, Name or id
+color = "#2f7bd6"              # or an ACMI colour name; default: the object's Color
+# show = false                 # leave the object out
+
+[[shot]]                       # in time order; each runs until the next one's `from`
+from = 0.0
+camera = "fit"                 # keep the chosen aircraft in frame
+aircraft = ["101", "102"]      # default: all
+bearing = 200                  # where the camera stands, degrees from north
+elevation = 30
+margin = 0.25                  # share of the frame kept free around them
+fov = 40
+
+[[shot]]
+from = 6.0
+camera = "orbit"
+target = "101"
+range = 60
+bearing = 200
+elevation = 20
+turn_rate = 5
+blend = 1.0                    # seconds of smooth change from the previous shot (0 = cut)
+```
+
+`[aircraft_defaults]` is a table of its own because TOML cannot make
+`aircraft` both a table (`[aircraft.defaults]`) and a list (`[[aircraft]]`).
+Without shots the camera is one `orbit` shot; the first shot also covers any
+time before its `from`.
+
+**Cameras.** `flight-hud scene cameras` lists the modes and every option
+with its help: `orbit` (fixed bearing, height angle and distance about one
+aircraft, optional circling), `fit` (keeps chosen aircraft in frame from a
+bearing and height angle, distance chosen for the frame's shape and field of
+view, padded by each aircraft's drawn size), `chase` (behind and above one
+aircraft, turning with its heading or track), `fixed` (stands at a ground
+point given in metres north and east of the origin, looks at one aircraft or
+the centre of several, optional zoom to keep them in frame) and `top`
+(straight down, north or heading up, framed like `fit`). Rendering is
+offline, so `fit`, `chase`, `fixed` and `top` look ahead: what they follow
+is smoothed by a zero-phase low-pass over `smooth` seconds (a Hann-weighted
+mean centred on the frame's time), and a distance or field of view that must
+keep aircraft in frame is first raised to its maximum over half a window, so
+smoothing never lets them out. Every view depends on the time only: a single
+frame equals the clip's frame at that time. A mode is a small class in
+`scene/camera.py` registered by name; a new one needs only `view(t, tracks)`
+and options with a comment each.
+
+**Blends.** The target moves in a straight line; the eye moves about it in
+spherical coordinates (bearing the short way, height angle linearly,
+distance geometrically), so it never passes through the target and stays at
+least as high as the lower of the two height angles, and always above the
+ground. When both views keep the world's up at the top of the picture the
+horizon stays level. A view looking straight down (`top`) has north or a
+heading as its up, so it has no look-at singularity; blending into or out of
+it turns the picture by spherical interpolation of the two orientations, the
+short way, so it never flips. The pace is smootherstep, which starts and
+ends without a jolt.
+
+**Command line over the file.** An option given on the command line wins
+over the file, which wins over the built-in default. `--size`, `--fps`,
+`--speed`, `--from`, `--to`, `--background`, `--ground` and the ACMI argument
+replace their keys. `--model` (with `--nose`, `--up`) gives every aircraft
+that mesh; `--scale` sets every model's display scale, `--span` every
+placeholder's span, `--trail` every aircraft's trail. `--camera MODE`
+replaces the shots with one shot of that mode. The camera options
+(`--target`, `--range`, `--bearing`, `--elevation`, `--fov`, `--turn-rate`)
+are set in every shot whose mode has them; one that no shot has is an error.
 
 Shadows (built): each aircraft's meshes are drawn again, flattened onto the
 ground along the sun direction by a matrix applied after the aircraft's own,
