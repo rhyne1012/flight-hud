@@ -149,14 +149,22 @@ class Subject:
 
 
 class Tracks:
-    """The aircraft a camera can look at, and the frame's shape."""
+    """The aircraft a camera can look at, and the frame's shape.
 
-    def __init__(self, subjects: Sequence[Subject], aspect: float) -> None:
+    ``default`` are the indices a shot means when it names no aircraft
+    (default: all); a fleet scene leaves out its reference paths, which a
+    shot can still name.
+    """
+
+    def __init__(
+        self, subjects: Sequence[Subject], aspect: float, default: Sequence[int] | None = None
+    ) -> None:
         if not subjects:
             raise ValueError("the scene has no aircraft")
         self.subjects = tuple(subjects)
         self.aspect = float(aspect)
         self.radius = np.array([s.radius for s in self.subjects])
+        self.default = list(range(len(self.subjects))) if default is None else list(default)
 
     @property
     def keys(self) -> list[str]:
@@ -172,9 +180,9 @@ class Tracks:
         return keys.index(key)
 
     def select(self, keys: Sequence[str] | None) -> list[int]:
-        """Indices of the aircraft ``keys`` (None: all)."""
+        """Indices of the aircraft ``keys`` (None: the default ones, normally all)."""
         if keys is None:
-            return list(range(len(self.subjects)))
+            return list(self.default)
         return [self.index(k) for k in keys]
 
     def poses(self, i: int, times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -346,6 +354,22 @@ class _Framing(CameraMode):
     max_range: float = Field(20000.0, gt=0)  # farthest it goes (they may leave the frame then)
     smooth: float = Field(1.5, ge=0, le=20)  # smoothing window, seconds (0: follow every jolt)
     fov: float = Field(40.0, ge=1, le=150)  # vertical field of view, degrees
+    share: float = Field(
+        1.0,
+        gt=0,
+        le=1,
+        description=(
+            "share of the aircraft kept in frame: below 1 the distance is the one this share "
+            "needs (a percentile), so a few far-off aircraft do not zoom everything out"
+        ),
+    )
+    centre: Literal["box", "median", "mean"] = Field(
+        "box",
+        description=(
+            "point looked at: middle of the bounding box, or the median or mean position "
+            "(median: robust when a few aircraft fly off)"
+        ),
+    )
 
     @model_validator(mode="after")
     def _ranges(self):
@@ -357,9 +381,8 @@ class _Framing(CameraMode):
         return tracks.select(self.aircraft)
 
     def _centres(self, tracks: Tracks, idx: list[int], times: np.ndarray) -> np.ndarray:
-        """Centre of the aircraft's bounding box at each time (N, 3)."""
-        p = tracks.positions(idx, times)
-        return (np.nanmin(p, axis=0) + np.nanmax(p, axis=0)) / 2
+        """The point looked at at each time (N, 3): see ``centre``."""
+        return group_centre(tracks.positions(idx, times), self.centre)
 
     def _framed(
         self, t: float, tracks: Tracks, away: Callable, up_of: Callable
@@ -374,7 +397,7 @@ class _Framing(CameraMode):
         u, up = away(mid), up_of(mid)
         need = fit_distance(
             tracks.positions(idx, mid), centre, tracks.radius[idx], u, up,
-            self.margin, self.fov, tracks.aspect,
+            self.margin, self.fov, tracks.aspect, self.share,
         )  # fmt: skip
         dist = smooth_upper(need, n)[0]
         dist = float(np.clip(dist, self.min_range, self.max_range))
@@ -391,11 +414,14 @@ def fit_distance(
     margin: float,
     fov: float,
     aspect: float,
+    share: float = 1.0,
 ) -> np.ndarray:
     """Distance from ``centre`` at which a camera standing in direction
     ``away`` and looking at the centre sees every sphere (``points`` (A, N, 3)
     with ``radius`` (A,)) inside the frame less ``margin``. ``away`` and
-    ``up`` are (3,) or one per time (N, 3); the result is (N,).
+    ``up`` are (3,) or one per time (N, 3); the result is (N,). With
+    ``share`` below 1, the distance that shows that share of the spheres
+    (the others may be outside).
 
     A sphere fits between the edge planes of the frame when its centre is at
     least its radius inside each; with the edge at angle a from the axis and
@@ -419,8 +445,26 @@ def fit_distance(
     need = np.maximum(dx, dy)
     finite = np.isfinite(need).any(axis=0)
     out = np.full(need.shape[1], np.nan)
-    out[finite] = np.nanmax(need[:, finite], axis=0)
+    if share >= 1.0:
+        out[finite] = np.nanmax(need[:, finite], axis=0)
+    else:
+        out[finite] = np.nanquantile(need[:, finite], share, axis=0, method="higher")
     return out
+
+
+def group_centre(points: np.ndarray, how: str = "box") -> np.ndarray:
+    """Centre (N, 3) of positions (A, N, 3), aircraft without a position
+    left out: middle of the bounding box, median or mean."""
+    with np.errstate(all="ignore"):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if how == "median":
+                return np.nanmedian(points, axis=0)
+            if how == "mean":
+                return np.nanmean(points, axis=0)
+            return (np.nanmin(points, axis=0) + np.nanmax(points, axis=0)) / 2
 
 
 @register
@@ -473,6 +517,78 @@ class Top(_Framing):
 
         centre, dist, _, up = self._framed(t, tracks, lambda times: UP, up_of)
         return View(centre + dist * UP, centre, up, self.fov)
+
+
+@register
+class Follow(CameraMode):
+    """Follows the middle of a group at a fixed distance, for fleets.
+
+    The camera looks at the group's median (or mean, or box centre) from a
+    fixed bearing, height angle and distance; the point followed is
+    smoothed over ``smooth`` seconds, looking ahead as well as back. With
+    ``bearing_from = "track"`` the bearing turns with the group's direction
+    of travel (0 = straight behind). Aircraft that are not drawn (ended,
+    lost, faded out) are left out of the middle. Name a reference path in
+    ``aircraft`` to follow it instead of aircraft.
+    """
+
+    name: ClassVar[str] = "follow"
+
+    aircraft: list[str] | None = None  # aircraft or reference paths followed (default: all drawn)
+    centre: Literal["median", "mean", "box"] = "median"  # the middle of the group
+    range_m: float = Field(80.0, gt=0, alias="range")  # distance from the middle, metres
+    bearing: float = 200.0  # where the camera stands: degrees from north, or from behind (track)
+    bearing_from: Literal["north", "track"] = Field(
+        "north",
+        description="north: bearing from north; track: clockwise from straight behind the "
+        "group's direction of travel (seen from above)",
+    )
+    elevation: float = Field(20.0, ge=-89, le=89.9)  # height angle above the middle, degrees
+    offset: tuple[float, float, float] = Field(
+        (0.0, 0.0, 0.0),
+        description="point looked at relative to the middle: ahead (along its travel), right, "
+        "up, metres",
+    )
+    turn_rate: float = 0.0  # circling, degrees per second of flight (+: clockwise from above)
+    smooth: float = Field(2.0, ge=0, le=20)  # smoothing window of the middle, seconds
+    fov: float = Field(40.0, ge=1, le=150)  # vertical field of view, degrees
+
+    def framed(self, tracks: Tracks) -> list[int]:
+        return tracks.select(self.aircraft)
+
+    def view(self, t: float, tracks: Tracks) -> View:
+        idx = tracks.select(self.aircraft)
+        times, n = window(t, self.smooth)
+        raw = group_centre(tracks.positions(idx, times), self.centre)
+        centre = lowpass(raw, n)[0]
+        if not np.isfinite(centre).all():  # nothing drawn in the window: hold the nearest
+            centre = _nearest_finite(tracks, idx, t, self.centre)
+        ahead = np.array([1.0, 0.0, 0.0])
+        if self.bearing_from == "track" or np.any(self.offset):
+            dt = max(self.smooth / 2, TRACK_DT_S)
+            a = group_centre(tracks.positions(idx, times + dt), self.centre)
+            b = group_centre(tracks.positions(idx, times - dt), self.centre)
+            d = lowpass((a - b) * np.array([1.0, 1.0, 0.0]), n)[0]
+            if np.isfinite(d).all() and np.linalg.norm(d) > 1e-3:
+                ahead = d / np.linalg.norm(d)
+        psi = math.degrees(math.atan2(ahead[1], ahead[0]))
+        right = np.array([-ahead[1], ahead[0], 0.0])
+        target = centre + self.offset[0] * ahead + self.offset[1] * right + self.offset[2] * UP
+        bearing = self.bearing + self.turn_rate * t
+        if self.bearing_from == "track":
+            bearing = psi + 180.0 + bearing
+        eye = target + self.range_m * direction(bearing, self.elevation)
+        return View(above_ground(eye), target, UP, self.fov)
+
+
+def _nearest_finite(tracks: Tracks, idx: list[int], t: float, how: str) -> np.ndarray:
+    """The group's middle at the time nearest ``t`` when anything is drawn."""
+    for dt in np.concatenate([[0.0], np.geomspace(0.05, 60.0, 40)]):
+        for s in (-1.0, 1.0):
+            c = group_centre(tracks.positions(idx, np.array([t + s * dt])), how)[0]
+            if np.isfinite(c).all():
+                return c
+    return np.zeros(3)
 
 
 @register

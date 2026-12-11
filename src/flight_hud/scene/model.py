@@ -6,6 +6,7 @@ in metres, with an optional colour of its own. Loading needs ``trimesh``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -147,3 +148,72 @@ def placeholder_model(span: float = 2.0, origin: tuple[float, float, float] | No
         _part("fin", fin, flat=True),
     ]
     return _finish(parts, "+x", "+z", (0.0, 0.0, 0.0) if origin is None else origin)
+
+
+def merged(model: Model) -> Part:
+    """All parts of a model as one part (positions in model axes, metres)."""
+    if len(model.parts) == 1:
+        return model.parts[0]
+    positions, indices, normals, start = [], [], [], 0
+    for p in model.parts:
+        positions.append(p.positions)
+        normals.append(p.normals)
+        indices.append(p.indices + start)
+        start += len(p.positions)
+    return Part(
+        "merged",
+        np.concatenate(positions).astype(np.float32),
+        np.concatenate(indices).astype(np.uint32),
+        np.concatenate(normals).astype(np.float32),
+    )
+
+
+def cluster_vertices(
+    positions: np.ndarray, indices: np.ndarray, cell: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vertex clustering: vertices in one cube of side ``cell`` become their
+    mean; triangles that collapse, and repeated triangles, are dropped."""
+    p = np.asarray(positions, dtype=np.float64)
+    key = np.floor((p - p.min(axis=0)) / cell).astype(np.int64)
+    _, inverse = np.unique(key, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+    count = int(inverse.max()) + 1
+    sums = np.zeros((count, 3))
+    np.add.at(sums, inverse, p)
+    new = sums / np.bincount(inverse, minlength=count)[:, None]
+    f = inverse[np.asarray(indices, dtype=np.int64)]
+    keep = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])
+    f = f[keep]
+    if len(f):
+        _, first = np.unique(np.sort(f, axis=1), axis=0, return_index=True)
+        f = f[np.sort(first)]
+    used = np.unique(f)
+    remap = np.full(count, -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    return new[used].astype(np.float32), remap[f].astype(np.uint32)
+
+
+def simplified(model: Model, max_triangles: int) -> Model:
+    """The model as one part with at most ``max_triangles`` triangles, for
+    drawing many copies: unchanged (parts merged) when it is small enough,
+    else simplified by vertex clustering with the largest cell size that
+    keeps the most triangles within the budget (search over the size).
+    Origin, axes, span and radius stay those of the full model."""
+    part = merged(model)
+    if len(part.indices) <= max_triangles:
+        return Model((part,), model.to_body, model.origin, model.span, model.radius)
+    size = float(np.ptp(part.positions, axis=0).max())
+    lo, hi = size * 1e-5, size * 0.25  # cell sizes: too fine, surely coarse enough
+    best = None
+    for _ in range(24):
+        mid = math.sqrt(lo * hi)
+        v, f = cluster_vertices(part.positions, part.indices, mid)
+        if len(f) <= max_triangles:
+            best, hi = (v, f), mid
+        else:
+            lo = mid
+    if best is None:
+        best = cluster_vertices(part.positions, part.indices, hi)
+    v, f = best
+    simple = Part("simplified", v, f, vertex_normals(v, f))
+    return Model((simple,), model.to_body, model.origin, model.span, model.radius)

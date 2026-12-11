@@ -367,7 +367,7 @@ def test_positions_hold_outside_the_data():
 
 def test_every_camera_option_has_help():
     items = {c["camera"]: c for c in describe_cameras()}
-    assert set(items) == set(CAMERAS) == {"orbit", "fit", "chase", "fixed", "top"}
+    assert set(items) == set(CAMERAS) == {"orbit", "fit", "chase", "fixed", "top", "follow"}
     for item in items.values():
         assert item["summary"], item["camera"]
         for o in item["options"]:
