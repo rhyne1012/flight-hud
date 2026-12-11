@@ -103,7 +103,9 @@ def circling_flight(
 @dataclass(frozen=True)
 class Shot:
     """One reference frame. ``bearing`` is relative to the target's heading
-    (0 = camera ahead of the nose, 90 = off the right wing)."""
+    (0 = camera ahead of the nose, 90 = off the right wing), or from north
+    with ``north_up``. ``sun`` is (azimuth, elevation) in degrees; None keeps
+    the renderer's default sun, as do the shadow's strength and softness."""
 
     t: float
     bearing: float
@@ -116,6 +118,9 @@ class Shot:
     trail_width: float = 3.0
     size: tuple[int, int] = SIZE
     fov: float = 40.0
+    north_up: bool = False
+    sun: tuple[float, float] | None = None
+    shadow_softness: float | None = None
 
 
 TINY = 0.02  # an aircraft that is only there to aim the camera
@@ -145,7 +150,27 @@ SHOTS: dict[str, Shot] = {
     "trail-late": Shot(t=14.0, **_PAIR),
     # Portrait: the vertical field of view stays 40 deg.
     "portrait": Shot(t=5.0, bearing=35.0, elevation=12.0, range_m=6.0, size=PORTRAIT),
-}
+    # Ground shadows (the default sun stands in the south-west, 53 deg up).
+    "shadow-low-above": Shot(
+        t=5.0, bearing=180.0, elevation=45.0, range_m=60.0, flights="skim", scale=4.0,
+        north_up=True,
+    ),
+    "shadow-low-hard": Shot(
+        t=5.0, bearing=180.0, elevation=45.0, range_m=60.0, flights="skim", scale=4.0,
+        north_up=True, shadow_softness=0.0,
+    ),
+    "shadow-high": Shot(
+        t=5.0, bearing=180.0, elevation=40.0, range_m=160.0, scale=8.0, north_up=True
+    ),
+    "shadow-pair": Shot(
+        t=8.0, bearing=200.0, elevation=70.0, range_m=320.0, flights="pair", scale=10.0,
+        trail_s=8.0, north_up=True,
+    ),
+    "shadow-low-sun": Shot(
+        t=5.0, bearing=160.0, elevation=40.0, range_m=90.0, flights="skim", scale=4.0,
+        north_up=True, sun=(270.0, 20.0),
+    ),
+}  # fmt: skip
 
 
 def flights(kind: str, bank_sign: float = 1.0) -> list[tuple[FlightData, str]]:
@@ -154,6 +179,8 @@ def flights(kind: str, bank_sign: float = 1.0) -> list[tuple[FlightData, str]]:
         return [(circling_flight(bank_sign=bank_sign), "#e0a020")]
     if kind == "low":
         return [(circling_flight(alt=4.0, climb=0.0, bank_sign=bank_sign), "#e0a020")]
+    if kind == "skim":
+        return [(circling_flight(alt=15.0, climb=0.0, bank_sign=bank_sign), "#e0a020")]
     if kind == "pair":
         return [
             (circling_flight(bank_sign=bank_sign), "#e03030"),
@@ -174,9 +201,11 @@ def heading_deg(flight: FlightData, t: float) -> float:
     return float(np.degrees(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))))
 
 
-def render(shot: Shot, bank_sign: float = 1.0, bearing_offset: float = 0.0) -> np.ndarray:
+def render(
+    shot: Shot, bank_sign: float = 1.0, bearing_offset: float = 0.0, **options
+) -> np.ndarray:
     """The shot's frame, RGBA uint8. The keyword arguments only exist to check
-    that the comparison notices such changes."""
+    that the comparison notices such changes; ``options`` go to the renderer."""
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
 
     model = placeholder_model(2.0)
@@ -186,10 +215,16 @@ def render(shot: Shot, bank_sign: float = 1.0, bearing_offset: float = 0.0) -> n
         )
         for f, c in flights(shot.flights, bank_sign)
     ]
-    bearing = heading_deg(aircraft[0].flight, shot.t) + shot.bearing + bearing_offset
+    bearing = shot.bearing + bearing_offset
+    if not shot.north_up:
+        bearing += heading_deg(aircraft[0].flight, shot.t)
     cam = Orbit(range_m=shot.range_m, bearing=bearing, elevation=shot.elevation, fov=shot.fov)
+    if shot.sun is not None:
+        options = {"sun_azimuth": shot.sun[0], "sun_elevation": shot.sun[1], **options}
+    if shot.shadow_softness is not None:
+        options = {"shadow_softness": shot.shadow_softness, **options}
     r = SceneRenderer(
-        aircraft, (0.0, 0.0, 0.0), size=shot.size, palette=shot.palette, camera=cam
+        aircraft, (0.0, 0.0, 0.0), size=shot.size, palette=shot.palette, camera=cam, **options
     )  # supersample at its default
     return r.render(shot.t).copy()
 
@@ -280,11 +315,14 @@ def test_scene_reference_image(gpu, name):
         ("attitude-ahead-right", {"bank_sign": -1.0}),
         ("attitude-left-above", {"bearing_offset": 1.0}),
         ("trail-late", {"trail_width": 4.0}),
+        ("shadow-low-above", {"shadow_strength": 0.0}),
+        ("shadow-low-above", {"sun_azimuth": 212.0, "sun_elevation": 53.2}),
     ],
 )
 def test_scene_reference_notices_a_change(gpu, name, change):
     """The tolerance for other GPUs still catches a wrong bank, a camera one
-    degree off and a trail one pixel wider."""
+    degree off, a trail one pixel wider, a missing shadow and a shadow that
+    falls with the sun 10 degrees round."""
     shot = SHOTS[name]
     kwargs = dict(change)
     if "trail_width" in kwargs:
