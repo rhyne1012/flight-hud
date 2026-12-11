@@ -136,6 +136,7 @@ class SceneRenderer:
         # aircraft and the camera are placed: extra scene objects (scoring
         # cones) follow the frame here.
         self.updaters: list[Callable[[float], None]] = []
+        self._last_view: tuple[float, View] | None = None
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
         try:
             # The shadows need a stencil buffer.
@@ -220,8 +221,14 @@ class SceneRenderer:
             update(t)
 
     def view(self, t: float) -> View:
-        """Where the camera is at flight time ``t``."""
-        return self.director.view(t, self.tracks)
+        """Where the camera is at flight time ``t`` (the last one is kept: a
+        frame's render and its overlay ask for the same)."""
+        last = self._last_view
+        if last is not None and last[0] == t:
+            return last[1]
+        v = self.director.view(t, self.tracks)
+        self._last_view = (t, v)
+        return v
 
     def _aim(self, view: View) -> None:
         eye_w = ned_to_world(view.eye)

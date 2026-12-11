@@ -45,6 +45,7 @@ if typing.TYPE_CHECKING:
     from flight_hud.scene.model import Model
     from flight_hud.scene.overlay import Overlay
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_hud.scene.screen import Projector
     from flight_hud.source.acmi import AcmiFile, AcmiObject
 
 # ACMI colour names as the scene draws them.
@@ -688,18 +689,33 @@ class Scene:
             attach_cones(renderer, cone.look, geometry, state=cone.state, win_s=cone.win_time)
         return renderer
 
-    def overlay(self, renderer: SceneRenderer) -> Overlay | None:
-        """The 2D layer for this scene and renderer, or None without [overlay]."""
+    def projector(self) -> Projector:
+        """The aircraft as the renderer's camera sees them, without a GPU:
+        the same aircraft, tracks and shots as ``renderer`` builds."""
+        from flight_hud.scene.camera import Tracks
+        from flight_hud.scene.screen import Projector
+
+        aircraft = self.build_aircraft()
+        tracks = Tracks([ac.subject(self.origin, str(i)) for i, ac in enumerate(aircraft)],
+                        self.size[0] / self.size[1])  # fmt: skip
+        director = self.director()
+        return Projector(aircraft, self.origin, self.size, lambda t: director.view(t, tracks),
+                         tracks.keys)  # fmt: skip
+
+    def overlay(self, renderer: SceneRenderer | None) -> Overlay | None:
+        """The 2D layer for this scene and renderer, or None without [overlay].
+        Without a renderer it can plan (not draw a frame's trails' coverage)."""
         from flight_hud.scene.overlay import Member, Overlay
 
         ov = self.overlay_config
         if ov is None:
             return None
+        projector = self.projector() if renderer is None else renderer.projector
         members = [Member(a.key, a.name, a.role, a.color, a.trail) for a in self.aircraft]
         flights = [a.object.flight for a in self.aircraft]
         cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
         try:
-            return Overlay(ov, members, renderer.projector, flights, self.file.duration, cuts)
+            return Overlay(ov, members, projector, flights, self.file.duration, cuts)
         except ValueError as e:
             raise SceneError(str(e)) from None
 
