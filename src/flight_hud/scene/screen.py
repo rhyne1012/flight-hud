@@ -1,0 +1,186 @@
+"""Where each aircraft is in the picture: what the 2D layer needs from the 3D one.
+
+``Projector`` works from the camera's ``View`` and the aircraft poses alone
+(no GPU), so the overlay can plan its labels over the whole flight before a
+frame is drawn. For each aircraft at a time it gives the projected reference
+point (the logged position), the projected silhouette (a fixed set of the
+model's vertices: the extremes in 200 directions, which give the outline,
+plus an even sample of the rest), and from those the bounding box, the size
+on screen and the support function (how far the drawn aircraft reaches in a
+screen direction). ``CoveragePass`` renders which pixels the aircraft cover,
+on the GPU, so 2D marks can be drawn under them.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from flight_hud.scene.camera import View
+
+NEAR_M = 0.5  # points nearer the camera than this are not drawn
+OUTLINE_DIRECTIONS = 200
+INTERIOR_POINTS = 200
+
+
+def model_points(model, outline: int = OUTLINE_DIRECTIONS, interior: int = INTERIOR_POINTS):
+    """Model vertices (N, 3), metres from the model's origin, in model axes:
+    the farthest vertex in each of ``outline`` directions spread over the
+    sphere, plus ``interior`` vertices taken at even steps."""
+    verts = np.concatenate([p.positions for p in model.parts]).astype(np.float64) - model.origin
+    k = np.arange(outline) + 0.5
+    z = 1 - 2 * k / outline
+    r = np.sqrt(1 - z * z)
+    phi = k * math.pi * (3 - math.sqrt(5))
+    dirs = np.stack([r * np.cos(phi), r * np.sin(phi), z], axis=-1)
+    extreme = np.unique(np.argmax(verts @ dirs.T, axis=0))
+    step = max(1, len(verts) // interior)
+    keep = np.union1d(extreme, np.arange(0, len(verts), step))
+    return verts[keep]
+
+
+@dataclass(frozen=True)
+class OnScreen:
+    """One aircraft in the picture at one time, in pixels (y down)."""
+
+    key: str
+    xy: np.ndarray  # projected reference point (2,)
+    depth: float  # metres along the line of sight; NaN without data
+    points: np.ndarray  # projected silhouette points (N, 2), only those in front
+    radius: float = 0.0  # the drawn model's bounding sphere seen at its distance, px
+
+    @property
+    def visible(self) -> bool:
+        return bool(np.isfinite(self.depth) and self.depth > NEAR_M and len(self.points))
+
+    @property
+    def bbox(self) -> tuple[float, float, float, float]:
+        if not len(self.points):
+            x, y = self.xy
+            return (x, y, x, y)
+        lo, hi = self.points.min(0), self.points.max(0)
+        return (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
+
+    @property
+    def size(self) -> float:
+        """Diagonal of the bounding box, pixels."""
+        x0, y0, x1, y1 = self.bbox
+        return math.hypot(x1 - x0, y1 - y0)
+
+    def support(self, u) -> float:
+        """How far the drawn aircraft reaches from its reference point along
+        the unit screen direction ``u``, pixels (at least 0)."""
+        if not len(self.points):
+            return 0.0
+        return max(0.0, float(((self.points - self.xy) @ np.asarray(u, float)).max()))
+
+    def support_many(self, dirs: np.ndarray) -> np.ndarray:
+        """``support`` for directions (K, 2)."""
+        if not len(self.points):
+            return np.zeros(len(dirs))
+        return np.maximum(0.0, ((self.points - self.xy) @ np.asarray(dirs, float).T).max(0))
+
+
+class Projector:
+    """The aircraft of a scene as the camera sees them.
+
+    ``aircraft`` are ``renderer.Aircraft``; ``view`` maps a time to the
+    camera's ``View``; ``origin`` is the scene's (lat, lon, ground).
+    """
+
+    def __init__(
+        self,
+        aircraft: Sequence,
+        origin,
+        size: tuple[int, int],
+        view: Callable[[float], View],
+        keys: Sequence[str] | None = None,
+    ) -> None:
+        self.aircraft = list(aircraft)
+        self.origin = origin
+        self.size = size
+        self.view = view
+        if keys is None:
+            keys = [a.key or str(i) for i, a in enumerate(aircraft)]
+        self.keys = list(keys)
+        self._points = {}
+
+    def _model_points(self, ac) -> np.ndarray:
+        key = id(ac.model)
+        if key not in self._points:
+            self._points[key] = model_points(ac.model)
+        return self._points[key]
+
+    def project(self, view: View, ned: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """NED points (N, 3) -> pixels (N, 2) and depth (N,); NaN pixels behind."""
+        w, h = self.size
+        xy, z = view.project(ned, w / h)
+        px = np.stack([(xy[:, 0] + 1) / 2 * w, (1 - xy[:, 1]) / 2 * h], axis=-1)
+        px[~(z > NEAR_M)] = np.nan
+        return px, z
+
+    def poses(self, i: int, times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return self.aircraft[i].poses(np.asarray(times, float), self.origin)
+
+    def at(self, t: float, view: View | None = None) -> list[OnScreen]:
+        view = view or self.view(t)
+        out = []
+        for i in range(len(self.aircraft)):
+            ned, rot = self.poses(i, np.array([t]))
+            out.append(self.place(i, ned[0], rot[0], view))
+        return out
+
+    def place(self, i: int, ned: np.ndarray, rot: np.ndarray, view: View) -> OnScreen:
+        ac = self.aircraft[i]
+        key = self.keys[i]
+        if not np.isfinite(ned).all():
+            return OnScreen(key, np.full(2, np.nan), math.nan, np.zeros((0, 2)))
+        body = self._model_points(ac) @ (ac.model.to_body.T * ac.scale)
+        pts_ned = ned + body @ rot.T
+        px, z = self.project(view, np.vstack([ned[None], pts_ned]))
+        front = np.isfinite(px[1:]).all(axis=1)
+        depth = float(z[0])
+        focal = self.size[1] / 2 / math.tan(math.radians(view.fov) / 2)
+        radius = ac.model.radius * ac.scale * focal / depth if depth > NEAR_M else 0.0
+        return OnScreen(key, px[0], depth, px[1:][front], radius)
+
+    def track(self, i: int, times: np.ndarray, view: View) -> np.ndarray:
+        """Positions of aircraft ``i`` at ``times`` as pixels (N, 2); NaN
+        where there is no data or the point is behind the camera."""
+        ned, _ = self.poses(i, times)
+        px, _ = self.project(view, ned)
+        return px
+
+
+class CoveragePass:
+    """Renders which pixels the aircraft cover: a second, small scene of
+    plain copies of the aircraft meshes (sharing their geometry) drawn with
+    the main camera, without supersampling. Alpha (H, W) uint8."""
+
+    def __init__(self, renderer) -> None:
+        import pygfx as gfx
+        from rendercanvas.offscreen import RenderCanvas
+
+        self._renderer = renderer
+        self._canvas = RenderCanvas(size=renderer.size, pixel_ratio=1)
+        self._gfx = gfx.WgpuRenderer(self._canvas, pixel_scale=1)
+        self.scene = gfx.Scene()
+        self._pairs = []
+        material = gfx.MeshBasicMaterial(color="#ffffff")
+        for ac in renderer.aircraft:
+            group = gfx.Group()
+            for mesh in ac._mesh.children:
+                group.add(gfx.Mesh(mesh.geometry, material))
+            self.scene.add(group)
+            self._pairs.append((ac._mesh, group))
+        self._canvas.request_draw(lambda: self._gfx.render(self.scene, renderer.camera))
+
+    def render(self) -> np.ndarray:
+        """Coverage for the time the main renderer last drew."""
+        for source, copy in self._pairs:
+            copy.visible = source.visible
+            copy.local.matrix = source.local.matrix
+        return np.asarray(self._canvas.draw())[..., 3]

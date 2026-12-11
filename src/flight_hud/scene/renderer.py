@@ -20,6 +20,7 @@ from flight_hud.scene.frames import (
     quat_to_dcm_many,
 )
 from flight_hud.scene.model import Model
+from flight_hud.scene.screen import CoveragePass, Projector
 from flight_hud.scene.shadow import GroundShadows
 from flight_hud.timeline import FlightData
 
@@ -161,6 +162,16 @@ class SceneRenderer:
         for ac in aircraft:
             self._add(ac)
         self._canvas.request_draw(lambda: self._renderer.render(self.scene, self.camera))
+        self.projector = Projector(aircraft, origin, size, self.view, self.tracks.keys)
+        self._coverage: CoveragePass | None = None
+
+    def coverage(self) -> np.ndarray:
+        """Which pixels the aircraft cover in the frame last rendered: (H, W)
+        uint8 alpha, from a second pass of the aircraft alone (no sky, ground,
+        haze, shadows or trails)."""
+        if self._coverage is None:
+            self._coverage = CoveragePass(self)
+        return self._coverage.render()
 
     def _add(self, ac: Aircraft) -> None:
         gfx = self._gfx
