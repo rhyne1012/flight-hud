@@ -73,6 +73,7 @@ src/flight_hud/
     frames.py            NED <-> world axes, local tangent plane, body axes of a model
     model.py             load a mesh, apply its axes and scale; built-in placeholder
     environment.py       sky dome, ground, haze; palettes from hud/background.py
+    shadow.py            the aircraft's shadows on the ground
     track.py             the trail behind an aircraft
     camera.py            camera modes: orbit, chase, fixed, fit-all
     renderer.py          builds the scene, renders one frame for a time
@@ -109,6 +110,23 @@ STEP conversion as a command (`flight-hud model`, built): made once and
 reused while the file, the options and the converter stay the same. The
 scene file (TOML): aircraft, models, colours, display scale, environment,
 camera shots over time, playback speed. Several aircraft. Ground shadow.
+
+Shadows (built): each aircraft's meshes are drawn again, flattened onto the
+ground along the sun direction by a matrix applied after the aircraft's own,
+in a dark translucent material, after the ground and before the haze, so a
+shadow fades with the fields and never covers an aircraft or the sky. It is
+the shadow of the model as drawn (display scale included) under the true
+position. A stencil test lets each layer darken a pixel once, so overlapping
+parts and crossing shadows keep one tone. With a softness the sun is a disc
+and the shadow is drawn in 12 layers spread over it: the edge blurs more the
+higher the aircraft. A sun lower than 15 degrees fades the shadows out (none
+below 5 degrees); an aircraft below the ground has none. `SceneRenderer`
+takes `sun_azimuth` (222 deg) and `sun_elevation` (53.2 deg), which also
+light the aircraft, `shadow_strength` (0.65, the share of light taken away;
+0 switches shadows off) and `shadow_softness` (0.25 deg, the sun's angular
+radius; 0 = hard edge). Library shadow maps were not used: the ground is
+unlit, and one shadow camera would have to cover metres of aircraft in a
+scene kilometres wide.
 
 ### S3: 2D layer
 
