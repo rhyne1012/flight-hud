@@ -146,6 +146,7 @@ fps = 30
 speed = 1.0                    # flight seconds per video second
 from = 0.0                     # flight time; default the whole file
 to = 12.9
+interpolation = "smooth"       # poses between samples: smooth (chosen) | linear
 
 [environment]
 palette = "clear"              # clear, bright, overcast, dusk ... (the HUD background palettes)
@@ -191,6 +192,24 @@ turn_rate = 5
 blend = 1.0                    # seconds of smooth change from the previous shot (0 = cut)
 # blend_keep = true            # during the blend keep both shots' aircraft in view
 ```
+
+**Motion between samples.** Everything that places an aircraft (the model,
+its trail and shadow, the cameras, the cones, the overlay and `scene
+events`) reads its pose from one function, `frames.flight_poses`, so they
+never disagree. `interpolation = "smooth"` passes a cubic Hermite curve
+through the positions (slopes from the file's velocity when it has measured
+velocity, else from three-point differences, limited so the curve does not
+swing past monotone data) and a cumulative cubic Hermite curve through the
+attitudes (Kim, Kim and Shin 1995): both go through every sample exactly
+and neither speed nor turn rate jumps at a sample. `linear` (straight lines
+and slerp) is kept; its speed and turn rate change in one go at each
+sample, which shows as stepping when the video has several frames per
+sample (60 fps from 10 Hz data, or slow motion). On 10 Hz synthetic
+manoeuvres the smooth curve is 24 to 200 times closer to the truth between
+samples; at 60 Hz the two differ by under 2 mm and 0.03 deg
+(`scene/poses.py`, `tests/test_poses.py`). Ends and gaps are as with
+`linear`: no pose before the first or after the last sample or across a gap
+the data does not bridge; bridged gaps and holds are straight.
 
 `[aircraft_defaults]` is a table of its own because TOML cannot make
 `aircraft` both a table (`[aircraft.defaults]`) and a list (`[[aircraft]]`).

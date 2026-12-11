@@ -100,6 +100,14 @@ class OutputConfig(_Table):
     speed: float = Field(1.0, gt=0, le=1000)  # flight seconds per video second
     start: float = Field(0.0, ge=0, alias="from")  # clip start, s of flight from the file start
     end: float | None = Field(None, gt=0, alias="to")  # clip end, s (default: the file end)
+    interpolation: Literal["smooth", "linear"] = Field(
+        "smooth",
+        description=(
+            "aircraft position and attitude between the file's samples: smooth (cubic, no jumps "
+            "in speed or turn rate at samples) or linear (straight lines and slerp; moves in "
+            "steps when frames outnumber samples)"
+        ),
+    )
 
     @field_validator("size")
     @classmethod
@@ -615,6 +623,7 @@ class Scene:
         from flight_hud.scene.frames import flight_poses
 
         models = models or self.load_models()
+        how = self.config.output.interpolation
         subjects = []
         for a in self.aircraft:
             fl = a.object.flight
@@ -622,7 +631,7 @@ class Scene:
             radius = models[a.model].radius * self.config.model_config_for(a.model).scale
             subjects.append(
                 Subject(
-                    a.key, lambda times, fl=fl: flight_poses(fl, times, self.origin), radius,
+                    a.key, lambda times, fl=fl: flight_poses(fl, times, self.origin, how), radius,
                     (float(t[0]), float(t[-1])),
                 )
             )  # fmt: skip
@@ -654,6 +663,7 @@ class Scene:
                 a.object.flight, models[a.model], name=a.name, color=a.color,
                 scale=self.config.model_config_for(a.model).scale, trail_s=a.trail,
                 trail_width=a.trail_width, key=a.key,
+                interpolation=self.config.output.interpolation,
             )
             for a in self.aircraft
         ]  # fmt: skip
@@ -728,6 +738,9 @@ class Scene:
             f"output    {w}x{h}, {self.fps:g} fps, speed {self.speed:g}: flight "
             f"{self.start:.2f} to {self.end:.2f} s -> {self.frames} frames, "
             f"{self.frames / self.fps:.1f} s of video",
+            f"motion    {self.config.output.interpolation} between samples ("
+            + ", ".join(_rates(a.object.flight) for a in self.aircraft)
+            + ")",
             f"palette   {self.palette}",
             "aircraft  (id, name, colour, model, trail; first position north/east/height, m)",
         ]
@@ -750,6 +763,16 @@ class Scene:
         lines.append("shots     (number, from - to, camera, options set in the file)")
         lines += [f"  {self.describe_shot(i)}" for i in range(len(self.shots))]
         return "\n".join(lines)
+
+
+def _rates(flight) -> str:
+    """Sample rate of an aircraft's position, as text."""
+    if not flight.has("lat"):
+        return "no position"
+    t = flight["lat"].t
+    if len(t) < 2:
+        return "1 sample"
+    return f"{1.0 / float(np.median(np.diff(t))):.3g} Hz"
 
 
 def _value(v) -> str:

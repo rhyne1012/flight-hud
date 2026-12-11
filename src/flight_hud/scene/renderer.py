@@ -39,13 +39,14 @@ class Aircraft:
     scale: float = 1.0
     trail_s: float = 10.0
     trail_width: float = 3.0
+    interpolation: str = "smooth"  # poses between samples: smooth or linear (scene/poses.py)
     _mesh: object = field(default=None, repr=False)
     _trail: object = field(default=None, repr=False)
     _shadow: object = field(default=None, repr=False)
 
     def poses(self, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
         """Position NED (N, 3) and body-to-earth rotation (N, 3, 3); NaN = no data."""
-        return flight_poses(self.flight, times, origin)
+        return flight_poses(self.flight, times, origin, self.interpolation)
 
     def subject(self, origin, key: str) -> Subject:
         """The aircraft as the camera sees it: poses, drawn size, time span."""

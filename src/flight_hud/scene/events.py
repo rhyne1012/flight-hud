@@ -50,6 +50,7 @@ class FightInput:
     pair: tuple[int, int] | None
     path: str
     clip: tuple[float, float] | None = None
+    interpolation: str = "smooth"  # poses between samples (scene/poses.py)
 
 
 def from_scene(scene, pair: tuple[str, str] | None = None, clip: bool = True) -> FightInput:
@@ -76,7 +77,7 @@ def from_scene(scene, pair: tuple[str, str] | None = None, clip: bool = True) ->
     return FightInput(
         keys, [a.name for a in scene.aircraft], [a.object.flight for a in scene.aircraft],
         scene.origin, scene.file.duration, rule, source, idx, str(scene.file.path),
-        (scene.start, scene.end) if clip else None,
+        (scene.start, scene.end) if clip else None, cfg.output.interpolation,
     )  # fmt: skip
 
 
@@ -320,7 +321,7 @@ def _merges(m: Measures) -> list[dict]:
 def fight_events(f: FightInput) -> dict:
     """Every fact of the fight as a plain dict (JSON-ready)."""
     crafts = [
-        Craft(k, fl, lambda times, fl=fl: flight_poses(fl, times, f.origin))
+        Craft(k, fl, lambda times, fl=fl: flight_poses(fl, times, f.origin, f.interpolation))
         for k, fl in zip(f.keys, f.flights, strict=True)
     ]
     m = Measures(crafts, f.duration, f.pair, f.rule, f.source)

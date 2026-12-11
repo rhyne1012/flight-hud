@@ -83,11 +83,17 @@ def quat_to_dcm_many(q: np.ndarray) -> np.ndarray:
 POSE_CHANNELS = ("lat", "lon", "alt.amsl", "attitude.q")
 
 
-def flight_poses(flight, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
+def flight_poses(
+    flight, times: np.ndarray, origin, method: str = "smooth"
+) -> tuple[np.ndarray, np.ndarray]:
     """Position NED (N, 3) from ``origin`` and body-to-earth rotation (N, 3, 3)
     of a ``FlightData`` at ``times``; NaN positions where there is no data,
-    level where there is no attitude."""
-    s = flight.sample_many(np.asarray(times, dtype=np.float64), POSE_CHANNELS)
+    level where there is no attitude. ``method`` is how poses between samples
+    are found, ``smooth`` or ``linear`` (``scene/poses.py``). Everything that
+    places an aircraft goes through here."""
+    from flight_hud.scene.poses import sample_pose
+
+    s = sample_pose(flight, np.asarray(times, dtype=np.float64), POSE_CHANNELS, method)
     ned = geodetic_to_ned(s["lat"], s["lon"], s["alt.amsl"], origin)
     q = s["attitude.q"]
     level = ~np.isfinite(q).all(axis=1)
