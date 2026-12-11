@@ -31,6 +31,25 @@ from flight_hud.source.ulog import LogInfo
 from flight_hud.timeline import FlightData
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _cache(tmp_path_factory):
+    """Textures are cached on disk; keep the tests out of the user's cache."""
+    mp = pytest.MonkeyPatch()
+    mp.setenv("FLIGHT_HUD_DATA", str(tmp_path_factory.mktemp("data")))
+    env.cached_texture.cache_clear()
+    yield
+    mp.undo()
+    env.cached_texture.cache_clear()
+
+
+def test_cached_texture_round_trip():
+    pal = PALETTES["dusk"]
+    first = env.cached_texture("sky", pal)
+    env.cached_texture.cache_clear()
+    again = env.cached_texture("sky", pal)  # read back from the file
+    assert np.array_equal(first, again)
+
+
 def straight_flight(heading_deg=90.0, roll_deg=0.0, speed=20.0, alt=50.0, duration=10.0):
     """A level leg from the origin (lat 0, lon 0) as FlightData."""
     t = np.arange(0.0, duration, 0.02)

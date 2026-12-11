@@ -12,10 +12,12 @@ front of them):
 
 from __future__ import annotations
 
+import hashlib
 from functools import lru_cache
 
 import numpy as np
 
+from flight_hud.cache import cache_root
 from flight_hud.hud.background import PALETTES, Palette
 from flight_hud.scene.frames import srgb_to_linear
 
@@ -42,7 +44,6 @@ def _periodic_noise(x: np.ndarray, y: np.ndarray, period: int, seed: int) -> np.
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
-@lru_cache(maxsize=4)
 def ground_texture(pal: Palette, px: int = TEXTURE_PX) -> np.ndarray:
     """One tile of fields, (px, px, 4) uint8, that repeats without a seam."""
     u = (np.arange(px, dtype=np.float32) + 0.5) / px * CELLS_U
@@ -76,7 +77,6 @@ def ground_uv(north: np.ndarray, east: np.ndarray) -> np.ndarray:
     return np.stack([fu, fv], axis=-1).astype(np.float32)
 
 
-@lru_cache(maxsize=4)
 def sky_texture(pal: Palette, width: int = 4096, height: int = 1024) -> np.ndarray:
     """Sky by azimuth (x, once round) and elevation (y, top row = zenith), RGBA uint8.
 
@@ -121,6 +121,32 @@ def _grid_triangles(rows: int, cols: int) -> np.ndarray:
     ).astype(np.uint32)
 
 
+TEXTURE_VERSION = 1  # raise when a texture function changes its picture
+
+
+@lru_cache(maxsize=8)
+def cached_texture(kind: str, pal: Palette) -> np.ndarray:
+    """The ground or sky texture of a palette, kept in the cache folder:
+    making one takes seconds, reading it back does not."""
+    make = {"ground": ground_texture, "sky": sky_texture}[kind]
+    key = hashlib.sha1(f"{TEXTURE_VERSION}|{kind}|{pal!r}".encode()).hexdigest()[:16]
+    path = cache_root() / "scene" / f"{kind}-{key}.npy"
+    if path.exists():
+        try:
+            return np.load(path)
+        except (OSError, ValueError):
+            pass  # unreadable: make it again
+    tex = make(pal)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp.npy")
+        np.save(tmp, tex)
+        tmp.replace(path)
+    except OSError:
+        pass  # a cache that cannot be written only costs time
+    return tex
+
+
 class Environment:
     """Builds the three objects and keeps them placed around the camera."""
 
@@ -132,7 +158,7 @@ class Environment:
         back = {"depth_test": False, "depth_write": False}
 
         pos, uv, tri = _sky_dome()
-        tex = gfx.Texture(sky_texture(pal), dim=2, generate_mipmaps=True)
+        tex = gfx.Texture(cached_texture("sky", pal), dim=2, generate_mipmaps=True)
         self.sky = gfx.Mesh(
             gfx.Geometry(
                 positions=(pos * SKY_RADIUS_M).astype(np.float32),
@@ -148,7 +174,7 @@ class Environment:
         g = GROUND_HALF_M
         n, e = np.array([g, g, -g, -g]), np.array([-g, g, g, -g])
         gpos = np.stack([e, np.zeros(4), -n], -1).astype(np.float32)
-        gtex = gfx.Texture(ground_texture(pal), dim=2, generate_mipmaps=True)
+        gtex = gfx.Texture(cached_texture("ground", pal), dim=2, generate_mipmaps=True)
         self.ground = gfx.Mesh(
             gfx.Geometry(
                 positions=gpos,
