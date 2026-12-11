@@ -452,6 +452,6 @@ def test_chinese_title_draws():
     from flight_hud.hud.typeset import Face
 
     face = Face("BarlowSemiCondensed-Medium.ttf", 30.0)
-    runs, width = face.runs("空戰 AI gen 3")
+    runs, width = face.runs("空戰 duel 2")
     assert width > 0 and len(runs) >= 2
     assert all(len(r.glyphs) and min(r.glyphs) > 0 for r in runs)  # no missing glyphs

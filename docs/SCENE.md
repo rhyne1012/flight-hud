@@ -161,7 +161,7 @@ trail_width = 3.0              # pixels
 [[aircraft]]                   # optional; objects not listed use the defaults
 object = "101"                 # ACMI id as in the file
 name = "A"                     # default: CallSign, Name or id
-role = "AI gen 3"              # overlay: text after the callsign (default: the file's Pilot)
+role = "Policy v2"             # overlay: text after the callsign (default: the file's Pilot)
 color = "#2f7bd6"              # or an ACMI colour name; default: the object's Color
 # show = false                 # leave the object out
 
@@ -334,8 +334,8 @@ range_unit = "m"               # range on the line of sight: m or ft
 digit_rate = 4.0               # digits change at most this often a second
 
 [overlay.title]
-text = "AI gen 3 vs BEM pilot v3"   # any language; Chinese uses the bundled Noto Sans TC
-subtitle = "Seed 16 · extra start 321 · HITL"
+text = "Policy v2 vs scripted pilot"   # any language; Chinese uses the bundled Noto Sans TC
+subtitle = "Synthetic duel · seed 0"
 style = "shadow"               # shadow (chosen) | plate | outline
 
 [overlay.clock]
