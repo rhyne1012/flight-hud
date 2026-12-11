@@ -54,6 +54,12 @@ def describe_options(model: type[BaseModel]) -> list[dict[str, Any]]:
             default = field.default
         elif field.default_factory is not None:
             default = "(built in; see the source)"
+            try:
+                value = field.default_factory()
+            except TypeError:
+                value = None
+            if isinstance(value, list | tuple | dict | str | int | float):
+                default = value
         else:
             default = "(required)"
         options.append(
@@ -61,7 +67,7 @@ def describe_options(model: type[BaseModel]) -> list[dict[str, Any]]:
                 "name": field.alias or name,
                 "type": _type_name(field.annotation),
                 "default": default,
-                "help": comments.get(name, ""),
+                "help": comments.get(name) or field.description or "",
             }
         )
     return options
