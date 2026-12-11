@@ -172,8 +172,8 @@ Ailerons, elevator, rudder and flaps that move with the data (asked for by
 the user on 2026-12-11; not yet placed in a stage). It needs three things:
 
 - the model's surfaces as separate parts, each with a hinge line (two points
-  in model axes). The SkyTalon CAD has the cut lines of the surfaces but the
-  surfaces are not separate solids, so they must be split off in CAD or cut
+  in model axes). A CAD model often has only the cut lines of the surfaces, not
+  the surfaces as separate solids; they must then be split off in CAD or cut
   from the mesh along those lines;
 - deflection channels. A ULog has actuator outputs; an ACMI file needs the
   simulator to write them as extra properties;
