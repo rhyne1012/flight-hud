@@ -413,9 +413,9 @@ class ConeState:
     deep_luma: float = 0.24
     neutral: str = "#f2f2f2"
     idle_tint: float = 0.6
-    idle_weight: float = 0.3
+    idle_weight: float = 0.75
     scoring_tint: float = 1.0
-    scoring_weight: float = 1.2
+    scoring_weight: float = 2.2
     ramp_s: float = 0.35
     ring_idle: float = 0.6
     near_side: float = 0.12

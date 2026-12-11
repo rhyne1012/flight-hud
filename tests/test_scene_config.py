@@ -343,7 +343,7 @@ def test_command_line_model(scene_dir):
 def test_cone_state_and_win_time():
     config = parse_scene({"cone": {"state": "fill", "win_time": 2.5}})
     assert (config.cone.state, config.cone.win_time) == ("fill", 2.5)
-    assert parse_scene({"cone": {}}).cone.state == "green"  # the first treatment
+    assert parse_scene({"cone": {}}).cone.state == "deepen"  # the first treatment
 
 
 def test_parse_scene_alone():

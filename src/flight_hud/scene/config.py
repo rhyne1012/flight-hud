@@ -142,7 +142,7 @@ class ConeConfig(_Table):
 
     show: bool = True  # draw the cones
     look: str = "rim"  # how it is drawn; the names are those of scene.cone.LOOKS
-    state: str = "green"  # how scoring shows; green, deepen, fill, lock (scene.cone.STATES)
+    state: str = "deepen"  # how scoring shows; green, deepen, fill, lock (scene.cone.STATES)
     win_time: float = Field(1.0, gt=0)  # summed time on target that wins, s
     half_angle: float = Field(10.0, gt=0, lt=60)  # cone half angle, degrees off the nose
     min_range: float = Field(20.0, gt=0)  # near end of the zone, m
