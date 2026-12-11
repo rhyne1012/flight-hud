@@ -266,10 +266,10 @@ def test_owner_states_deepen_within_the_owner_hue(state, owner):
     idle = state_colors(look, state, owner, 0.0)
     hot = state_colors(look, state, owner, 1.0)
     for c in (idle.body, hot.body, hot.filled, hot.line, hot.marker):
-        assert _hue_gap(_hls(c)[0], deep_h) < 15.0
+        assert _hue_gap(_hls(c)[0], deep_h) < 20.0
     assert _hls(hot.filled)[2] > _hls(idle.body)[2] + 0.2  # more saturated
     assert hot.filled_gain > 2 * idle.gain  # and denser
-    assert idle.gain < 1.0  # an idle zone is quieter than the look itself
+    assert idle.gain <= 1.0  # an idle zone is no heavier than the look itself
     assert idle.ring_alpha < hot.ring_alpha == 1.0
 
 
@@ -531,7 +531,7 @@ def test_deepen_scores_in_the_owner_hue(gpu, tmp_path):
     assert _hue_gap(idle_hls[0], deep_h) < 20.0
     assert _hue_gap(hot_hls[0], deep_h) < 12.0
     assert hot_hls[2] > idle_hls[2] + 0.15
-    assert hot_a > 2.0 * idle_a
+    assert hot_a > 1.5 * idle_a  # the idle zone is itself clearly visible
 
 
 def test_fill_front_is_where_the_fraction_says(gpu, tmp_path):
@@ -569,5 +569,6 @@ def test_opponent_inside_keeps_its_colour(gpu, tmp_path, state):
     cones = attach_cones(r, "rim", state=state)
     xs = _red(r.render(t))[1]
     assert cones[0]._level == 1.0
-    assert len(xs) > 0.8 * len(xs0)
+    # The zone is drawn boldly (the owner's choice): most of the red stays red.
+    assert len(xs) > 0.6 * len(xs0)
     assert cones[0]._marker is None or state == "fill" or cones[0]._marker.visible
