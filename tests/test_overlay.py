@@ -455,3 +455,15 @@ def test_chinese_title_draws():
     runs, width = face.runs("空戰 duel 2")
     assert width > 0 and len(runs) >= 2
     assert all(len(r.glyphs) and min(r.glyphs) > 0 for r in runs)  # no missing glyphs
+
+
+def test_viterbi_moves_freely_at_a_cut():
+    """At a cut (a shot change without a blend) any place may follow any
+    other at no cost; elsewhere a move costs the switch."""
+    from flight_hud.scene.overlay.placement import viterbi
+
+    costs = np.array([[0.0, 5.0, 9.0], [0.0, 5.0, 9.0], [9.0, 9.0, 0.0], [9.0, 9.0, 0.0]])
+    stay = viterbi(costs, 100.0, np.zeros(4, bool))
+    assert list(stay) == [0, 0, 0, 0]
+    free = np.array([False, False, True, False])
+    assert list(viterbi(costs, 100.0, free)) == [0, 0, 2, 2]

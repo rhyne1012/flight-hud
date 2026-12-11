@@ -424,7 +424,8 @@ def viterbi(
     move_cost = switch + (np.zeros((k, k)) if distance is None else distance)
     np.fill_diagonal(move_cost, 0.0)
     for t in range(1, t_n):
-        step = 0.0 if free[t] else move_cost + (0.0 if sweep is None else sweep[t])
+        free_step = np.zeros((k, k))  # a cut: any state may follow any other at no cost
+        step = free_step if free[t] else move_cost + (0.0 if sweep is None else sweep[t])
         total = value[:, None] + step  # (from, to)
         back[t] = np.argmin(total, axis=0)
         value = total[back[t], idx] + costs[t]
