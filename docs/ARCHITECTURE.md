@@ -423,13 +423,17 @@ copy" for why not on the GPU).
 | `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
 | `flight-hud scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E] [--no-overlay]` | S1-S3 | one PNG of the 3D scene: the shot active at T, with the overlay |
 | `flight-hud scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay]` | S1-S3 | H.264 video of the 3D scene with the overlay |
-| `flight-hud scene check SCENE [--input ACMI]` | S2 | checks a scene file against its ACMI file; prints aircraft, models and shots (no GPU) |
+| `flight-hud scene check SCENE [--input ACMI] [--max-eye-rate R] [--max-turn-rate D] [--min-pixels P]` | S2 | checks a scene file against its ACMI file; prints aircraft, models and shots; warns about fast blends and aircraft a shot loses (no GPU) |
+| `flight-hud scene events FILE_OR_SCENE [--json] [--pair A,B]` | S3 | facts of the fight for planning shots: scoring, closest approach, zone limits, merges, who is behind whom, turns, extent (no GPU) |
+| `flight-hud scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | S3 | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |
 | `flight-hud scene cameras [--json]` | S2 | every camera mode with its options |
 | `flight-hud scene overlay [--json]` | S3 | every table and option of the scene file's `[overlay]` |
 
 The scene commands take a scene file (`--scene`, see [SCENE.md](SCENE.md),
 "Scene file"); an option given on the command line overrides the file,
-which overrides the built-in default.
+which overrides the built-in default. `scene events`, `scene check` and
+`scene preview` are the loop an agent directs a clip with
+([DIRECTING.md](DIRECTING.md)).
 
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.

@@ -77,6 +77,10 @@ src/flight_hud/
     shadow.py            the aircraft's shadows on the ground
     track.py             the trail behind an aircraft
     camera.py            camera modes (orbit, fit, chase, fixed, top), shots, blends
+                         and keeping both shots' aircraft in view during a blend
+    shotcheck.py         `scene check` warnings: fast blends, aircraft a shot loses
+    events.py            `scene events`: facts of the fight for planning shots
+    sheet.py             `scene preview`: contact sheet of the clip
     cone.py              scoring cone: the duel rule's zone as a translucent
                          volume, nine looks (default rim)               [S3]
     renderer.py          builds the scene, renders one frame for a time
@@ -185,6 +189,7 @@ bearing = 200
 elevation = 20
 turn_rate = 5
 blend = 1.0                    # seconds of smooth change from the previous shot (0 = cut)
+# blend_keep = true            # during the blend keep both shots' aircraft in view
 ```
 
 `[aircraft_defaults]` is a table of its own because TOML cannot make
@@ -220,6 +225,38 @@ heading as its up, so it has no look-at singularity; blending into or out of
 it turns the picture by spherical interpolation of the two orientations, the
 short way, so it never flips. The pace is smootherstep, which starts and
 ends without a jolt.
+
+**Keeping the aircraft in view** (`blend_keep`, on by default). Each shot
+frames some aircraft: the one an `orbit` or `chase` looks at, the group a
+`fit`, `top` or `fixed` keeps in frame. During a blend the union of both
+shots' aircraft is kept inside the frame less a margin of 0.25: one framed
+by both shots throughout, one of the first shot only over the first half
+of the blend (then it may leave as the view arrives at the second shot),
+one of the second shot only from the middle on. Joining or leaving is
+gradual: such an aircraft is replaced by a stand-in that moves from the
+point looked at out to it as the blend goes on, so the correction grows at
+the blend's own pace. Where the plain blend does not show them, the eye
+moves back along its line of sight just as far as needed (the field of
+view widens only where the ground stops the eye). The blend still starts
+and ends exactly on the two shots' views, without a pop. Keeping can make a
+blend move faster; `scene check` reports it.
+
+**Checking the shots.** `flight-hud scene check` warns, without failing,
+about:
+
+- blends that move the camera fast: the peak speed of the eye, in viewing
+  distances (eye to the point looked at) per second of video, and the peak
+  turn of the view, degrees per second of video, both measured with the
+  flight time held still so they are what the blend adds. Above 1 distance
+  per second or 45 degrees per second (`--max-eye-rate`,
+  `--max-turn-rate`) it names the blend length that would stay under both
+  (the rates shrink in proportion to the length);
+- aircraft a shot frames that leave the picture or are drawn smaller than
+  4 pixels (`--min-pixels`), with the time ranges; checked every 0.05 s of
+  flight over the clip.
+
+Directing a clip (which camera when, blends, the check and preview loop) is
+described for the agent that does it in [DIRECTING.md](DIRECTING.md).
 
 **Command line over the file.** An option given on the command line wins
 over the file, which wins over the built-in default. `--size`, `--fps`,
