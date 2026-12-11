@@ -180,6 +180,30 @@ def test_look_colours_turn_green_while_scoring():
         assert np.all((idle >= 0) & (idle <= 1)), name
 
 
+def test_round_two_looks_are_kept_with_the_first():
+    first = {"veil", "mist", "tinted", "outline", "rim"}
+    second = {"haze", "capped", "contour", "sheath"}
+    assert first | second <= set(LOOKS)
+    for name in second:
+        look = LOOKS[name]
+        assert look.cap > 0 and look.edge, name  # cap layers and a grey-blue edge
+        assert 0.15 <= look.tint <= 0.55, name
+
+
+def test_edge_colour_is_darker_and_turns_green():
+    from flight_hud.scene.cone import edge_color
+
+    look = LOOKS["contour"]
+    fill, _, _ = look_colors(look, "#0072B2", 0.0)
+    edge = edge_color(look, "#0072B2", 0.0)
+    assert edge.sum() < fill.sum()  # dims a bright sky instead of whitening it
+    hit = edge_color(look, "#0072B2", 1.0)
+    assert hit[1] > hit[0] and hit[1] > hit[2]
+    assert np.allclose(
+        edge_color(LOOKS["veil"], "#0072B2", 0.0), look_colors(LOOKS["veil"], "#0072B2", 0.0)[0]
+    )  # no edge colour: the fill's
+
+
 def test_unknown_look():
     pytest.importorskip("pygfx")
     from flight_hud.scene.cone import ScoringCone
@@ -284,6 +308,24 @@ def test_cone_changes_pixels_inside_its_outline_only(gpu, tmp_path):
     assert inner.sum() > 1500  # the zone is well in the frame
     assert changed[outside].sum() == 0
     assert changed[inner].mean() > 0.6
+
+
+def test_outline_band_marks_the_silhouette_only(gpu, tmp_path):
+    r, _ = _scene(tmp_path)
+    plain = r.render(1.0).astype(int)
+    from flight_hud.scene.cone import attach_cones
+
+    (cone, _) = attach_cones(r, with_look("veil", body=0.0, rings=(), band=0.6))
+    drawn = r.render(1.0).astype(int)
+    changed = np.abs(drawn[..., :3] - plain[..., :3]).max(axis=-1) > 2
+    hull = _hull(_project(r, _zone_outline(cone)))
+    shape = changed.shape
+    assert changed[~_mask(hull, shape, 3.0)].sum() == 0
+    # Looking through the middle of the zone the band leaves the view clear.
+    middle = _project(r, _zone_outline(cone)).mean(axis=0).astype(int)
+    x, y = middle
+    assert not changed[y - 3 : y + 4, x - 3 : x + 4].any()
+    assert changed.sum() > 200  # but it is drawn along the edge
 
 
 def test_opponent_inside_stays_visible(gpu, tmp_path):

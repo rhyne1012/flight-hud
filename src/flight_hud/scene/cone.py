@@ -143,8 +143,19 @@ class ConeLook:
     - ``far_fade``: density at the far end relative to the near end.
     - ``soft``: edge softness: radial (fraction of the half angle), near and
       far (metres).
+    - ``cap``: density in a layer ``cap_width`` metres thick just inside each
+      end cap (the far one times ``cap_far``), so the two ends read as
+      surfaces.
+    - ``band``: opacity of a soft outline where the view ray only grazes
+      the side wall (closest to the axis beyond 1 - ``band_width`` of the
+      half angle), in the edge colour; it depends on the view, so it marks
+      the silhouette without clouding the inside as a shell does face-on.
     - ``tint``: 0 neutral white, 1 the owner's colour; ``scoring_gain``
       multiplies the densities while scoring, when the colour turns green.
+    - ``edge``: colour of the shell and the cap layers ("" = the fill
+      colour); a grey-blue darker than the fill dims a bright sky or haze
+      behind the outline instead of whitening it. ``edge_tint`` mixes the
+      owner's colour into it.
     - lines (screen pixels wide; alpha 0 = none): rings round the zone at
       ``rings`` (metres), the two silhouette lines along its side, and a
       faint axis from the nose to the near end.
@@ -155,9 +166,16 @@ class ConeLook:
     shell: float = 0.0
     shell_width: float = 0.15
     far_fade: float = 0.5
+    cap: float = 0.0
+    cap_width: float = 0.8
+    cap_far: float = 0.7
+    band: float = 0.0
+    band_width: float = 0.12
     soft: tuple[float, float, float] = (0.04, 0.3, 1.5)
     tint: float = 0.0
     neutral: str = "#f4f6f8"
+    edge: str = ""
+    edge_tint: float = 0.0
     scoring_gain: float = 1.5
     green_mix: float = 0.75
     rings: tuple[float, ...] = (20.0, 40.0)
@@ -235,6 +253,83 @@ LOOKS: dict[str, ConeLook] = {
         ring_width=1.0,
         note="Fresnel-like shell, clear centre and dense silhouette (for comparison)",
     ),
+    # Round two: misty like veil, but the shape reads in one still.
+    "haze": ConeLook(
+        body=0.028,
+        far_fade=0.9,
+        cap=0.035,
+        cap_width=1.0,
+        band=0.16,
+        band_width=0.16,
+        soft=(0.03, 0.25, 1.0),
+        tint=0.3,
+        neutral="#d4dbe2",
+        edge="#8e9aa8",
+        scoring_gain=1.25,
+        rings=(20.0, 40.0),
+        ring_alpha=0.6,
+        ring_width=1.2,
+        steps=32,
+        note="veil made clearer: even mist along the length, a faint grey-blue outline and caps",
+    ),
+    "capped": ConeLook(
+        body=0.024,
+        far_fade=0.9,
+        cap=0.12,
+        cap_width=1.0,
+        band=0.2,
+        band_width=0.14,
+        soft=(0.03, 0.25, 1.0),
+        tint=0.35,
+        neutral="#d4dbe2",
+        edge="#7d8a99",
+        scoring_gain=1.25,
+        rings=(20.0, 40.0),
+        ring_alpha=0.75,
+        ring_width=1.5,
+        ring_back=0.3,
+        steps=40,
+        note="even mist with denser layers at the 20 and 40 m caps and firmer end rings",
+    ),
+    "contour": ConeLook(
+        body=0.022,
+        far_fade=0.9,
+        cap=0.07,
+        cap_width=1.0,
+        band=0.3,
+        band_width=0.1,
+        soft=(0.03, 0.25, 1.0),
+        tint=0.35,
+        neutral="#d4dbe2",
+        edge="#718091",
+        edge_tint=0.15,
+        scoring_gain=1.25,
+        rings=(20.0, 40.0),
+        ring_alpha=0.7,
+        ring_width=1.3,
+        silhouette_alpha=0.3,
+        steps=40,
+        note="mist with a soft grey-blue outline, cap layers, rings and faint silhouette lines",
+    ),
+    "sheath": ConeLook(
+        body=0.01,
+        far_fade=0.85,
+        cap=0.05,
+        cap_width=1.0,
+        band=0.42,
+        band_width=0.22,
+        soft=(0.03, 0.3, 1.0),
+        tint=0.3,
+        neutral="#dde2e7",
+        edge="#8d99a6",
+        edge_tint=0.12,
+        scoring_gain=1.25,
+        rings=(20.0, 40.0),
+        ring_alpha=0.55,
+        ring_width=1.2,
+        steps=40,
+        note="rim made soft: a broad grey outline instead of a bright shell, a clear inside",
+    ),
 }
 
 
@@ -242,6 +337,16 @@ def _linear(color: str) -> np.ndarray:
     c = color.lstrip("#")
     srgb = np.array([int(c[i : i + 2], 16) for i in (0, 2, 4)]) / 255.0
     return srgb_to_linear(srgb)
+
+
+def edge_color(look: ConeLook, owner: str, level: float) -> np.ndarray:
+    """Colour (linear RGB) of the shell and the cap layers."""
+    if not look.edge:
+        return look_colors(look, owner, level)[0]
+    base = _linear(look.edge)
+    idle = np.clip(base + (_linear(owner) - base) * look.edge_tint, 0.0, 1.0)
+    green = base + (_linear(GREEN) - base) * look.green_mix
+    return idle + (green - idle) * level
 
 
 def look_colors(look: ConeLook, owner: str, level: float, won: bool = False):
@@ -430,8 +535,10 @@ class ScoringCone:
             geo=(np.tan(g.half_angle), g.near_m, g.far_m, 1.0 if g.caps == "flat" else 0.0),
             soft=(*lk.soft, self.ground_y),
             dens=(lk.body * gain, lk.shell * gain, lk.shell_width, lk.far_fade),
-            prof=(lk.core, float(lk.steps), 0.0, 0.0),
+            prof=(lk.core, float(lk.steps), lk.band_width, 0.0),
+            caps=(lk.cap * gain, lk.cap_width, lk.cap_far, lk.band),
             color=(*fill, 1.0),
+            edge=(*edge_color(lk, self.owner_color, self._level), 1.0),
         )
 
 
@@ -492,8 +599,10 @@ def _gfx_classes():
             geo="4xf4",  # tan(half angle), near, far, flat caps
             soft="4xf4",  # radial, near (m), far (m), ground height (world y)
             dens="4xf4",  # body, shell, shell width, far fade
-            prof="4xf4",  # core, steps
-            color="4xf4",  # linear RGB
+            prof="4xf4",  # core, steps, outline band width
+            caps="4xf4",  # cap layer density, width (m), far cap share, band alpha
+            color="4xf4",  # linear RGB of the body
+            edge="4xf4",  # linear RGB of the shell and the cap layers
         )
 
         def __init__(self) -> None:
@@ -598,8 +707,8 @@ fn inside_shape(p: vec3<f32>, k: f32) -> bool {
     return p.z > 0.0 && dot(p.xy, p.xy) <= k * p.z * p.z;
 }
 
-// Density per metre at a point (cone axes); x = all, y = its body share.
-fn density(p: vec3<f32>) -> f32 {
+// Density per metre at a point (cone axes): x = body, y = shell and caps.
+fn density(p: vec3<f32>) -> vec2<f32> {
     let tan_a = u_material.geo.x;
     let near = u_material.geo.y;
     let far = u_material.geo.z;
@@ -615,14 +724,23 @@ fn density(p: vec3<f32>) -> f32 {
     let window = smoothstep(near - sn, near + sn, dist)
         * (1.0 - smoothstep(far - sf, far + sf, dist));
     let along = mix(1.0, u_material.dens.w, clamp((dist - near) / (far - near), 0.0, 1.0));
-    var body = 1.0 - smoothstep(1.0 - su, 1.0 + su, u);
+    let inside = 1.0 - smoothstep(1.0 - su, 1.0 + su, u);
+    var body = inside;
     if (u_material.prof.x > 0.0) {
         body = pow(max(1.0 - u * u, 0.0), u_material.prof.x);
     }
     let w = u_material.dens.z;
     let x = (u - (1.0 - w)) / w;
     let shell = exp(-x * x) * (1.0 - smoothstep(1.0, 1.0 + su, u));
-    return (u_material.dens.x * body + u_material.dens.y * shell) * window * along;
+    // Thin layers just inside the two end caps.
+    let cw = max(u_material.caps.y, 1e-3);
+    let xn = (dist - near - 0.5 * cw) / (0.5 * cw);
+    let xf = (dist - far + 0.5 * cw) / (0.5 * cw);
+    let layers = u_material.caps.x * (exp(-xn * xn) + u_material.caps.z * exp(-xf * xf)) * inside;
+    return vec2<f32>(
+        u_material.dens.x * body * window * along,
+        u_material.dens.y * shell * window * along + layers,
+    );
 }
 
 @fragment
@@ -701,17 +819,39 @@ fn fs_main(varyings: Varyings) -> FragmentOutput {
     }
     let n = max(i32(u_material.prof.y), 4);
     let dt = (t1 - t0) / f32(n);
-    var tau = 0.0;
+    var tau = vec2<f32>(0.0, 0.0);
+    var u_min = 9.0;
+    let tan_a = u_material.geo.x;
     for (var i = 0; i < n; i = i + 1) {
         let t = t0 + (f32(i) + 0.5) * dt;
-        tau = tau + density(o + t * d) * dt;
+        let p = o + t * d;
+        tau = tau + density(p) * dt;
+        var dist = length(p);
+        if (u_material.geo.w > 0.5) {
+            dist = p.z;
+        }
+        if (dist >= u_material.geo.y && dist <= u_material.geo.z) {
+            u_min = min(u_min, atan2(length(p.xy), p.z) / atan(tan_a));
+        }
     }
-    let alpha = 1.0 - exp(-tau);
+    // The outline band: rays that pass the zone only near its wall (closest
+    // to the axis at more than 1 - width of the half angle) are the
+    // silhouette; drawn once, by the half that starts the ray.
+    var band = 0.0;
+    let bw = max(u_material.prof.z, 1e-3);
+    if (t0 == a && u_min <= 1.0) {
+        let xb = (u_min - (1.0 - 0.5 * bw)) / (0.5 * bw);
+        band = u_material.caps.w * exp(-xb * xb);
+    }
+    let total = tau.x + tau.y;
+    let vol = 1.0 - exp(-total);
+    let alpha = 1.0 - (1.0 - vol) * (1.0 - band);
     if (alpha < 1.0 / 1024.0) {
         discard;
     }
+    let rgb = (u_material.color.rgb * tau.x + u_material.edge.rgb * tau.y) / max(total, 1e-9);
     var out: FragmentOutput;
-    out.color = vec4<f32>(u_material.color.rgb * alpha, alpha);
+    out.color = vec4<f32>(rgb * vol * (1.0 - band) + u_material.edge.rgb * band, alpha);
     return out;
 }
 """
