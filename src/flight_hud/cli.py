@@ -828,6 +828,14 @@ SceneBgOpt = Annotated[
 SceneSizeOpt = Annotated[
     str | None, typer.Option(help="Frame size WIDTHxHEIGHT. Default: 1920x1080.")
 ]
+NoOverlayOpt = Annotated[
+    bool,
+    typer.Option(
+        "--no-overlay",
+        help="Leave out the 2D overlay (labels, line of sight, title, clock) the scene file's "
+        "[overlay] table asks for.",
+    ),
+]
 
 
 def _scene_extra():
@@ -851,7 +859,8 @@ def _load_scene(scene: Path | None, overrides):
 
 
 def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
-               elevation, fov, turn_rate, ground, background, size, **output):  # fmt: skip
+               elevation, fov, turn_rate, ground, background, size, no_overlay=False,
+               **output):  # fmt: skip
     from flight_hud.scene.config import Overrides
 
     shot = {
@@ -860,7 +869,7 @@ def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_
     }  # fmt: skip
     return Overrides(
         input=acmi, size=size, palette=background, ground=ground, model=model, nose=nose,
-        up=up, span=span, scale=scale, trail=trail, camera=camera,
+        up=up, span=span, scale=scale, trail=trail, camera=camera, no_overlay=no_overlay,
         shot={k: v for k, v in shot.items() if v is not None}, **output,
     )  # fmt: skip
 
@@ -889,13 +898,16 @@ def scene_frame(
     ground: GroundOpt = None,
     background: SceneBgOpt = None,
     size: SceneSizeOpt = None,
+    no_overlay: NoOverlayOpt = False,
 ) -> None:
     """Render one frame of the 3D scene, to check a shot before a clip.
 
     The frame shows the shot that is active at --at (blended, if it is
-    within a shot's blend), exactly as the clip shows it then.
+    within a shot's blend) and the overlay, exactly as the clip shows them
+    then.
     """
     from flight_hud.preview import save_png
+    from flight_hud.scene.clip import render_frame
 
     with _errors():
         _scene_extra()
@@ -903,13 +915,13 @@ def scene_frame(
             scene,
             _overrides(
                 acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
-                elevation, fov, turn_rate, ground, background, size,
+                elevation, fov, turn_rate, ground, background, size, no_overlay,
             ),
         )  # fmt: skip
         if not 0.0 <= at <= s.file.duration:
             raise ValueError(f"--at must be within 0 to {s.file.duration:.1f} s (file length)")
         renderer = s.renderer()
-        save_png(renderer.render(at), out)
+        save_png(render_frame(renderer, at, s.overlay(renderer)), out)
         director = renderer.director
         i = director.active(at)
         share = director.blending(at)
@@ -957,6 +969,7 @@ def scene_clip(
     ground: GroundOpt = None,
     background: SceneBgOpt = None,
     size: SceneSizeOpt = None,
+    no_overlay: NoOverlayOpt = False,
 ) -> None:
     """Render a stretch of the flight as a 3D scene video (H.264 MP4).
 
@@ -973,15 +986,17 @@ def scene_clip(
             scene,
             _overrides(
                 acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
-                elevation, fov, turn_rate, ground, background, size,
+                elevation, fov, turn_rate, ground, background, size, no_overlay,
                 start=start, end=end, speed=speed, fps=fps,
             ),
         )  # fmt: skip
         from flight_hud.scene.clip import render_clip
 
+        renderer = s.renderer()
         stats = render_clip(
-            s.renderer(), s.start, s.end, out, s.fps, s.speed, encoder,
+            renderer, s.start, s.end, out, s.fps, s.speed, encoder,
             progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
+            overlay=s.overlay(renderer),
         )  # fmt: skip
     typer.echo(
         f"wrote {out} ({stats.frames} frames, {stats.video_s:.1f} s of video showing "
@@ -1043,6 +1058,27 @@ def scene_cameras(
             default = json.dumps(o["default"], ensure_ascii=False, default=str)
             line = f"    {o['name']} = {default}"
             typer.echo(f"{line:<34} {o['type']:<22} {o['help']}".rstrip())
+        typer.echo("")
+
+
+@scene_app.command(name="overlay")
+def scene_overlay(
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """List the tables and options of a scene file's [overlay] (the 2D layer)."""
+    from flight_hud.scene.overlay.config import describe_overlay
+
+    items = describe_overlay()
+    if as_json:
+        typer.echo(json.dumps(items, indent=2, ensure_ascii=False, default=str))
+        return
+    for item in items:
+        typer.echo(f"[{item['table']}]")
+        typer.echo(f"  {item['summary']}")
+        for o in item["options"]:
+            default = json.dumps(o["default"], ensure_ascii=False, default=str)
+            line = f"    {o['name']} = {default}"
+            typer.echo(f"{line:<44} {o['help']}".rstrip())
         typer.echo("")
 
 

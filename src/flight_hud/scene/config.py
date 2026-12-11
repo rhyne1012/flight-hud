@@ -38,9 +38,11 @@ from pydantic import (
 
 from flight_hud.hud.background import PALETTES
 from flight_hud.scene.camera import CAMERAS, CameraMode, Director, Orbit, Shot
+from flight_hud.scene.overlay.config import OverlayConfig
 
 if typing.TYPE_CHECKING:
     from flight_hud.scene.model import Model
+    from flight_hud.scene.overlay import Overlay
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
     from flight_hud.source.acmi import AcmiFile, AcmiObject
 
@@ -179,6 +181,7 @@ class AircraftEntry(_Table):
 
     object: str  # ACMI id as written in the file, e.g. "101"
     name: str | None = None  # label (default: the file's CallSign, Name or id)
+    role: str | None = None  # overlay: text after the callsign (default: the file's Pilot)
     show: bool = True  # false: leave this object out
     model: str | None = None  # name of a [models.NAME] table (default: aircraft_defaults)
     color: str | None = None  # "#rrggbb" or an ACMI colour name (default: aircraft_defaults)
@@ -244,6 +247,7 @@ class SceneConfig(_Table):
     aircraft_defaults: AircraftDefaults = Field(default_factory=AircraftDefaults)  # the table
     aircraft: list[AircraftEntry] = Field(default_factory=list)  # [[aircraft]]
     shot: list[ShotConfig] = Field(default_factory=list)  # [[shot]] (none: one orbit shot)
+    overlay: OverlayConfig | None = None  # [overlay]: the 2D layer (none: no overlay)
 
     @model_validator(mode="after")
     def _references(self):
@@ -408,6 +412,7 @@ class Overrides:
     scale: float | None = None
     trail: float | None = None
     camera: str | None = None
+    no_overlay: bool = False
     # Camera options by their scene-file key: target, range, bearing, ...
     shot: dict[str, Any] = field(default_factory=dict)
 
@@ -423,6 +428,7 @@ def apply_overrides(data: dict[str, Any], o: Overrides) -> dict[str, Any]:
     - --camera: the file's shots are replaced by one shot of that mode.
     - Camera options (--target, --range, --bearing, --elevation, --fov,
       --turn-rate): set in every shot whose camera mode has that option.
+    - --no-overlay: the [overlay] table is dropped.
     """
     import copy
 
@@ -468,6 +474,8 @@ def apply_overrides(data: dict[str, Any], o: Overrides) -> dict[str, Any]:
         for a in d.get("aircraft") or []:
             if isinstance(a, dict):
                 a.pop("trail", None)
+    if o.no_overlay:
+        d.pop("overlay", None)
     if o.camera is not None:
         d["shot"] = [{"camera": o.camera}]
     if o.shot:
@@ -508,6 +516,7 @@ class AircraftPlan:
     model: str
     trail: float
     trail_width: float
+    role: str = ""
 
     @property
     def key(self) -> str:
@@ -582,13 +591,40 @@ class Scene:
             for a in self.aircraft
         ]  # fmt: skip
 
+    @property
+    def overlay_config(self) -> OverlayConfig | None:
+        ov = self.config.overlay
+        return ov if ov is not None and ov.show else None
+
     def renderer(self, supersample: float = 2.0) -> SceneRenderer:
+        """The 3D renderer. With an overlay that draws its own 2D trails, the
+        renderer's 3D trails are left out."""
         from flight_hud.scene.renderer import SceneRenderer
 
+        aircraft = self.build_aircraft()
+        ov = self.overlay_config
+        if ov is not None and ov.trail.style != "3d":
+            for ac in aircraft:
+                ac.trail_s = 0.0
         return SceneRenderer(
-            self.build_aircraft(), self.origin, self.size, self.palette, self.director(),
+            aircraft, self.origin, self.size, self.palette, self.director(),
             supersample=supersample,
         )  # fmt: skip
+
+    def overlay(self, renderer: SceneRenderer) -> Overlay | None:
+        """The 2D layer for this scene and renderer, or None without [overlay]."""
+        from flight_hud.scene.overlay import Member, Overlay
+
+        ov = self.overlay_config
+        if ov is None:
+            return None
+        members = [Member(a.key, a.name, a.role, a.color, a.trail) for a in self.aircraft]
+        flights = [a.object.flight for a in self.aircraft]
+        cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
+        try:
+            return Overlay(ov, members, renderer.projector, flights, self.file.duration, cuts)
+        except ValueError as e:
+            raise SceneError(str(e)) from None
 
     def describe_shot(self, i: int) -> str:
         shot = self.shots[i]
@@ -688,6 +724,7 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
                 (e and e.model) or d.model,
                 d.trail if e is None or e.trail is None else e.trail,
                 d.trail_width if e is None or e.trail_width is None else e.trail_width,
+                (e and e.role) if (e and e.role is not None) else (o.pilot or ""),
             )
         )
     if not shown:
@@ -730,6 +767,14 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
                 problems.append(
                     f"shot[{i}] ({s.camera.name}): no aircraft {key!r}{hint}; "
                     f"aircraft: {', '.join(shown_keys)}"
+                )
+    ov = config.overlay
+    if ov is not None and ov.pair is not None:
+        for k in ov.pair:
+            if k not in shown_keys:
+                hint = _did_you_mean(k, shown_keys)
+                problems.append(
+                    f"overlay.pair: no aircraft {k!r}{hint}; aircraft: {', '.join(shown_keys)}"
                 )
     if problems:
         raise SceneError("scene does not fit its file " + str(file.path) + ":\n  "
