@@ -247,9 +247,10 @@ def test_hit_row_follows_the_opponent_scoring():
 # --- the synthetic duel for placement and drawing ----------------------------------------
 
 
-def duel_scene(config: OverlayConfig | None = None, size=(960, 540), seconds=10.0):
-    """Two aircraft on crossing circles under a fit camera, and their overlay
-    (no renderer: the projector works from the tracks alone)."""
+def duel_scene(config: OverlayConfig | None = None, size=(960, 540), seconds=10.0, shots=None):
+    """Two aircraft on crossing circles under a fit camera (or ``shots``:
+    ``Shot``s; a shot without blend is a cut), and their overlay (no
+    renderer: the projector works from the tracks alone)."""
     pytest.importorskip("trimesh")
     from flight_hud.scene.camera import Director, Fit, Tracks
     from flight_hud.scene.model import placeholder_model
@@ -271,13 +272,75 @@ def duel_scene(config: OverlayConfig | None = None, size=(960, 540), seconds=10.
     origin = (0.0, 0.0, 0.0)
     tracks = Tracks([ac.subject(origin, str(i)) for i, ac in enumerate(aircraft)],
                     size[0] / size[1])  # fmt: skip
-    director = Director.single(Fit(bearing=200.0, elevation=60.0, margin=0.45))
+    if shots is None:
+        director = Director.single(Fit(bearing=200.0, elevation=60.0, margin=0.45))
+    else:
+        director = Director(shots)
+    cuts = [s.start for s in director.shots[1:] if s.blend <= 0]
     projector = Projector(aircraft, origin, size, lambda t: director.view(t, tracks), tracks.keys)
     members = [Member(a.key, a.name, f"pilot {a.name}", a.color, a.trail_s) for a in aircraft]
     config = config or OverlayConfig.model_validate(
         {"title": {"text": "Synthetic duel", "subtitle": "two circles"}}
     )
-    return aircraft, Overlay(config, members, projector, flights, seconds)
+    return aircraft, Overlay(config, members, projector, flights, seconds, cuts)
+
+
+def directed_shots():
+    """Cuts and blends between camera modes over the synthetic duel: a side
+    view, a cut to a chase of A (B leaves and re-enters the frame), a blend
+    to a top view through the merge, a cut to a chase of B, a blend back to
+    a side view."""
+    from flight_hud.scene.camera import Chase, Fit, Shot, Top
+
+    return [
+        Shot(0.0, Fit(bearing=200.0, elevation=25.0, margin=0.25)),
+        Shot(2.0, Chase(target="101", range=22.0, elevation=15.0, bearing=-40.0, fov=55.0)),
+        Shot(4.0, Top(margin=0.3), blend=1.5),
+        Shot(6.3, Chase(target="102", range=25.0, elevation=12.0, fov=50.0)),
+        Shot(8.0, Fit(bearing=100.0, elevation=20.0, margin=0.3), blend=1.5),
+    ]
+
+
+def placement_faults(ov, times) -> list[tuple[float, object, str]]:
+    """Every fault of the overlay's placement at ``times``, as drawn: a label
+    or the readout outside the safe area, over the title or clock, over
+    another label or the readout, over an aircraft or a designator square;
+    a label at rest over the line of sight (moving, it may cross it)."""
+    from flight_hud.scene.overlay.placement import (
+        los_segment,
+        outside,
+        points_in,
+        rect_overlap_area,
+        segment_in_boxes,
+    )
+
+    plan = ov.plan()
+    out = []
+    for t in times:
+        t = float(t)
+        on, labels, rbox = _boxes_at(ov, t)
+        boxes = {i: np.array(b[0]) for i, b in labels.items()}
+        if rbox is not None:
+            boxes["readout"] = np.array(rbox)
+        squares = [np.array(q) for q in ov.squares(t, on)]
+        seg = los_segment(on[0], on[1], ov.config.label.gap)
+        for k, box in boxes.items():
+            if outside(box, ov.safe) > 1e-6:
+                out.append((t, k, "outside the safe area"))
+            if any(rect_overlap_area(box, np.array(r)) > 0 for r in ov.keepouts):
+                out.append((t, k, "over the title or clock"))
+            for k2, other in boxes.items():
+                if k2 != k and rect_overlap_area(box, other) > 0:
+                    out.append((t, k, f"over {k2}"))
+            for a in on:
+                if a.visible and points_in(a.points, box[None])[0] > 0:
+                    out.append((t, k, f"over aircraft {a.key}"))
+            if any(rect_overlap_area(box, q) > 0 for q in squares):
+                out.append((t, k, "over a designator square"))
+            at_rest = k != "readout" and not _moving(plan.labels[k], t)
+            if seg is not None and at_rest and segment_in_boxes(seg[0], seg[1], box) > 0:
+                out.append((t, k, "on the line of sight at rest"))
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -295,45 +358,69 @@ def _boxes_at(ov, t):
 
 def _moving(track, t: float) -> bool:
     """Whether a planned element is on its way between two places at ``t``."""
-    k = int(np.clip(np.searchsorted(track.times, t + 1e-9, side="right") - 1, 0,
-                    len(track.times) - 1))  # fmt: skip
-    return not np.allclose(track.at(t), track.params[track.states[k]], atol=1e-6)
+    return bool(track.evaluate([t])[1][0])
 
 
 def test_placement_keeps_clear(duel):
-    """At every 1/30 s: no label or readout over an aircraft or over another
-    label or the readout, inside the safe area (within a few pixels: the plan
-    is made every 0.1 s), and no label at rest over the line of sight. A
-    label on its way round its aircraft may pass over the line of sight: it
-    must cross it to get from one side of it to the other."""
-    from flight_hud.scene.overlay.placement import (
-        los_segment,
-        points_in,
-        rect_overlap_area,
-        segment_in_boxes,
-    )
-
+    """At every 1/30 s and every 1/120 s: no label or readout over an
+    aircraft, a designator square, another label or the readout, the title
+    or clock, or outside the safe area; no label at rest over the line of
+    sight. A label on its way round its aircraft may pass over the line of
+    sight: it must cross it to get from one side of it to the other."""
     _, ov = duel
+    assert placement_faults(ov, np.arange(0.0, 10.0, 1 / 30)) == []
+    assert placement_faults(ov, np.arange(0.0, 10.0, 1 / 120)) == []
+
+
+SCORING_ZONE = {"max_range": 150.0, "half_angle": 12.0}  # A scores on B from about 6.4 s
+
+
+@pytest.mark.parametrize("offscreen", ["edge", "hide"])
+def test_placement_keeps_clear_through_cuts_and_blends(offscreen):
+    """The same at every frame (and every 1/120 s) of a clip with cuts and
+    blends between camera modes, an aircraft leaving the frame and the
+    designator square, including the first frame after each cut and every
+    frame of every move."""
+    config = OverlayConfig.model_validate(
+        {"title": {"text": "Synthetic duel", "subtitle": "cuts and blends"},
+         "scoring": SCORING_ZONE, "label": {"offscreen": offscreen}}
+    )  # fmt: skip
+    _, ov = duel_scene(config, shots=directed_shots())
     plan = ov.plan()
-    for t in np.arange(0.0, 10.0, 1 / 30):
-        on, labels, rbox = _boxes_at(ov, t)
-        boxes = {i: np.array(b[0]) for i, b in labels.items()}
-        if rbox is not None:
-            boxes["readout"] = np.array(rbox)
-        for k, box in boxes.items():
-            for a in on:
-                assert points_in(a.points, box[None])[0] == 0, (t, k, a.key)
+    assert sum(np.count_nonzero(np.diff(t.states)) for t in plan.labels.values()) > 0
+    times = np.unique(np.concatenate([np.arange(0.0, 10.0, 1 / 120), ov.cuts]))
+    assert placement_faults(ov, times) == []
+
+
+def test_offscreen_label_at_the_frame_edge():
+    """In a chase of A, B leaves the frame: with ``offscreen = "edge"`` its
+    label stays inside the safe area with its leader pointing to where B
+    is; with "hide" it has none."""
+    from flight_hud.scene.camera import Chase, Shot
+
+    shots = [Shot(0.0, Chase(target="101", range=22.0, elevation=15.0, fov=40.0))]
+    seen = {}
+    for mode in ("edge", "hide"):
+        config = OverlayConfig.model_validate({"label": {"offscreen": mode}})
+        _, ov = duel_scene(config, shots=shots)
+        w, h = ov.frame[2], ov.frame[3]
+        for t in np.arange(0.0, 10.0, 0.1):
+            on, labels, _ = _boxes_at(ov, float(t))
+            b = on[1]
+            if not b.visible or (0 <= b.xy[0] <= w and 0 <= b.xy[1] <= h):
+                continue
+            seen[mode] = seen.get(mode, 0) + 1
+            if mode == "hide":
+                assert 1 not in labels
+                continue
+            box, start, end, _ = labels[1]
             x0, y0, x1, y1 = ov.safe
-            assert box[0] >= x0 - 8 and box[1] >= y0 - 8, (t, k)
-            assert box[2] <= x1 + 8 and box[3] <= y1 + 8, (t, k)
-            for k2, other in boxes.items():
-                if k2 != k:
-                    assert rect_overlap_area(box, other) <= 0, (t, k, k2)
-        seg = los_segment(on[0], on[1], ov.config.label.gap)
-        if seg is not None:
-            for i, box in boxes.items():
-                if i != "readout" and not _moving(plan.labels[i], t):
-                    assert segment_in_boxes(seg[0], seg[1], box) == 0, (t, i)
+            assert x0 - 1e-6 <= box[0] and box[2] <= x1 + 1e-6, t
+            assert y0 - 1e-6 <= box[1] and box[3] <= y1 + 1e-6, t
+            leader = np.asarray(start) - np.asarray(end)  # from the box towards the aircraft
+            towards = b.xy - np.asarray(end)
+            assert leader @ towards > 0, t
+    assert seen.get("edge", 0) > 3 and seen.get("hide", 0) > 3
 
 
 def test_placement_never_jumps(duel):

@@ -387,6 +387,7 @@ role = "pilot"                 # after the callsign: pilot | name | none
 score = true                   # AIM: own time on target, rule to the winning time
 hit = true                     # HIT: time against this aircraft (the opponent's AIM)
 leaders = [70, 110, 150]       # leader lengths placement may use
+offscreen = "edge"             # aircraft outside the frame: label at the edge | hide
 
 [overlay.line_of_sight]
 style = "plate"                # range R and closure VC on the line between the two
@@ -407,6 +408,7 @@ win_time = 1.0
 dwell = 0.5                    # a label stays at least this long in a place
 ease = 0.3                     # and eases (at least this long) to a new one
 safe_area = 0.05               # margin kept free at each edge, share of the frame
+cache = true                   # keep plans in $FLIGHT_HUD_DATA/cache/overlay
 ```
 
 **Data block.** Callsign and role; speed and height, load factor and
@@ -433,21 +435,56 @@ shown as `--` within 0.4 s of the ends of the data and across gaps.
 
 **Placement.** Planned offline over the whole file (not only the clip), so a
 frame depends on its time alone and `scene frame --at T` is the clip's frame
-at T. Every 0.1 s each label has 30 candidate places (10 directions round
-its aircraft times 3 leader lengths); each is scored for covering an
-aircraft, the line of sight, the other label, the readout, the title and
-clock, the safe area, the last 2 s of trail, and for taste (behind the
-motion, away from the opponent). A Viterbi pass picks the cheapest sequence;
-moving costs extra, more for a longer turn and for whatever the label would
-sweep over on its way. Stays shorter than 0.5 s plus the move out of them
-are merged into a neighbour. A move eases (smootherstep) over 0.3 s, up to
-1.2 s for a long turn or a change of side, ending when the new place becomes
-the better one; labels orbit round their aircraft rather than cut across
-it. The readout is planned the same way along the line of sight. Two
-rounds let labels and readout see each other's eased positions. A camera cut
-(a shot without blend) lets everything move at once. A label passing from
-one side of the line of sight to the other has to cross it; it does so only
+at T. Planning works in reference pixels of a frame 1080 lines high (the
+output's aspect), so a preview sheet and the clip share one plan. Every
+0.1 s each label has 30 candidate places (10 directions round its aircraft
+times 3 leader lengths); each is scored for covering an aircraft, a
+designator square, the line of sight, the other label, the readout, the
+title and clock, the safe area, the last 2 s of trail, and for taste
+(behind the motion, away from the opponent). Covering an aircraft, a
+designator square, the title or clock, another label or the readout, or
+leaving the safe area, and a label at rest on the line of sight, cost far
+more than anything else: they are faults, chosen only where there is no
+other place. A Viterbi pass picks the cheapest sequence; moving costs extra,
+more for a longer turn and for whatever the label would sweep over on its
+way. Stays shorter than 0.5 s plus the move out of them are merged into a
+neighbour (unless both neighbours are faults there). A move eases
+(smootherstep) over 0.3 s, up to 1.2 s for a long turn or a change of side,
+ending when the new place becomes the better one; labels orbit round their
+aircraft rather than cut across it. The readout is planned the same way
+along the visible part of the line between the aircraft. Two rounds let
+labels and readout see each other's eased positions; then every move is
+checked four times per step against everything as it is drawn, and a move
+passing over something is made dearer and planned again (up to 10 times).
+A camera cut (a shot without blend) lets everything move at once, and the
+first frame after it is planned like any other. A label passing from one
+side of the line of sight to the other has to cross it; it does so only
 while moving.
+
+Whatever the plan cannot avoid between its steps is settled when the frame
+is drawn: each box moves the least distance that puts it inside the safe
+area and off the title and clock (always), clear of the other boxes, and
+off the designator squares, the aircraft and (at rest) the line of sight as
+far as those allow; the leader follows its box. On the two real duels this
+moves a box in a few frames by a few pixels; in the synthetic tests
+(`test_placement_keeps_clear*`, every 1/120 s, with cuts and blends between
+`fit`, `chase` and `top`) no fault is left.
+
+**Off-screen aircraft.** An aircraft in front of the camera whose reference
+point is outside the frame keeps its label with `offscreen = "edge"` (the
+default): the leader starts at the nearest point of the frame's edge,
+pointing to where the aircraft left, and the label is placed inside the
+safe area like any other. This keeps the opponent's numbers (and its HIT
+time) on screen through a chase shot without a label popping in and out at
+the frame's edge. `offscreen = "hide"` leaves the label out instead. An
+aircraft behind the camera never has a label.
+
+**Plan cache.** With `cache = true` the plan is kept in
+`$FLIGHT_HUD_DATA/cache/overlay` (else the user's cache folder), keyed by a
+hash of everything it depends on: the projected geometry on the planning
+grid, the label sizes, the placement options and the planner's own source.
+A `scene frame`, `scene preview` or `scene clip` of the same scene after
+the first then skips planning. The files are small and can be deleted.
 
 **Trails.** The 2D trails (dots once a second, line, ribbon) are drawn on a
 layer under the aircraft: the renderer's coverage pass (the aircraft meshes

@@ -147,6 +147,50 @@ class Projector:
         radius = ac.model.radius * ac.scale * focal / depth if depth > NEAR_M else 0.0
         return OnScreen(key, px[0], depth, px[1:][front], radius)
 
+    def arrays(self, times: np.ndarray, views: Sequence[View]):
+        """``at`` for many times at once, as arrays: reference points (A, T, 2),
+        silhouette points (A, T, N, 2) and model radius (A, T), NaN where an
+        aircraft is not drawn (no data, behind the camera) and, among the
+        points, where a point is behind the camera. ``views[k]`` is the view
+        at ``times[k]``. Each element equals what ``at`` gives."""
+        times = np.asarray(times, float)
+        t_n = len(times)
+        bodies = [self._model_points(ac) @ (ac.model.to_body.T * ac.scale) for ac in self.aircraft]
+        n_max = max((len(b) for b in bodies), default=0)
+        a_n = len(self.aircraft)
+        xy = np.full((a_n, t_n, 2), np.nan)
+        pts = np.full((a_n, t_n, n_max, 2), np.nan)
+        radius = np.full((a_n, t_n), np.nan)
+        h = self.size[1]
+        for i, ac in enumerate(self.aircraft):
+            ned, rot = self.poses(i, times)
+            body = bodies[i]
+            world = ned[:, None, :] + np.einsum("nj,tkj->tnk", body, rot)  # (T, N, 3)
+            for k, view in enumerate(views):
+                if not np.isfinite(ned[k]).all():
+                    continue
+                px, z = self.project(view, np.vstack([ned[k][None], world[k]]))
+                depth = float(z[0])
+                front = np.isfinite(px[1:]).all(axis=1)
+                if not (np.isfinite(depth) and depth > NEAR_M and front.any()):
+                    continue
+                xy[i, k] = px[0]
+                pts[i, k, : len(body)] = px[1:]
+                focal = h / 2 / math.tan(math.radians(view.fov) / 2)
+                radius[i, k] = ac.model.radius * ac.scale * focal / depth
+        return xy, pts, radius
+
+    def reference_points(self, times: np.ndarray, views: Sequence[View]) -> np.ndarray:
+        """Each aircraft's projected reference point at ``times`` (each seen
+        with its own view): (A, T, 2), NaN without data or behind the camera."""
+        times = np.asarray(times, float)
+        out = np.full((len(self.aircraft), len(times), 2), np.nan)
+        for i in range(len(self.aircraft)):
+            ned, _ = self.poses(i, times)
+            for k, view in enumerate(views):
+                out[i, k] = self.project(view, ned[k][None])[0][0]
+        return out
+
     def track(self, i: int, times: np.ndarray, view: View) -> np.ndarray:
         """Positions of aircraft ``i`` at ``times`` as pixels (N, 2); NaN
         where there is no data or the point is behind the camera."""
