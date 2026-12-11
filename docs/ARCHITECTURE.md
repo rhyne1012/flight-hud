@@ -422,7 +422,7 @@ copy" for why not on the GPU).
 | `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
 | `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
 | `flight-hud scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E] [--no-overlay]` | S1-S3 | one PNG of the 3D scene: the shot active at T, with the overlay |
-| `flight-hud scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay]` | S1-S3 | H.264 video of the 3D scene with the overlay |
+| `flight-hud scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay] [--jobs N]` | S1-S3 | H.264 video of the 3D scene with the overlay |
 | `flight-hud scene check SCENE [--input ACMI] [--max-eye-rate R] [--max-turn-rate D] [--min-pixels P]` | S2 | checks a scene file against its ACMI file; prints aircraft, models and shots; warns about fast blends and aircraft a shot loses (no GPU) |
 | `flight-hud scene events FILE_OR_SCENE [--json] [--pair A,B]` | S3 | facts of the fight for planning shots: scoring, closest approach, zone limits, merges, who is behind whom, turns, extent (no GPU) |
 | `flight-hud scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | S3 | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |

@@ -214,3 +214,27 @@ def test_changes_in_scoring_are_warned():
     assert changes_in_scoring(d, ev) == [
         "shot 2 (chase): blend 1.50-2.50 s during the scoring of 101 (A), 2.00-3.00 s"
     ]
+
+
+def test_frame_pool_gives_the_frames_of_one_process(gpu, tmp_path):
+    """``scene clip --jobs N``: frames made by worker processes (each with its
+    own renderer and overlay, the plan made once) equal those made in order
+    by one process, through the cuts and the blend."""
+    from flight_hud.scene.clip import frame_times, render_frame
+    from flight_hud.scene.config import load_scene
+    from flight_hud.scene.pool import FramePool
+
+    write_acmi(tmp_path / "duel.acmi")
+    (tmp_path / "s.toml").write_text(
+        SCENE + '\n[overlay]\ntitle = { text = "pool" }\n[overlay.placement]\ncache = false\n'
+    )
+    s = load_scene(tmp_path / "s.toml")
+    times = frame_times(2.5, 7.5, 2, 1.0)
+    renderer = s.renderer()
+    overlay = s.overlay(renderer)
+    alone = [render_frame(renderer, float(t), overlay).copy() for t in times]
+    with FramePool(s, 2) as pool:
+        made = [f.copy() for f in pool.frames(times)]
+    assert len(made) == len(alone)
+    for a, b in zip(alone, made, strict=True):
+        assert np.array_equal(a, b)

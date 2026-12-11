@@ -971,6 +971,15 @@ def scene_clip(
     background: SceneBgOpt = None,
     size: SceneSizeOpt = None,
     no_overlay: NoOverlayOpt = False,
+    jobs: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="Processes making frames side by side, each with its own renderer on the GPU "
+            "(default: 4, fewer on a small machine; 1: this process alone). The frames are the "
+            "same either way.",
+        ),
+    ] = None,
 ) -> None:
     """Render a stretch of the flight as a 3D scene video (H.264 MP4).
 
@@ -991,13 +1000,12 @@ def scene_clip(
                 start=start, end=end, speed=speed, fps=fps,
             ),
         )  # fmt: skip
-        from flight_hud.scene.clip import render_clip
+        from flight_hud.scene.clip import render_scene_clip
+        from flight_hud.scene.pool import default_jobs
 
-        renderer = s.renderer()
-        stats = render_clip(
-            renderer, s.start, s.end, out, s.fps, s.speed, encoder,
-            progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
-            overlay=s.overlay(renderer),
+        stats = render_scene_clip(
+            s, out, encoder, progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
+            jobs=jobs or default_jobs(),
         )  # fmt: skip
     typer.echo(
         f"wrote {out} ({stats.frames} frames, {stats.video_s:.1f} s of video showing "

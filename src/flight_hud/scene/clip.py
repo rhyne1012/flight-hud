@@ -35,8 +35,21 @@ def render_frame(renderer: SceneRenderer, t: float, overlay: Overlay | None = No
     frame = renderer.render(t)
     if overlay is None:
         return frame
-    coverage = renderer.coverage() if overlay.needs_coverage else None
-    return overlay.draw(np.array(frame), t, coverage)
+    out = np.empty(frame.shape, np.uint8)
+    return render_frame_into(renderer, t, overlay, out, frame)
+
+
+def render_frame_into(
+    renderer: SceneRenderer, t: float, overlay: Overlay | None, out: np.ndarray,
+    frame: np.ndarray | None = None,
+) -> np.ndarray:  # fmt: skip
+    """``render_frame`` written into ``out`` (H, W, 4) uint8 (``frame``: the
+    3D frame at ``t`` when already rendered)."""
+    out[...] = renderer.render(t) if frame is None else frame
+    if overlay is not None:
+        coverage = renderer.coverage() if overlay.needs_coverage else None
+        overlay.draw(out, t, coverage)
+    return out
 
 
 def frame_times(start: float, end: float, fps: float, speed: float) -> np.ndarray:
@@ -74,3 +87,39 @@ def render_clip(
             if progress is not None and (i + 1) % 100 == 0:
                 progress(i + 1, n)
     return ClipStats(n, n / fps, end - start, time.perf_counter() - t0)
+
+
+def render_scene_clip(
+    scene,
+    out: str | Path,
+    encoder: str = "nvenc",
+    crf: int | None = 18,
+    progress: Callable[[int, int], None] | None = None,
+    overlay: bool = True,
+    jobs: int = 1,
+) -> ClipStats:
+    """``render_clip`` of a resolved ``Scene`` from its start to its end, with
+    ``jobs`` processes making frames side by side (``FramePool``; 1: this
+    process alone). The frames are the same either way."""
+    times = frame_times(scene.start, scene.end, scene.fps, scene.speed)
+    t0 = time.perf_counter()
+    if jobs <= 1:
+        renderer = scene.renderer()
+        stats = render_clip(
+            renderer, scene.start, scene.end, out, scene.fps, scene.speed, encoder, crf, progress,
+            scene.overlay(renderer) if overlay else None,
+        )  # fmt: skip
+        return ClipStats(stats.frames, stats.video_s, stats.flight_s, time.perf_counter() - t0)
+    from flight_hud.scene.pool import FramePool
+
+    n = len(times)
+    w, h = scene.size
+    with (
+        Encoder(out, w, h, scene.fps, crf=crf, rgba=True, encoder=encoder) as enc,
+        FramePool(scene, jobs, overlay) as pool,
+    ):
+        for i, frame in enumerate(pool.frames(times)):
+            enc.write(frame)
+            if progress is not None and (i + 1) % 100 == 0:
+                progress(i + 1, n)
+    return ClipStats(n, n / scene.fps, scene.end - scene.start, time.perf_counter() - t0)

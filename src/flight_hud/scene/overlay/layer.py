@@ -16,7 +16,9 @@ RGBA frame in place:
 from __future__ import annotations
 
 import math
+import os
 import time
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -50,13 +52,18 @@ from flight_hud.scene.overlay.look import (
 )
 from flight_hud.scene.overlay.measure import Craft, Measures
 from flight_hud.scene.overlay.placement import (
-    Moment,
+    Geometry,
     Plan,
+    clip_line,
+    edge_anchor,
+    free_steps,
     label_box,
     los_segment,
     plan,
     plan_times,
+    reach,
     readout_box,
+    settle,
     unit_vector,
 )
 from flight_hud.scene.overlay.state import Readouts, shooters, units
@@ -80,6 +87,11 @@ class Member:
 
 def scaled(o: OnScreen, k: float) -> OnScreen:
     return OnScreen(o.key, o.xy * k, o.depth, o.points * k, o.radius * k)
+
+
+def _on(xy: np.ndarray, points: np.ndarray) -> OnScreen:
+    """An aircraft drawn at ``xy`` with silhouette ``points`` (NaN rows dropped)."""
+    return OnScreen("", xy, 1.0, points[np.isfinite(points).all(axis=1)])
 
 
 class Overlay:
@@ -164,6 +176,14 @@ class Overlay:
             self.keepouts.append(_grow(self.clock.box(x1, self.clock_y0), SAFE_GAP))
         self._plan: Plan | None = None
         self.plan_seconds = 0.0
+        self.plan_cached = False
+        self._views: dict = {}
+        # Planning works in reference pixels on a frame 1080 lines high.
+        self.frame = (0.0, 0.0, w / self.u, h / self.u)
+        ref = (round(REFERENCE_HEIGHT * w / h), round(REFERENCE_HEIGHT))
+        self.plan_projector = Projector(projector.aircraft, projector.origin, ref,
+                                        projector.view, projector.keys)  # fmt: skip
+        self.plan_projector._points = projector._points
 
     # --- what is drawn --------------------------------------------------------------
 
@@ -193,66 +213,227 @@ class Overlay:
 
     # --- planning ----------------------------------------------------------------------
 
-    def moment(self, t: float) -> Moment:
-        p = self.projector
-        k = 1.0 / self.u
-        view = p.view(t)
-        on = [scaled(o, k) for o in p.at(t, view)]
+    def _view(self, t: float):
+        """The camera's view at ``t``, kept: planning reads each many times."""
+        v = self._views.get(t)
+        if v is None:
+            v = self._views[t] = self.projector.view(t)
+        return v
+
+    def _label_content(self, i: int, t: float) -> Content:
+        """What sizes a label: callsign, role and state (not the values)."""
+        mb = self.members[i]
+        role = {"pilot": mb.role, "name": mb.callsign, "none": ""}[self.config.label.role]
+        if role == mb.callsign and self.config.label.role != "name":
+            role = ""
+        return Content(mb.callsign, role, rgba(mb.color), {}, self.readouts.state(i, t))
+
+    def _anchor(self, xy: np.ndarray) -> np.ndarray:
+        if self.config.label.offscreen == "edge":
+            return edge_anchor(xy, self.frame)
+        return xy
+
+    def _labelled(self, xy: np.ndarray) -> bool:
+        """Whether an aircraft drawn at ``xy`` (ref px; NaN: not drawn) has a label."""
+        if not (self.config.label.show and np.isfinite(xy).all()):
+            return False
+        if self.config.label.offscreen == "edge":
+            return True
+        x0, y0, x1, y1 = self.frame
+        return bool(x0 <= xy[0] <= x1 and y0 <= xy[1] <= y1)
+
+    def geometry(self) -> Geometry:
+        """What placement looks at on the planning grid, in reference pixels.
+        Worked out with a projector of the reference size (1080 lines, the
+        frame's aspect), so frames of any size share one plan."""
+        p = self.plan_projector
+        times = plan_times(self.duration, self.cuts)
+        t_n = len(times)
+        views = [self._view(float(t)) for t in times]
+        xy, pts, radius = p.arrays(times, views)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # steps without the aircraft
+            lo, hi = np.nanmin(pts, axis=2), np.nanmax(pts, axis=2)
+        size = np.hypot(hi[..., 0] - lo[..., 0], hi[..., 1] - lo[..., 1])
         dt = 0.1
-        before = [scaled(o, k).xy for o in p.at(max(t - dt, 0.0))]
-        after = [scaled(o, k).xy for o in p.at(min(t + dt, self.duration))]
-        span = min(t + dt, self.duration) - max(t - dt, 0.0)
-        vel = [np.nan_to_num((b - a) / max(span, 1e-6)) for a, b in zip(before, after, strict=True)]
+        tb = np.maximum(times - dt, 0.0)
+        ta = np.minimum(times + dt, self.duration)
+        before = p.reference_points(tb, [self._view(float(t)) for t in tb])
+        after = p.reference_points(ta, [self._view(float(t)) for t in ta])
+        velocity = np.nan_to_num((after - before) / np.maximum(ta - tb, 1e-6)[None, :, None])
+        a_n = len(self.members)
+        anchors = np.full((a_n, t_n, 2), np.nan)
         specs = {}
-        if self.config.label.show:
-            for i in range(len(self.members)):
-                if on[i].visible:
-                    specs[i] = self.label.spec(self.content(i, t))
-        los = None
-        if self.pair is not None and self.config.line_of_sight.show:
-            los = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
-        avoid = []
+        for i in range(a_n):
+            shown = np.zeros(t_n, bool)
+            for k in range(t_n):
+                if self._labelled(xy[i, k]):
+                    shown[k] = True
+                    anchors[i, k] = self._anchor(xy[i, k])
+            if self.config.label.show:
+                spec = np.full((t_n, 3), np.nan)
+                for k in np.nonzero(shown)[0]:
+                    s = self.label.spec(self._label_content(i, float(times[k])))
+                    spec[k] = (s.width, s.height, s.anchor_y)
+                specs[i] = spec
+        los = np.full((t_n, 2, 2), np.nan)
+        line = np.full((t_n, 2, 2), np.nan)
+        designators = np.full((t_n, 2, 4), np.nan)
+        gap = self.config.label.gap
+        if self.pair is not None:
+            a, b = self.pair
+            for k in range(t_n):
+                if not (np.isfinite(xy[a, k]).all() and np.isfinite(xy[b, k]).all()):
+                    continue
+                if self.config.line_of_sight.show:
+                    seg = los_segment(_on(xy[a, k], pts[a, k]), _on(xy[b, k], pts[b, k]), gap)
+                    if seg is not None:
+                        los[k] = seg
+                if self._has_readout():
+                    part = clip_line(xy[a, k], xy[b, k], self.safe)
+                    if part is not None:
+                        line[k] = part
+            if self.config.designator.show:
+                pad = self.config.designator.pad
+                for k in range(t_n):
+                    for n, i in enumerate(shooters(self.readouts.states(float(times[k])))):
+                        o = self.measures.opponent(i)
+                        if o is not None and np.isfinite(xy[o, k]).all():
+                            half = radius[o, k] + pad
+                            x, y = xy[o, k]
+                            designators[k, n % 2] = (x - half, y - half, x + half, y + half)
+        avoid = np.zeros((t_n, 0, 2))
         if self.draws_trails and self.config.trail.style != "none":
-            times = np.arange(max(0.0, t - AVOID_S), t, 0.25)
-            for i in range(len(self.members)):
-                avoid.append(p.track(i, times, view) * k)
-        avoid = np.concatenate(avoid) if avoid else np.zeros((0, 2))
-        avoid = avoid[np.isfinite(avoid).all(axis=1)]
-        readout = self.readout.size if self._has_readout() else None
-        return Moment(t, on, vel, specs, los, self.pair, readout, self.keepouts, self.safe, avoid,
-                      self.lengths, self.config.label.gap)  # fmt: skip
+            avoid = self._avoid(times, views)
+        return Geometry(
+            times, free_steps(times, self.cuts), xy, pts, size, velocity, anchors, specs, los,
+            line, self.readout.size if self._has_readout() else None, self.pair,
+            np.array(self.keepouts, float).reshape(-1, 4), self.safe, designators, avoid,
+            self.lengths, gap,
+        )  # fmt: skip
+
+    def _avoid(self, times: np.ndarray, views) -> np.ndarray:
+        """The last ``AVOID_S`` of each trail at each step, every 0.25 s, as
+        seen at that step: (T, M, 2), NaN padded."""
+        p = self.plan_projector
+        rel = np.arange(0.0, AVOID_S, 0.25)
+        m = len(rel)
+        out = np.full((len(times), len(self.members) * m, 2), np.nan)
+        for i in range(len(self.members)):
+            ts = (times[:, None] - AVOID_S + rel[None]).ravel()
+            ok = ts >= -1e-9
+            ned, _ = p.poses(i, np.maximum(ts, 0.0))
+            ned = ned.reshape(len(times), m, 3)
+            ok = ok.reshape(len(times), m)
+            for k, view in enumerate(views):
+                px, _ = p.project(view, ned[k])
+                px[~ok[k]] = np.nan
+                out[k, i * m : (i + 1) * m] = px
+        return out
+
+    def plan_key(self, g: Geometry) -> str:
+        """What a plan depends on: the geometry, the placement options and the
+        planner's own code."""
+        import hashlib
+        import inspect
+
+        from flight_hud.scene.overlay import placement
+
+        h = hashlib.sha256()
+        h.update(f"plan 1 {inspect.getsource(placement)}".encode())
+        pl = self.config.placement
+        h.update(repr((pl.dwell, pl.ease, tuple(self.cuts))).encode())
+        for a in g.arrays():
+            a = np.round(np.asarray(a, np.float64), 4)
+            h.update(repr(a.shape).encode())
+            h.update(np.nan_to_num(a, nan=-1e9).tobytes())
+        return h.hexdigest()[:32]
 
     def plan(self) -> Plan:
-        """Plan labels and readout over the whole file (once)."""
+        """Plan labels and readout over the whole file (once; kept in the cache)."""
         if self._plan is None:
+            import pickle
+
+            from flight_hud.cache import cache_root
+
             t0 = time.perf_counter()
-            times = plan_times(self.duration, self.cuts)
-            moments = [self.moment(float(t)) for t in times]
+            g = self.geometry()
             pl = self.config.placement
-            self._plan = plan(moments, pl.dwell, pl.ease, self.cuts)
+            path = None
+            if pl.cache:
+                path = cache_root() / "overlay" / f"plan-{self.plan_key(g)}.pickle"
+                try:
+                    with open(path, "rb") as f:
+                        self._plan = pickle.load(f)
+                    self.plan_cached = True
+                except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
+                    self._plan = None
+            if self._plan is None:
+                self._plan = plan(g, pl.dwell, pl.ease, self.cuts)
+                if path is not None:
+                    try:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+                        with open(tmp, "wb") as f:
+                            pickle.dump(self._plan, f)
+                        tmp.replace(path)
+                    except OSError:
+                        pass  # no cache: plan again next time
             self.plan_seconds = time.perf_counter() - t0
         return self._plan
 
     def placed(self, t: float, on: list[OnScreen]):
-        """Label boxes, leaders and the readout box at ``t`` (ref px)."""
+        """Label boxes, leaders and the readout box at ``t`` (ref px), settled
+        inside the safe area, off the title and clock and off each other."""
         pl = self.plan()
         labels = {}
+        gap = self.config.label.gap
         for i, track in pl.labels.items():
-            if i >= len(on) or not on[i].visible:
+            if i >= len(on) or not on[i].visible or not self._labelled(on[i].xy):
                 continue
             angle, length = track.at(t)
-            reach = on[i].support(unit_vector(angle))
-            spec = self.label.spec(self.content(i, t))
-            box, start, end = label_box(on[i].xy, reach, angle, length, spec,
-                                        self.config.label.gap)  # fmt: skip
-            labels[i] = (box, start, end, float(unit_vector(angle)[0]) >= 0)
+            anchor = self._anchor(on[i].xy)
+            u = unit_vector(angle)
+            spec = self.label.spec(self._label_content(i, t))
+            box, start, end = label_box(anchor, reach(on[i].points, anchor, u), angle, length,
+                                        spec, gap)  # fmt: skip
+            labels[i] = (box, start, end, float(u[0]) >= 0)
         rbox = None
         if pl.readout is not None and self._has_readout():
             a, b = on[self.pair[0]], on[self.pair[1]]
             if a.visible and b.visible:
-                along, level = pl.readout.at(t)
-                rbox = readout_box(a.xy, b.xy, along, level, self.readout.size)
+                line = clip_line(a.xy, b.xy, self.safe)
+                if line is not None:
+                    along, level = pl.readout.at(t)
+                    rbox = readout_box(line[0], line[1], along, level, self.readout.size)
+        boxes = {i: np.array(v[0]) for i, v in labels.items()}
+        if rbox is not None:
+            boxes["readout"] = np.array(rbox)
+        seg = None
+        if self.pair is not None and self.config.line_of_sight.show:
+            seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
+        resting = [i for i in labels if not pl.labels[i].evaluate([t])[1][0]]
+        settled = settle(boxes, self.safe, self.keepouts, squares=self.squares(t, on),
+                         aircraft=[o.points for o in on if o.visible], line=seg,
+                         off_line=resting)  # fmt: skip
+        for i, (box, start, end, bar_left) in labels.items():
+            shift = settled[i][:2] - np.array(box[:2])
+            labels[i] = (tuple(float(v) for v in settled[i]), start, end + shift, bar_left)
+        if rbox is not None:
+            rbox = tuple(float(v) for v in settled["readout"])
         return labels, rbox
+
+    def squares(self, t: float, on: list[OnScreen]) -> list[tuple]:
+        """The designator squares drawn at ``t`` (ref px)."""
+        out = []
+        if self.pair is not None and self.config.designator.show:
+            for i in shooters(self.readouts.states(t)):
+                o = self.measures.opponent(i)
+                if o is not None and on[o].visible:
+                    half = on[o].radius + self.config.designator.pad
+                    x, y = on[o].xy
+                    out.append((x - half, y - half, x + half, y + half))
+        return out
 
     # --- drawing ---------------------------------------------------------------------
 

@@ -118,6 +118,14 @@ class LabelOptions(_Opts):
         ge=0,
         description="space between the aircraft and the start of the leader, px at 1080 lines",
     )
+    offscreen: Literal["edge", "hide"] = Field(
+        "edge",
+        description=(
+            "an aircraft outside the frame but in front of the camera: edge keeps its label at "
+            "the frame's edge, the leader pointing to where the aircraft left; hide leaves the "
+            "label out (behind the camera there is never a label)"
+        ),
+    )
 
     @field_validator("leaders")
     @classmethod
@@ -205,6 +213,14 @@ class PlacementOptions(_Opts):
         ge=0,
         lt=0.25,
         description="margin kept free at each edge, share of the frame size",
+    )
+    cache: bool = Field(
+        True,
+        description=(
+            "keep each plan in the cache folder ($FLIGHT_HUD_DATA/cache/overlay), keyed by "
+            "everything it depends on, so a later frame, preview or clip of the scene starts "
+            "at once"
+        ),
     )
 
 
