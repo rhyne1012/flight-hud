@@ -75,6 +75,8 @@ src/flight_hud/
     environment.py       sky dome, ground, haze; palettes from hud/background.py
     track.py             the trail behind an aircraft
     camera.py            camera modes: orbit, chase, fixed, fit-all
+    cone.py              scoring cone: the duel rule's zone as a translucent
+                         volume; looks under study                     [S3]
     renderer.py          builds the scene, renders one frame for a time
     clip.py              frame loop and encoder
     convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]

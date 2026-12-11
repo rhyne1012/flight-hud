@@ -180,12 +180,13 @@ LOOKS: dict[str, ConeLook] = {
         rings=(20.0, 40.0),
         ring_alpha=0.6,
         ring_width=1.1,
+        steps=24,
         note="quiet neutral veil, opacity from the path length; thin rings at 20 and 40 m",
     ),
     "mist": ConeLook(
-        body=0.065,
+        body=0.06,
         core=0.8,
-        far_fade=0.15,
+        far_fade=0.35,
         soft=(0.06, 1.0, 5.0),
         tint=0.2,
         neutral="#eceeed",
@@ -194,6 +195,7 @@ LOOKS: dict[str, ConeLook] = {
         ring_alpha=0.28,
         ring_width=1.0,
         ring_back=0.2,
+        steps=32,
         note="soft core thinning to nothing at the wall and the far end; faint end rings",
     ),
     "tinted": ConeLook(
@@ -204,7 +206,8 @@ LOOKS: dict[str, ConeLook] = {
         rings=(20.0, 30.0, 40.0),
         ring_alpha=0.5,
         ring_width=1.0,
-        axis_alpha=0.35,
+        axis_alpha=0.5,
+        steps=24,
         note="owner colour at low saturation, path-length opacity; rings at 20/30/40 m "
         "and a faint axis from the nose",
     ),
@@ -217,6 +220,7 @@ LOOKS: dict[str, ConeLook] = {
         ring_alpha=0.75,
         ring_width=1.2,
         silhouette_alpha=0.6,
+        steps=16,
         note="technical outline: silhouette lines and end rings over a faint fill",
     ),
     "rim": ConeLook(
