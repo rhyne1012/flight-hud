@@ -80,6 +80,21 @@ def quat_to_dcm_many(q: np.ndarray) -> np.ndarray:
     )
 
 
+POSE_CHANNELS = ("lat", "lon", "alt.amsl", "attitude.q")
+
+
+def flight_poses(flight, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
+    """Position NED (N, 3) from ``origin`` and body-to-earth rotation (N, 3, 3)
+    of a ``FlightData`` at ``times``; NaN positions where there is no data,
+    level where there is no attitude."""
+    s = flight.sample_many(np.asarray(times, dtype=np.float64), POSE_CHANNELS)
+    ned = geodetic_to_ned(s["lat"], s["lon"], s["alt.amsl"], origin)
+    q = s["attitude.q"]
+    level = ~np.isfinite(q).all(axis=1)
+    q = np.where(level[:, None], np.array([1.0, 0.0, 0.0, 0.0]), q)
+    return ned, quat_to_dcm_many(q)
+
+
 def object_matrix(
     position_world: np.ndarray, r_body_earth: np.ndarray, model_body: np.ndarray, scale: float
 ) -> np.ndarray:

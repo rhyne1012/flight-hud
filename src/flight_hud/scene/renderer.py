@@ -14,19 +14,13 @@ import numpy as np
 from flight_hud.hud.background import Palette
 from flight_hud.scene.camera import CameraMode, Director, Orbit, Subject, Tracks, View
 from flight_hud.scene.environment import Environment
-from flight_hud.scene.frames import (
-    geodetic_to_ned,
-    ned_to_world,
-    object_matrix,
-    quat_to_dcm_many,
-)
+from flight_hud.scene.frames import flight_poses, ned_to_world, object_matrix
 from flight_hud.scene.model import Model
 from flight_hud.scene.screen import CoveragePass, Projector
 from flight_hud.scene.shadow import GroundShadows
 from flight_hud.timeline import FlightData
 
 TRAIL_POINTS = 240
-POSE_CHANNELS = ("lat", "lon", "alt.amsl", "attitude.q")
 
 
 @dataclass
@@ -51,12 +45,7 @@ class Aircraft:
 
     def poses(self, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
         """Position NED (N, 3) and body-to-earth rotation (N, 3, 3); NaN = no data."""
-        s = self.flight.sample_many(np.asarray(times, dtype=np.float64), POSE_CHANNELS)
-        ned = geodetic_to_ned(s["lat"], s["lon"], s["alt.amsl"], origin)
-        q = s["attitude.q"]
-        level = ~np.isfinite(q).all(axis=1)
-        q = np.where(level[:, None], np.array([1.0, 0.0, 0.0, 0.0]), q)
-        return ned, quat_to_dcm_many(q)
+        return flight_poses(self.flight, times, origin)
 
     def subject(self, origin, key: str) -> Subject:
         """The aircraft as the camera sees it: poses, drawn size, time span."""

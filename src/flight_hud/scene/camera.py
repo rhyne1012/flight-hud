@@ -17,7 +17,8 @@ the time alone: a single frame shows exactly what the clip shows then.
 
 A ``Director`` holds the shots: each runs from its ``start`` to the next
 one's, and may blend from the previous shot for ``blend`` seconds (see
-``blend_views``).
+``blend_views``). A blend keeps the aircraft of both shots in view unless
+told not to (``keep_in_view``).
 """
 
 from __future__ import annotations
@@ -292,6 +293,13 @@ class CameraMode(BaseModel):
     def view(self, t: float, tracks: Tracks) -> View:
         raise NotImplementedError
 
+    def framed(self, tracks: Tracks) -> list[int]:
+        """Indices of the aircraft this shot is meant to show: the one it
+        looks at, or the group it keeps in frame. Blends keep these in view
+        and ``scene check`` warns when one leaves the frame."""
+        target = getattr(self, "target", None)
+        return [tracks.index(target)]
+
     def aircraft_keys(self) -> list[str]:
         """The aircraft this shot refers to by id, for checking a scene file."""
         keys = []
@@ -344,6 +352,9 @@ class _Framing(CameraMode):
         if self.min_range > self.max_range:
             raise ValueError("min_range must not be larger than max_range")
         return self
+
+    def framed(self, tracks: Tracks) -> list[int]:
+        return tracks.select(self.aircraft)
 
     def _centres(self, tracks: Tracks, idx: list[int], times: np.ndarray) -> np.ndarray:
         """Centre of the aircraft's bounding box at each time (N, 3)."""
@@ -479,7 +490,7 @@ class Chase(CameraMode):
     target: str | None = None  # ACMI id of the aircraft followed (default: the first)
     range_m: float = Field(30.0, gt=0, alias="range")  # distance from the aircraft, metres
     elevation: float = Field(15.0, ge=-89, le=89.9)  # height angle above the aircraft, degrees
-    bearing: float = 0.0  # where the camera stands: degrees clockwise from straight behind
+    bearing: float = 0.0  # degrees clockwise (from above) from straight behind: +: to the left
     follow: Literal["heading", "track"] = "heading"  # turn with the nose, or with the path flown
     smooth: float = Field(1.0, ge=0, le=20)  # smoothing of the turns, seconds (longer: calmer)
     fov: float = Field(40.0, ge=1, le=150)  # vertical field of view, degrees
@@ -518,6 +529,9 @@ class Fixed(CameraMode):
     fov_min: float = Field(3.0, ge=1, le=150)  # with zoom: narrowest field of view, degrees
     fov_max: float = Field(60.0, ge=1, le=150)  # with zoom: widest field of view, degrees
     smooth: float = Field(1.5, ge=0, le=20)  # smoothing window of aim and zoom, seconds
+
+    def framed(self, tracks: Tracks) -> list[int]:
+        return tracks.select(self.aircraft)
 
     @model_validator(mode="after")
     def _fovs(self):
@@ -574,11 +588,13 @@ def fov_needed(
 class Shot:
     """A camera mode from flight time ``start`` until the next shot starts.
     ``blend`` seconds after its start it has fully taken over from the
-    previous shot (0: a cut)."""
+    previous shot (0: a cut). With ``keep`` the blend keeps the aircraft of
+    both shots in view (``keep_in_view``)."""
 
     start: float
     camera: CameraMode
     blend: float = 0.0
+    keep: bool = True
 
 
 def ease(s: float) -> float:
@@ -702,6 +718,101 @@ def blend_views(a: View, b: View, s: float) -> View:
     return View(eye, target, up, a.fov + s * (b.fov - a.fov))
 
 
+# --- keeping the aircraft in view during a blend -------------------------------------
+
+KEEP_MARGIN = 0.25  # share of the frame kept free while keeping (fit's default margin)
+KEEP_RAMP = 0.5  # share of a blend (eased) over which an aircraft of one shot joins or leaves
+KEEP_FOV_LIMIT = 120.0  # never wider than this, degrees
+
+
+def tan_needed(
+    view: View, points: np.ndarray, radius: np.ndarray, aspect: float, margin: float = KEEP_MARGIN
+) -> float:
+    """tan(vertical fov / 2) that a camera with this eye, target and up needs
+    to show every sphere (``points`` (A, 3), ``radius`` (A,)) inside the frame
+    less ``margin``. Infinite when a sphere is not in front of the camera;
+    spheres without a position are left out."""
+    points = np.atleast_2d(points)
+    ok = np.isfinite(points).all(axis=-1)
+    if not ok.any():
+        return 0.0
+    f, r, u = view.basis()
+    q = points[ok] - view.eye
+    z, x, y = q @ f, np.abs(q @ r), np.abs(q @ u)
+    rad = np.asarray(radius, dtype=np.float64)[ok]
+    # In the plane of the line of sight and one picture axis, a sphere is
+    # inside the edge plane at angle a when a >= its centre's angle plus
+    # asin(radius / its distance within that plane).
+    ax = np.arctan2(x, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(x, z), 1e-9), 0, 1))
+    ay = np.arctan2(y, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(y, z), 1e-9), 0, 1))
+    with np.errstate(invalid="ignore"):
+        tx = np.where(ax < np.pi / 2, np.tan(np.minimum(ax, np.pi / 2 - 1e-9)), np.inf) / aspect
+        ty = np.where(ay < np.pi / 2, np.tan(np.minimum(ay, np.pi / 2 - 1e-9)), np.inf)
+    return float(np.max(np.maximum(tx, ty)) / (1 - margin))
+
+
+def keep_weights(e: float, in_a: Sequence[bool], in_b: Sequence[bool]) -> np.ndarray:
+    """How much each aircraft is kept in view a share ``e`` (eased, 0 to 1)
+    of the way through a blend. An aircraft of both shots: fully throughout.
+    One of the first shot only: fully over the first half, then less and
+    less; one of the second shot only: more and more over the first half,
+    then fully. So nothing is asked of a shot where it does not show an
+    aircraft, and the blend ends on the shots' own views."""
+    grow = ease(e / KEEP_RAMP)
+    fade = ease((1 - e) / KEEP_RAMP)
+    return np.array(
+        [(1.0 if a else grow) * (1.0 if b else fade) for a, b in zip(in_a, in_b, strict=True)]
+    )
+
+
+def keep_in_view(
+    view: View, points: np.ndarray, radius: np.ndarray, weight: np.ndarray, aspect: float
+) -> View:
+    """``view`` (a blend between two shots) changed just enough to show the
+    spheres ``points`` with ``radius``, each kept by its ``weight``.
+
+    A sphere kept partly (weight w below 1) stands in for one a share w of
+    the way from the point looked at to the aircraft, w times its size: as
+    the weight grows the stand-in moves out to the aircraft, at the blend's
+    own pace, so the camera follows smoothly. To show them the eye moves
+    back along the line of sight, as far as needed; only where the ground
+    stops it does the field of view widen (to ``KEEP_FOV_LIMIT`` at most).
+    Moving back changes the picture the way the blend itself does (the
+    distance changes anyway), where a quick zoom would draw attention.
+    Target, up and field of view are kept. Every step is continuous in the
+    positions and weights, and nothing changes where the view already shows
+    them, so a blend that needs no help is the plain blend."""
+    w = np.asarray(weight, dtype=np.float64)
+    points = view.target + w[:, None] * (np.atleast_2d(points) - view.target)
+    radius = np.asarray(radius, dtype=np.float64) * w
+    cap_deg = view.fov
+    cap = math.tan(math.radians(cap_deg) / 2)
+    if not tan_needed(view, points, radius, aspect) > cap:
+        return view
+    f = view.basis()[0]
+
+    def pulled(d: float) -> View:
+        return View(above_ground(view.eye - f * d), view.target, view.up, cap_deg)
+
+    def fits(d: float) -> bool:
+        return tan_needed(pulled(d), points, radius, aspect) <= cap
+
+    reach = float(np.nanmax(np.linalg.norm(points - view.eye, axis=-1)))
+    hi = max(reach, 1.0)
+    while not fits(hi) and hi < 1e6:
+        hi *= 2
+    lo = 0.0
+    for _ in range(32):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if fits(mid) else (mid, hi)
+    v = pulled(hi)
+    need = tan_needed(v, points, radius, aspect)
+    if need > cap:  # the ground stopped the eye
+        limit = math.tan(math.radians(KEEP_FOV_LIMIT) / 2)
+        v = View(v.eye, v.target, v.up, math.degrees(2 * math.atan(min(need, limit))))
+    return v
+
+
 class Director:
     """Owns the shots and gives the view for any time."""
 
@@ -730,13 +841,33 @@ class Director:
             return None
         return (t - shot.start) / shot.blend
 
+    def kept(self, i: int, s: float, tracks: Tracks) -> tuple[list[int], np.ndarray]:
+        """Aircraft (indices) a share ``s`` (before easing) through the blend
+        into shot ``i`` that the blend keeps in view, and how much
+        (``keep_weights``)."""
+        fa = self.shots[i - 1].camera.framed(tracks)
+        fb = self.shots[i].camera.framed(tracks)
+        idx = list(dict.fromkeys(fa + fb))
+        return idx, keep_weights(ease(s), [k in fa for k in idx], [k in fb for k in idx])
+
+    def blend_view(self, i: int, t: float, s: float, tracks: Tracks) -> View:
+        """The view of the blend into shot ``i`` at flight time ``t``, a
+        share ``s`` (0 to 1, before easing) of the way through it."""
+        a = self.shots[i - 1].camera.view(t, tracks)
+        b = self.shots[i].camera.view(t, tracks)
+        v = blend_views(a, b, ease(s))
+        if self.shots[i].keep and 0 < s < 1:
+            idx, w = self.kept(i, s, tracks)
+            points = tracks.positions(idx, np.array([t]))[:, 0]
+            v = keep_in_view(v, points, tracks.radius[idx], w, tracks.aspect)
+        return v
+
     def view(self, t: float, tracks: Tracks) -> View:
         i = self.active(t)
-        v = self.shots[i].camera.view(t, tracks)
         share = self.blending(t)
-        if share is not None:
-            v = blend_views(self.shots[i - 1].camera.view(t, tracks), v, ease(share))
-        return v
+        if share is None:
+            return self.shots[i].camera.view(t, tracks)
+        return self.blend_view(i, t, share, tracks)
 
 
 def describe_cameras() -> list[dict]:

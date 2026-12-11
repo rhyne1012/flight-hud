@@ -41,6 +41,7 @@ from flight_hud.scene.camera import CAMERAS, CameraMode, Director, Orbit, Shot
 from flight_hud.scene.overlay.config import OverlayConfig
 
 if typing.TYPE_CHECKING:
+    from flight_hud.scene.camera import Tracks
     from flight_hud.scene.model import Model
     from flight_hud.scene.overlay import Overlay
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
@@ -240,6 +241,7 @@ class ShotConfig(BaseModel):
     start: float = Field(0.0, ge=0, alias="from")  # shot start, s of flight from the file start
     camera: str = "orbit"  # camera mode: `flight-hud scene cameras` lists them with their options
     blend: float = Field(0.0, ge=0)  # seconds of smooth change from the previous shot (0: cut)
+    keep: bool = Field(True, alias="blend_keep")  # blend: keep both shots' aircraft in view
 
     _mode: CameraMode = PrivateAttr()
 
@@ -259,7 +261,7 @@ class ShotConfig(BaseModel):
         try:
             self._mode = cls.model_validate(self.model_extra or {})
         except ValidationError as err:
-            allowed = ["from", "camera", "blend", *_keys(cls)]
+            allowed = ["from", "camera", "blend", "blend_keep", *_keys(cls)]
             lines = [_explain_error(e, allowed) for e in err.errors()]
             raise ValueError(f"camera {self.camera!r}: " + "; ".join(lines)) from None
         return self
@@ -595,6 +597,27 @@ class Scene:
     def shot_end(self, i: int) -> float:
         return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
 
+    def tracks(self, models: dict[str, Model] | None = None) -> Tracks:
+        """The aircraft as the cameras see them (no GPU): the same poses and
+        drawn sizes as the renderer's, for checking shots and blends."""
+        from flight_hud.scene.camera import Subject, Tracks
+        from flight_hud.scene.frames import flight_poses
+
+        models = models or self.load_models()
+        subjects = []
+        for a in self.aircraft:
+            fl = a.object.flight
+            t = fl["lat"].t
+            radius = models[a.model].radius * self.config.model_config_for(a.model).scale
+            subjects.append(
+                Subject(
+                    a.key, lambda times, fl=fl: flight_poses(fl, times, self.origin), radius,
+                    (float(t[0]), float(t[-1])),
+                )
+            )  # fmt: skip
+        w, h = self.size
+        return Tracks(subjects, w / h)
+
     def load_models(self) -> dict[str, Model]:
         """The models the shown aircraft use, loaded (needs trimesh)."""
         from flight_hud.scene.model import load_model, placeholder_model
@@ -675,6 +698,8 @@ class Scene:
         opts = mode.model_dump(by_alias=True, include=mode.model_fields_set)
         text = ", ".join(f"{k} {_value(v)}" for k, v in opts.items()) or "defaults"
         blend = f", blend {shot.blend:g} s" if shot.blend > 0 else ""
+        if shot.blend > 0 and not shot.keep:
+            blend += " (blend_keep off)"
         return (
             f"{i + 1}  {shot.start:6.2f} - {self.shot_end(i):6.2f} s  {mode.name:<6} {text}{blend}"
         )
@@ -788,7 +813,7 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
         problems.append(f"output.to: {end:g} s is after the end of the file ({dur:.2f} s)")
     shown_keys = [a.key for a in shown]
     hidden_keys = {o.id_text for o in hidden}
-    shots = [Shot(s.start, s.mode, s.blend) for s in config.shot] or [Shot(0.0, Orbit())]
+    shots = [Shot(s.start, s.mode, s.blend, s.keep) for s in config.shot] or [Shot(0.0, Orbit())]
     for i, s in enumerate(shots):
         if s.start >= dur:
             problems.append(

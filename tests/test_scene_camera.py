@@ -373,3 +373,155 @@ def test_every_camera_option_has_help():
         for o in item["options"]:
             assert o["help"], f"{item['camera']}.{o['name']} has no help comment"
     assert "range" in [o["name"] for o in items["orbit"]["options"]]  # the file's key
+
+
+# --- keeping the aircraft in view during a blend ------------------------------------
+
+
+def _apart(aspect=16 / 9) -> Tracks:
+    """Two aircraft on parallel legs east, 300 m apart north to south."""
+    return Tracks(
+        [straight("101", start=(0.0, 0.0), size=3.0), straight("102", start=(300.0, 0.0))],
+        aspect,
+    )
+
+
+def _chase_to_top(blend: float, keep: bool = True) -> Director:
+    return Director([Shot(0.0, Chase(target="101", range_m=30.0)), Shot(2.0, Top(), blend, keep)])
+
+
+def _kept_inside(d: Director, tracks: Tracks, t: float) -> float:
+    """How far (m) the least kept aircraft is inside the frame less the keeping
+    margin at ``t`` (negative: outside)."""
+    from flight_hud.scene.camera import KEEP_MARGIN
+
+    i = d.active(t)
+    idx, w = d.kept(i, d.blending(t), tracks)
+    full = [k for k, wt in zip(idx, w, strict=True) if wt >= 1]
+    v = d.view(t, tracks)
+    p = tracks.positions(full, np.array([t]))[:, 0]
+    return float(inside(v, p, tracks.radius[full], tracks.aspect, KEEP_MARGIN - 1e-6).min())
+
+
+def test_blend_keeps_both_shots_aircraft_in_view():
+    tracks = _apart()
+    times = np.linspace(2.0, 3.0, 201)[1:-1]
+    plain = _chase_to_top(1.0, keep=False)
+    assert min(_kept_inside(plain, tracks, t) for t in times) < -50  # 102 leaves the frame
+    kept = _chase_to_top(1.0)
+    assert min(_kept_inside(kept, tracks, t) for t in times) > -1e-3
+
+
+def test_keeping_blend_starts_and_ends_on_the_shots_without_a_pop():
+    tracks = _apart()
+    d = _chase_to_top(1.0)
+    a, b = d.shots[0].camera, d.shots[1].camera
+    for t, cam in ((2.0, a), (3.0, b)):
+        v, w = d.view(t, tracks), cam.view(t, tracks)
+        assert np.allclose(v.eye, w.eye) and v.fov == pytest.approx(w.fov)
+    eps = 1e-4
+    for t, cam in ((2.0 + eps, a), (3.0 - eps, b)):
+        v, w = d.view(t, tracks), cam.view(t, tracks)
+        assert np.linalg.norm(v.eye - w.eye) < 0.05 and abs(v.fov - w.fov) < 0.05
+    times = np.linspace(2.0, 3.0, 201)
+    views = [d.view(t, tracks) for t in times]
+    steps = [np.linalg.norm(q.eye - p.eye) for p, q in itertools.pairwise(views)]
+    t_fast = times[int(np.argmax(steps))]
+
+    def largest_step(dt):
+        vs = [d.view(t, tracks) for t in t_fast + dt * np.arange(-10, 11)]
+        return max(np.linalg.norm(q.eye - p.eye) for p, q in itertools.pairwise(vs))
+
+    # Continuous where it moves fastest: steps shrink with the time step.
+    assert largest_step(1e-3) / largest_step(2.5e-4) == pytest.approx(4.0, rel=0.25)
+
+
+def test_keeping_changes_nothing_when_both_shots_frame_everything():
+    tracks = duel()
+    shots = [Shot(0.0, Fit(bearing=200.0)), Shot(5.0, Fit(bearing=260.0, elevation=40.0), 2.0)]
+    kept, plain = Director(shots), Director([*shots[:1], Shot(5.0, shots[1].camera, 2.0, False)])
+    for t in np.linspace(5.0, 7.0, 21):
+        v, w = kept.view(t, tracks), plain.view(t, tracks)
+        assert np.allclose(v.eye, w.eye) and v.fov == pytest.approx(w.fov)
+
+
+def test_keep_weights_ramp():
+    from flight_hud.scene.camera import KEEP_RAMP, keep_weights
+
+    both, only_a, only_b = keep_weights(0.0, [True, True, False], [True, False, True])
+    assert (both, only_a, only_b) == (1.0, 1.0, 0.0)
+    assert list(keep_weights(KEEP_RAMP, [True, False], [False, True])) == [1.0, 1.0]
+    assert list(keep_weights(1.0, [True, False], [False, True])) == [0.0, 1.0]
+    w = [keep_weights(e, [False], [True])[0] for e in np.linspace(0, 1, 101)]
+    assert all(b >= a for a, b in itertools.pairwise(w))
+
+
+def test_keeping_pulls_the_eye_straight_back_just_as_far_as_needed():
+    from flight_hud.scene.camera import keep_in_view, tan_needed
+
+    a = View(np.array([-30.0, 0.0, -110.0]), np.array([0.0, 0.0, -100.0]), UP, 40.0)
+    points = np.array([[0.0, 0.0, -100.0], [0.0, 900.0, -100.0]])
+    radius, weight = np.array([3.0, 3.0]), np.array([1.0, 1.0])
+    v = keep_in_view(a, points, radius, weight, 16 / 9)
+    assert v.fov == 40.0 and np.allclose(v.target, a.target)
+    back = a.eye - v.eye
+    assert np.allclose(_unit_of(back), _unit_of(a.target - a.eye))  # straight back
+    assert tan_needed(v, points, radius, 16 / 9) == pytest.approx(
+        math.tan(math.radians(40.0) / 2), rel=1e-6
+    )  # just as far as needed
+    half = keep_in_view(a, points, radius, np.array([1.0, 0.5]), 16 / 9)
+    assert 0 < np.linalg.norm(a.eye - half.eye) < np.linalg.norm(back)  # partly kept: less
+
+
+def _unit_of(v):
+    return v / np.linalg.norm(v)
+
+
+# --- shot checks: fast blends, lost aircraft -------------------------------------------
+
+
+def hovering(key, at, size=3.0):
+    def pose(t):
+        t = np.asarray(t, dtype=np.float64)
+        return np.broadcast_to(np.asarray(at, float), (len(t), 3)).copy(), _rot(np.zeros(len(t)))
+
+    return Subject(key, pose, size)
+
+
+def test_blend_rates_shrink_with_the_blend_and_suggest_a_length():
+    from flight_hud.scene.shotcheck import blend_rates
+
+    tracks = Tracks([hovering("1", (0, 0, -100)), hovering("2", (0, 200, -100))], 16 / 9)
+
+    def director(blend):
+        return Director(
+            [Shot(0.0, Orbit(target="1", range_m=30.0, bearing=0.0)),
+             Shot(5.0, Orbit(target="2", range_m=30.0, bearing=180.0), blend)]
+        )  # fmt: skip
+
+    short, long = blend_rates(director(1.0), tracks)[0], blend_rates(director(2.0), tracks)[0]
+    assert short.eye == pytest.approx(2 * long.eye, rel=0.02)
+    assert short.turn == pytest.approx(2 * long.turn, rel=0.02)
+    assert short.fast and short.suggest > 1.0
+    assert not blend_rates(director(short.suggest), tracks)[0].fast
+    assert blend_rates(director(1.0), tracks, speed=2.0)[0].turn == pytest.approx(
+        2 * short.turn, rel=1e-6
+    )  # per second of video
+
+
+def test_lost_aircraft_out_of_frame_and_too_small():
+    from flight_hud.scene.shotcheck import describe, lost_aircraft
+
+    tracks = _apart()
+    d = Director([Shot(0.0, Chase(target="101")), Shot(2.0, Top(max_range=100.0))])
+    lost = lost_aircraft(d, tracks, (320, 180), 0.0, 4.0)
+    assert [(x.shot, x.key, x.kind) for x in lost] == [
+        (1, "101", "out of frame"), (1, "102", "out of frame")
+    ]  # fmt: skip
+    for x in lost:
+        assert x.start == pytest.approx(2.0) and x.end == pytest.approx(4.0)
+    far = Director([Shot(0.0, Orbit(target="101", range_m=5000.0))])
+    (small,) = lost_aircraft(far, tracks, (320, 180), 0.0, 1.0)
+    assert small.kind == "smaller than 4 px"
+    lines = describe(d, [], lost[1:], {"102": "B"})
+    assert lines == ["shot 2 (top): 102 (B) out of frame 2.00-4.00 s"]
