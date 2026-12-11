@@ -8,6 +8,9 @@ front of them):
 - a ground plane with a repeating texture of fields;
 - a haze disc under the camera whose opacity grows with the slant range to
   the ground, so the fields fade into the horizon.
+
+The ground shadows of the aircraft (``shadow.py``) are drawn between the
+ground and the haze, so they fade with the fields.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ FIELD_ANGLE = np.radians(17.0)  # field rows, clockwise from north
 CELLS_U, CELLS_V = 24, 40  # fields in one texture tile
 TEXTURE_PX = 4096
 SKY_MIN_EL = np.radians(-6.0)
+# Render queues: the order in which the background is drawn, before the aircraft.
+SKY_QUEUE, GROUND_QUEUE, SHADOW_QUEUE, HAZE_QUEUE = 1000, 1001, 1002, 1003
 
 
 def _periodic_noise(x: np.ndarray, y: np.ndarray, period: int, seed: int) -> np.ndarray:
@@ -167,7 +172,7 @@ class Environment:
             ),
             gfx.MeshBasicMaterial(
                 map=gfx.TextureMap(tex, wrap_s="repeat", wrap_t="clamp"),
-                side="both", render_queue=1000, **back,
+                side="both", render_queue=SKY_QUEUE, **back,
             ),
         )  # fmt: skip
 
@@ -183,7 +188,7 @@ class Environment:
             ),
             gfx.MeshBasicMaterial(
                 map=gfx.TextureMap(gtex, wrap="repeat", filter="linear", mipmap_filter="linear"),
-                side="both", render_queue=1001, **back,
+                side="both", render_queue=GROUND_QUEUE, **back,
             ),
         )  # fmt: skip
 
@@ -203,9 +208,10 @@ class Environment:
                 indices=_grid_triangles(*rr.shape),
             ),
             gfx.MeshBasicMaterial(
-                color_mode="vertex", side="both", alpha_mode="blend", render_queue=1002, **back
+                color_mode="vertex", side="both", alpha_mode="blend", render_queue=HAZE_QUEUE,
+                **back,
             ),
-        )
+        )  # fmt: skip
         self.objects = [self.sky, self.ground, self.haze]
 
     def place(self, camera_world: np.ndarray) -> None:

@@ -20,6 +20,7 @@ from flight_hud.scene.frames import (
     quat_to_dcm_many,
 )
 from flight_hud.scene.model import Model
+from flight_hud.scene.shadow import GroundShadows
 from flight_hud.timeline import FlightData
 
 TRAIL_POINTS = 240
@@ -43,6 +44,7 @@ class Aircraft:
     trail_width: float = 3.0
     _mesh: object = field(default=None, repr=False)
     _trail: object = field(default=None, repr=False)
+    _shadow: object = field(default=None, repr=False)
 
     def poses(self, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
         """Position NED (N, 3) and body-to-earth rotation (N, 3, 3); NaN = no data."""
@@ -91,7 +93,15 @@ def _library_fov(camera, vertical_deg: float) -> float:
 
 
 class SceneRenderer:
-    """``origin`` is (lat, lon, ground altitude): the world's zero point."""
+    """``origin`` is (lat, lon, ground altitude): the world's zero point.
+
+    The sun stands at ``sun_azimuth`` (degrees from north, clockwise) and
+    ``sun_elevation`` (degrees above the horizon); it lights the aircraft and
+    casts their shadows on the ground. ``shadow_strength`` is the share of
+    light a shadow takes from the ground (0 switches shadows off);
+    ``shadow_softness`` is the sun's angular radius in degrees, which blurs
+    the shadow's edge more the higher the aircraft (0 = hard edge).
+    """
 
     def __init__(
         self,
@@ -101,6 +111,10 @@ class SceneRenderer:
         palette: str | Palette = "clear",
         camera: Orbit | None = None,
         supersample: float = 2.0,
+        sun_azimuth: float = 222.0,
+        sun_elevation: float = 53.2,
+        shadow_strength: float = 0.65,
+        shadow_softness: float = 0.25,
     ) -> None:
         import pygfx as gfx
         from rendercanvas.offscreen import RenderCanvas
@@ -112,16 +126,19 @@ class SceneRenderer:
         self.camera_mode = camera or Orbit()
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
         try:
-            self._renderer = gfx.WgpuRenderer(self._canvas, pixel_scale=supersample)
+            # The shadows need a stencil buffer.
+            self._renderer = gfx.WgpuRenderer(
+                self._canvas, pixel_scale=supersample, enable_stencil=True
+            )
         except Exception as e:
             raise GpuError(_gpu_help(e)) from e
         self.scene = gfx.Scene()
         self.environment = Environment(palette)
         self.scene.add(*self.environment.objects)
         self.scene.add(gfx.AmbientLight(intensity=0.55))
+        self.shadows = GroundShadows(sun_azimuth, sun_elevation, shadow_strength, shadow_softness)
         sun = gfx.DirectionalLight(intensity=2.2)
-        # From the south-west, 50 degrees up; it shines towards the world origin.
-        sun.local.position = ned_to_world(np.array([-0.5, -0.45, -0.9])) * 1000.0
+        sun.local.position = self.shadows.sun * 1000.0  # it shines towards the world origin
         self.scene.add(sun)
         self.camera = gfx.PerspectiveCamera(50, size[0] / size[1], depth_range=(0.3, 200_000.0))
         for ac in aircraft:
@@ -147,6 +164,9 @@ class SceneRenderer:
             group.add(mesh)
         ac._mesh = group
         self.scene.add(group)
+        ac._shadow = self.shadows.make(group)
+        if ac._shadow is not None:
+            self.scene.add(ac._shadow)
         if ac.trail_s > 0:
             fade = np.linspace(0.0, 1.0, TRAIL_POINTS, dtype=np.float32) ** 0.7
             colors = np.empty((TRAIL_POINTS, 4), np.float32)
@@ -168,10 +188,11 @@ class SceneRenderer:
             visible = bool(np.isfinite(ned).all())
             ac._mesh.visible = visible
             positions.append(ned[0])
+            matrix = None
             if visible:
-                ac._mesh.local.matrix = object_matrix(
-                    ned_to_world(ned[0]), rot[0], ac.model.to_body, ac.scale
-                )
+                matrix = object_matrix(ned_to_world(ned[0]), rot[0], ac.model.to_body, ac.scale)
+                ac._mesh.local.matrix = matrix
+            self.shadows.place(ac._shadow, matrix)
             if ac._trail is not None:
                 times = np.linspace(t - ac.trail_s, t, TRAIL_POINTS)
                 trail, _ = ac.poses(times, self.origin)
