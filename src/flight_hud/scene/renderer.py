@@ -6,6 +6,7 @@ needed. ``SceneRenderer.render(t)`` returns the frame as an RGBA array.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -142,6 +143,10 @@ class SceneRenderer:
         self.tracks = Tracks(
             [ac.subject(origin, str(i)) for i, ac in enumerate(aircraft)], size[0] / size[1]
         )
+        # Called with the flight time at the end of every update, once the
+        # aircraft and the camera are placed: extra scene objects (scoring
+        # cones) follow the frame here.
+        self.updaters: list[Callable[[float], None]] = []
         self._canvas = RenderCanvas(size=size, pixel_ratio=1)
         try:
             # The shadows need a stencil buffer.
@@ -222,6 +227,8 @@ class SceneRenderer:
                 buf.data[:] = ned_to_world(trail)
                 buf.update_full()
         self._aim(self.view(t))
+        for update in self.updaters:
+            update(t)
 
     def view(self, t: float) -> View:
         """Where the camera is at flight time ``t``."""

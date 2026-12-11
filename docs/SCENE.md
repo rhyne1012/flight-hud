@@ -77,6 +77,8 @@ src/flight_hud/
     shadow.py            the aircraft's shadows on the ground
     track.py             the trail behind an aircraft
     camera.py            camera modes (orbit, fit, chase, fixed, top), shots, blends
+    cone.py              scoring cone: the duel rule's zone as a translucent
+                         volume, nine looks (default rim)               [S3]
     renderer.py          builds the scene, renders one frame for a time
     clip.py              frame loop and encoder
     convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]
@@ -429,6 +431,31 @@ the shadow style) and a subset of Noto Sans TC Medium (the Big5 common
 characters, for Chinese titles; 1.9 MB, made by
 `scripts/subset_cjk_font.py`), all under the SIL Open Font License, in
 `hud/fonts/`.
+
+## Scoring cone and sun
+
+Two more tables of the scene file:
+
+```toml
+[cone]                 # absent: no cones
+look = "rim"           # how the zone is drawn: veil, tinted, mist, outline, rim,
+                       # haze, capped, contour, sheath (scene/cone.py LOOKS)
+half_angle = 10.0      # degrees off the nose
+min_range = 20.0       # m
+max_range = 40.0       # m
+caps = "sphere"        # the rule's range limits; "flat" draws end discs
+
+[environment]
+sun_azimuth = 222.0    # degrees from north
+sun_elevation = 53.2   # degrees above the horizon
+shadow = 0.65          # light a ground shadow takes away; 0 switches shadows off
+shadow_softness = 0.25 # the sun's angular radius, degrees; 0 gives a hard edge
+```
+
+Each aircraft gets one cone: the zone in front of its nose where its opponent
+must be for it to score. It turns green while it scores and keeps a steady
+white far ring after a win; nothing flashes. The rule's numbers are also in
+`[overlay.scoring]`; keep the two the same (to be made one setting).
 
 ## 5. Rules carried over
 

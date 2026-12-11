@@ -122,6 +122,10 @@ class EnvironmentConfig(_Table):
 
     palette: str = "clear"  # sky and ground colours (the HUD background palettes)
     ground: float | None = None  # ground level, metres above sea level (default: the file's 0)
+    sun_azimuth: float = Field(222.0, ge=0, le=360)  # where the sun stands, degrees from north
+    sun_elevation: float = Field(53.2, gt=0, le=90)  # sun's height above the horizon, degrees
+    shadow: float = Field(0.65, ge=0, le=1)  # light a ground shadow takes away (0: no shadows)
+    shadow_softness: float = Field(0.25, ge=0, le=5)  # sun's angular radius, degrees (0: hard)
 
     @field_validator("palette")
     @classmethod
@@ -129,6 +133,34 @@ class EnvironmentConfig(_Table):
         if v not in PALETTES:
             raise ValueError(f"unknown palette {v!r}; choose from {', '.join(PALETTES)}")
         return v
+
+
+class ConeConfig(_Table):
+    """[cone]: the scoring zone of each aircraft, drawn in 3D as a translucent
+    volume in front of its nose (the duel rule: the opponent scores against
+    whoever is inside)."""
+
+    show: bool = True  # draw the cones
+    look: str = "rim"  # how it is drawn; the names are those of scene.cone.LOOKS
+    half_angle: float = Field(10.0, gt=0, lt=60)  # cone half angle, degrees off the nose
+    min_range: float = Field(20.0, gt=0)  # near end of the zone, m
+    max_range: float = Field(40.0, gt=0)  # far end of the zone, m
+    caps: Literal["sphere", "flat"] = "sphere"  # ends at a range (the rule) or flat discs
+
+    @field_validator("look")
+    @classmethod
+    def _look(cls, v: str) -> str:
+        from flight_hud.scene.cone import LOOKS
+
+        if v not in LOOKS:
+            raise ValueError(f"unknown cone look {v!r}; choose from {', '.join(LOOKS)}")
+        return v
+
+    @model_validator(mode="after")
+    def _ranges(self):
+        if self.min_range >= self.max_range:
+            raise ValueError("min_range must be below max_range")
+        return self
 
 
 class ModelConfig(_Table):
@@ -248,6 +280,7 @@ class SceneConfig(_Table):
     aircraft: list[AircraftEntry] = Field(default_factory=list)  # [[aircraft]]
     shot: list[ShotConfig] = Field(default_factory=list)  # [[shot]] (none: one orbit shot)
     overlay: OverlayConfig | None = None  # [overlay]: the 2D layer (none: no overlay)
+    cone: ConeConfig | None = None  # [cone]: the scoring zones in 3D (none: no cones)
 
     @model_validator(mode="after")
     def _references(self):
@@ -606,10 +639,20 @@ class Scene:
         if ov is not None and ov.trail.style != "3d":
             for ac in aircraft:
                 ac.trail_s = 0.0
-        return SceneRenderer(
+        env = self.config.environment
+        renderer = SceneRenderer(
             aircraft, self.origin, self.size, self.palette, self.director(),
             supersample=supersample,
+            sun_azimuth=env.sun_azimuth, sun_elevation=env.sun_elevation,
+            shadow_strength=env.shadow, shadow_softness=env.shadow_softness,
         )  # fmt: skip
+        cone = self.config.cone
+        if cone is not None and cone.show:
+            from flight_hud.scene.cone import ConeGeometry, attach_cones
+
+            geometry = ConeGeometry(cone.half_angle, cone.min_range, cone.max_range, cone.caps)
+            attach_cones(renderer, cone.look, geometry)
+        return renderer
 
     def overlay(self, renderer: SceneRenderer) -> Overlay | None:
         """The 2D layer for this scene and renderer, or None without [overlay]."""
