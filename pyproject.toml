@@ -24,6 +24,13 @@ scene = [
     "rendercanvas>=3.1,<4",
     "trimesh>=4.4",
 ]
+# Making an aircraft mesh from CAD (STEP), once per model: `flight-hud model`.
+# The CAD kernel is large (about 440 MB installed).
+cad = [
+    "cadquery-ocp-novtk>=8.0.1,<9",
+    "fast-simplification>=0.2",
+    "trimesh>=4.4",
+]
 
 [project.scripts]
 flight-hud = "flight_hud.cli:main"

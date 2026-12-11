@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -910,6 +911,118 @@ def scene_clip(
         f"{stats.flight_s:.1f} s of flight, made in {stats.wall_s:.1f} s)",
         err=True,
     )
+
+
+model_app = typer.Typer(
+    no_args_is_help=True,
+    help="Make an aircraft mesh from CAD (STEP), once per model. Needs the extra "
+    "flight-hud[cad]. The scene then loads the mesh with `scene ... --model`.",
+)
+app.add_typer(model_app, name="model")
+
+StepArg = Annotated[Path, typer.Argument(help="CAD file (.step, .stp)")]
+
+
+def _box_text(bounds) -> str:
+    lo, hi = bounds
+    return " x ".join(f"{h - l_:.3f}" for l_, h in zip(lo, hi, strict=True))
+
+
+@model_app.command(name="parts")
+def model_parts(src: StepArg) -> None:
+    """List the solids of a STEP file, to choose what to leave out.
+
+    A part that lies inside another one's box is often a leftover body of the
+    CAD model; the last column names such parts.
+    """
+    from flight_hud.scene.convert import CadDependencyError, list_parts
+
+    with _errors():
+        try:
+            parts = list_parts(src)
+        except CadDependencyError as e:
+            raise ValueError(str(e)) from None
+    typer.echo(f"{'#':>3}  {'size x, y, z (m)':<24}{'faces':>6}  name  [inside]")
+    for part in parts:
+        inside = ", ".join(f"#{i} {f:.0%}" for i, f in part.overlaps)
+        typer.echo(
+            f"{part.index:>3}  {_box_text(part.bounds_m):<24}{part.faces:>6}  {part.name}"
+            + (f"  [{inside}]" if inside else "")
+        )
+
+
+@model_app.command(name="convert")
+def model_convert(
+    src: StepArg,
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out",
+            "-o",
+            help="GLB file to write. Default: a file in $FLIGHT_HUD_DATA/models/<name>/ that "
+            "is made once and reused while the STEP file and the options stay the same.",
+        ),
+    ] = None,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option("--exclude", "-x", help="Part to leave out, by number or name. Repeatable."),
+    ] = None,
+    include: Annotated[
+        list[str] | None,
+        typer.Option("--include", "-i", help="Convert only these parts. Repeatable."),
+    ] = None,
+    max_triangles: Annotated[
+        int, typer.Option(min=200, help="Triangle budget for the whole model.")
+    ] = 150_000,
+    crease_angle: Annotated[
+        float, typer.Option(min=0, max=180, help="Edges sharper than this stay sharp, degrees.")
+    ] = 35.0,
+    unit_m: Annotated[
+        float | None,
+        typer.Option(help="Length of one file unit in metres (default: as the file says)."),
+    ] = None,
+) -> None:
+    """Convert a STEP file to a mesh in metres, keeping the CAD axes.
+
+    Prints the mesh file, its size and a guess of the axes; give the scene the
+    nose and up axes with --nose and --up.
+    """
+    from flight_hud.cache import cache_root
+    from flight_hud.scene.convert import (
+        CadDependencyError,
+        ConversionReport,
+        convert_step,
+        ensure_mesh,
+        report_path,
+    )
+
+    options = {
+        "max_triangles": max_triangles, "crease_angle": crease_angle, "unit_m": unit_m,
+        "exclude": tuple(exclude or ()), "include": tuple(include) if include else None,
+    }  # fmt: skip
+    with _errors():
+        try:
+            if out is None:
+                data = os.environ.get("FLIGHT_HUD_DATA")
+                folder = (Path(data) if data else cache_root()) / "models" / src.stem
+                glb = ensure_mesh(src, folder, **options)
+            else:
+                glb = Path(convert_step(src, out, **options).output)
+        except CadDependencyError as e:
+            raise ValueError(str(e)) from None
+        report = ConversionReport.from_json(report_path(glb).read_text(encoding="utf-8"))
+    typer.echo(str(glb))
+    size = " x ".join(f"{e:.3f}" for e in report.extents_m)
+    typer.echo(f"{report.triangles} triangles, {len(report.parts)} parts, {size} m", err=True)
+    guess = report.axis_guess or {}
+    if guess.get("span_axis"):
+        nose, up = guess.get("nose_line") or "?", guess.get("up_line") or "?"
+        typer.echo(
+            f"axes (a guess from the shape, check it with one frame): span along "
+            f"{guess['span_axis']}, nose along {nose}, top along {up}; which end is the "
+            "nose and which side is up is not guessed",
+            err=True,
+        )
 
 
 class _errors:

@@ -94,7 +94,7 @@ def load_model(
         meshes = []
         for node in loaded.graph.nodes_geometry:
             transform, geom_name = loaded.graph[node]
-            mesh = loaded.geometry[geom_name].copy()
+            mesh = loaded.geometry[geom_name].copy(include_cache=True)  # keeps stored normals
             mesh.apply_transform(transform)
             meshes.append((node, mesh))
     else:
