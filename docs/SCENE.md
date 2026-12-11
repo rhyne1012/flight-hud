@@ -440,7 +440,7 @@ Two more tables of the scene file:
 [cone]                 # absent: no cones
 look = "rim"           # how the zone is drawn: veil, tinted, mist, outline, rim,
                        # haze, capped, contour, sheath (scene/cone.py LOOKS)
-state = "green"        # how scoring shows: green, deepen, fill, lock (STATES)
+state = "deepen"       # how scoring shows: green, deepen, fill, lock (STATES)
 win_time = 1.0         # summed time on target that wins, s (the fill gauge)
 half_angle = 10.0      # degrees off the nose
 min_range = 20.0       # m
