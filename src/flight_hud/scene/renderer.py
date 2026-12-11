@@ -105,6 +105,9 @@ class SceneRenderer:
 
     ``camera`` is one camera mode for the whole time, or a ``Director`` with
     shots (default: ``Orbit()``).
+
+    ``ground`` is the ground's look, ``fields`` or ``grid`` (with ``grid``,
+    an ``environment.Grid``).
     """
 
     def __init__(
@@ -119,6 +122,8 @@ class SceneRenderer:
         sun_elevation: float = 53.2,
         shadow_strength: float = 0.65,
         shadow_softness: float = 0.25,
+        ground: str = "fields",
+        grid=None,
     ) -> None:
         import pygfx as gfx
         from rendercanvas.offscreen import RenderCanvas
@@ -146,7 +151,7 @@ class SceneRenderer:
         except Exception as e:
             raise GpuError(_gpu_help(e)) from e
         self.scene = gfx.Scene()
-        self.environment = Environment(palette)
+        self.environment = Environment(palette, ground, grid)
         self.scene.add(*self.environment.objects)
         self.scene.add(gfx.AmbientLight(intensity=0.55))
         self.shadows = GroundShadows(sun_azimuth, sun_elevation, shadow_strength, shadow_softness)

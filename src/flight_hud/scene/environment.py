@@ -16,6 +16,7 @@ ground and the haze, so they fade with the fields.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -126,15 +127,75 @@ def _grid_triangles(rows: int, cols: int) -> np.ndarray:
     ).astype(np.uint32)
 
 
+@dataclass(frozen=True)
+class Grid:
+    """A plain ground with a metric grid: minor lines every ``minor`` metres,
+    major lines every ``major`` metres (a whole multiple), widths in metres,
+    colours ``#rrggbb``. Lines run north-south and east-west through the
+    scene's origin."""
+
+    minor: float = 10.0
+    major: float = 50.0
+    color: str = "#3c4148"
+    minor_color: str = "#596069"
+    major_color: str = "#7b8590"
+    minor_width: float = 0.15
+    major_width: float = 0.4
+
+
+GRID_TEXTURE_PX = 2048  # one tile of the grid: `major` metres square
+
+
+def _rgb(code: str) -> np.ndarray:
+    h = code.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return np.array([int(h[k : k + 2], 16) for k in (0, 2, 4)], np.float32)
+
+
+def grid_texture(grid: Grid, px: int = GRID_TEXTURE_PX) -> np.ndarray:
+    """One tile of the grid, (px, px, 4) uint8, ``grid.major`` metres square,
+    repeating without a seam. Lines are anti-aliased by their coverage of
+    each texel; the mipmaps then fade them evenly with distance."""
+    m_per_px = grid.major / px
+    x = (np.arange(px, dtype=np.float64) + 0.5) * m_per_px
+
+    def coverage(spacing: float, width: float) -> np.ndarray:
+        d = np.abs((x + spacing / 2) % spacing - spacing / 2)  # metres to the nearest line
+        return np.clip((width / 2 - d) / m_per_px + 0.5, 0.0, 1.0)
+
+    minor = coverage(grid.minor, grid.minor_width)
+    major = coverage(grid.major, grid.major_width)
+    a_minor = np.maximum(minor[:, None], minor[None, :])
+    a_major = np.maximum(major[:, None], major[None, :])
+    col = np.broadcast_to(_rgb(grid.color), (px, px, 3)).astype(np.float32)
+    col = col + (_rgb(grid.minor_color) - col) * a_minor[..., None]
+    col = col + (_rgb(grid.major_color) - col) * a_major[..., None]
+    rgba = np.empty((px, px, 4), np.uint8)
+    rgba[..., :3] = np.clip(np.round(col), 0, 255)
+    rgba[..., 3] = 255
+    return rgba
+
+
+def grid_uv(north: np.ndarray, east: np.ndarray, grid: Grid) -> np.ndarray:
+    """Texture coordinates of ground points for the grid (u east, v south)."""
+    return np.stack([east / grid.major, -north / grid.major], axis=-1).astype(np.float32)
+
+
 TEXTURE_VERSION = 1  # raise when a texture function changes its picture
 
 
 @lru_cache(maxsize=8)
-def cached_texture(kind: str, pal: Palette) -> np.ndarray:
-    """The ground or sky texture of a palette, kept in the cache folder:
+def cached_texture(kind: str, pal: Palette, grid: Grid | None = None) -> np.ndarray:
+    """The ground, grid or sky texture of a palette, kept in the cache folder:
     making one takes seconds, reading it back does not."""
-    make = {"ground": ground_texture, "sky": sky_texture}[kind]
-    key = hashlib.sha1(f"{TEXTURE_VERSION}|{kind}|{pal!r}".encode()).hexdigest()[:16]
+    make = {
+        "ground": ground_texture,
+        "sky": sky_texture,
+        "grid": lambda _pal: grid_texture(grid),
+    }[kind]
+    what = grid if kind == "grid" else pal
+    key = hashlib.sha1(f"{TEXTURE_VERSION}|{kind}|{what!r}".encode()).hexdigest()[:16]
     path = cache_root() / "scene" / f"{kind}-{key}.npy"
     if path.exists():
         try:
@@ -152,10 +213,20 @@ def cached_texture(kind: str, pal: Palette) -> np.ndarray:
     return tex
 
 
-class Environment:
-    """Builds the three objects and keeps them placed around the camera."""
+GROUNDS = ("fields", "grid")
 
-    def __init__(self, palette: str | Palette = "clear") -> None:
+
+class Environment:
+    """Builds the three objects and keeps them placed around the camera.
+
+    ``ground`` is the ground's look: ``fields`` (the HUD background's
+    fields) or ``grid`` (a plain surface with a metric grid, ``grid``'s
+    spacing and colours); sky and haze are the palette's either way.
+    """
+
+    def __init__(
+        self, palette: str | Palette = "clear", ground: str = "fields", grid: Grid | None = None
+    ) -> None:
         import pygfx as gfx
 
         self.palette = PALETTES[palette] if isinstance(palette, str) else palette
@@ -179,11 +250,19 @@ class Environment:
         g = GROUND_HALF_M
         n, e = np.array([g, g, -g, -g]), np.array([-g, g, g, -g])
         gpos = np.stack([e, np.zeros(4), -n], -1).astype(np.float32)
-        gtex = gfx.Texture(cached_texture("ground", pal), dim=2, generate_mipmaps=True)
+        if ground not in GROUNDS:
+            raise ValueError(f"unknown ground {ground!r}; choose from {', '.join(GROUNDS)}")
+        if ground == "grid":
+            grid = grid or Grid()
+            gtex = gfx.Texture(cached_texture("grid", pal, grid), dim=2, generate_mipmaps=True)
+            uv = grid_uv(n, e, grid)
+        else:
+            gtex = gfx.Texture(cached_texture("ground", pal), dim=2, generate_mipmaps=True)
+            uv = ground_uv(n, e)
         self.ground = gfx.Mesh(
             gfx.Geometry(
                 positions=gpos,
-                texcoords=ground_uv(n, e),
+                texcoords=uv,
                 indices=np.array([[0, 1, 2], [0, 2, 3]], np.uint32),
             ),
             gfx.MeshBasicMaterial(
