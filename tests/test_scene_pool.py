@@ -1,0 +1,231 @@
+"""The clip's output file, the frame pool's life cycle, frame times at cuts
+and the placement cache. Synthetic data only."""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import shutil
+import subprocess
+import sys
+import textwrap
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tests.test_tempo import FRAME_SCENE, _scene
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+
+
+def _shm() -> set[str]:
+    """Shared memory segments of this machine (Linux: /dev/shm)."""
+    d = Path("/dev/shm")
+    return {p.name for p in d.iterdir()} if d.is_dir() else set()
+
+
+# --- the output file ------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_a_failed_clip_keeps_the_file_it_would_replace(tmp_path, monkeypatch):
+    from flight_hud.scene import clip, pool
+
+    s = _scene(tmp_path, FRAME_SCENE)
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"an earlier clip")
+
+    class Broken:
+        def __init__(self, *a, **k):
+            raise RuntimeError("no workers today")
+
+    monkeypatch.setattr(pool, "FramePool", Broken)
+    with pytest.raises(RuntimeError, match="no workers"):
+        clip.render_scene_clip(s, out, encoder="x264", jobs=2)
+    assert out.read_bytes() == b"an earlier clip"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".out")] == []
+
+
+@needs_ffmpeg
+def test_a_clip_replaces_its_file_only_when_done(tmp_path):
+    from flight_hud.video.encode import Encoder
+
+    out = tmp_path / "x.mp4"
+    out.write_bytes(b"old")
+    with Encoder(out, 64, 48, 25) as enc:
+        enc.write(np.zeros((48, 64, 3), np.uint8))
+        assert out.read_bytes() == b"old"  # still the old one while encoding
+    assert out.read_bytes() != b"old" and out.stat().st_size > 100
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.mp4"]
+
+
+@needs_ffmpeg
+def test_a_clip_refuses_to_write_over_its_input(tmp_path):
+    from flight_hud.scene.clip import render_scene_clip
+
+    s = _scene(tmp_path, FRAME_SCENE)
+    before = (tmp_path / "duel.acmi").read_bytes()
+    for target in (tmp_path / "duel.acmi", tmp_path / "s.toml"):
+        with pytest.raises(ValueError, match="input"):
+            render_scene_clip(s, target, encoder="x264")
+    assert (tmp_path / "duel.acmi").read_bytes() == before
+
+
+# --- the frame pool -------------------------------------------------------------------
+
+
+def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
+    """Shared memory and workers are given back when construction fails,
+    before and after the workers start."""
+    from flight_hud.scene.overlay import Overlay
+    from flight_hud.scene.pool import FramePool
+
+    s = _scene(tmp_path, FRAME_SCENE)
+    before = _shm()
+
+    def broken_overlay(*a, **k):
+        raise RuntimeError("no airspeed in this file")
+
+    with monkeypatch.context() as m:
+        m.setattr(type(s), "overlay", broken_overlay)
+        with pytest.raises(RuntimeError, match="airspeed"):
+            FramePool(s, 2)
+    assert _shm() == before
+
+    def broken_plan(self):
+        raise RuntimeError("planning failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(Overlay, "plan", broken_plan)
+        with pytest.raises(RuntimeError, match="planning"):
+            FramePool(s, 2)
+    assert _shm() == before
+    assert mp.active_children() == []
+
+
+def test_pool_closes_twice_without_harm(tmp_path):
+    from flight_hud.scene.pool import FramePool
+
+    s = _scene(tmp_path, "")
+    pool = FramePool(s, 1, overlay=False)
+    pool.close()
+    pool.close()
+
+
+POOL_EXIT = """
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from flight_hud.scene.config import load_scene
+from flight_hud.scene.overlay import Overlay
+from flight_hud.scene.pool import FramePool
+
+
+def main():
+    real = Overlay.plan
+
+    def big_plan(self):
+        p = real(self)
+        p.ballast = np.zeros(4_000_000, np.uint8)  # far more than a pipe holds
+        return p
+
+    Overlay.plan = big_plan
+    s = load_scene(Path(sys.argv[1]))
+    t0 = time.perf_counter()
+    with FramePool(s, 3) as pool:
+        for _ in pool.frames([1.0]):  # one frame: two workers never get a task
+            pass
+    print(f"closed {time.perf_counter() - t0:.1f}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def test_pool_exits_with_plans_no_worker_took(gpu, tmp_path):
+    """A one-frame clip with three workers: the process ends, it does not
+    wait for plans nobody read."""
+    _scene(tmp_path, FRAME_SCENE)
+    script = tmp_path / "pool_exit.py"
+    script.write_text(textwrap.dedent(POOL_EXIT))
+    root = Path(__file__).parents[1]
+    try:
+        r = subprocess.run([sys.executable, str(script), str(tmp_path / "s.toml")],
+                           capture_output=True, text=True, timeout=120, cwd=root)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        pytest.fail("the process hung at exit")
+    assert r.returncode == 0, r.stderr
+    assert "closed" in r.stdout
+
+
+# --- frame times at cuts --------------------------------------------------------------
+
+
+CUT_SCENE = """
+input = "duel.acmi"
+
+[output]
+size = "320x180"
+fps = 30
+from = 0.1
+to = 2.0
+
+[[shot]]
+camera = "fit"
+
+[[shot]]
+from = 0.8
+camera = "top"
+"""
+
+
+@pytest.mark.parametrize("tempo", ["", "[[tempo]]\nfrom = 1.5\nto = 1.8\nrate = 0.5\nease = 0.3\n"])
+def test_a_clip_frame_at_a_cut_is_the_standalone_frame_at_the_cut(tmp_path, tempo):
+    from flight_hud.scene.config import load_scene
+    from tests.test_scene_config import write_acmi
+
+    write_acmi(tmp_path / "duel.acmi")
+    (tmp_path / "s.toml").write_text(CUT_SCENE + tempo)
+    s = load_scene(tmp_path / "s.toml")
+    director = s.director()
+    paces = s.frame_times()
+    k = 21  # 0.1 + 21 / 30: 0.7999999999999999 when added up in floating point
+    t = float(s.tempo.flight(paces[k]))
+    assert t == 0.8
+    assert director.active(t) == director.active(0.8) == 1
+    assert np.allclose(paces, 0.1 + np.arange(len(paces)) / 30, atol=1e-9, rtol=0)
+
+
+def test_clip_frame_times_land_on_decimal_times():
+    from flight_hud.scene.clip import frame_times
+
+    ts = frame_times(0.1, 2.0, 30, 1.0)
+    assert ts[21] == 0.8 and ts[3] == 0.2
+    assert ts[0] == 0.1 and len(ts) == 57
+
+
+# --- the placement cache --------------------------------------------------------------
+
+
+def test_plan_cache_key_tells_apart_inputs_that_plan_differently():
+    """Still aircraft and aircraft creeping at 1e-5 px/s plan differently (the
+    planner keeps labels behind any motion), so they must not share a key."""
+    from flight_hud.scene.overlay.placement import plan
+    from tests.test_overlay import duel_scene
+
+    _, ov = duel_scene()
+    g = ov.geometry()
+    still = replace(g, velocity=np.where(np.isfinite(g.velocity), 0.0, np.nan))
+    creeping = replace(g, velocity=still.velocity.copy())
+    creeping.velocity[..., 0] += 1e-5
+    pl = ov.config.placement
+    a = plan(still, pl.dwell, pl.ease, ov.cuts)
+    b = plan(creeping, pl.dwell, pl.ease, ov.cuts)
+    assert any(not np.array_equal(a.labels[i].states, b.labels[i].states) for i in a.labels)
+    assert ov.plan_key(still) != ov.plan_key(creeping)
+    assert ov.plan_key(g) == ov.plan_key(replace(g))  # the same inputs: the same key

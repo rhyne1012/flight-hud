@@ -695,6 +695,7 @@ class Scene:
     shots: list[Shot]
     start: float
     end: float
+    path: Path | None = None  # the scene file (None: options only)
 
     @property
     def size(self) -> tuple[int, int]:
@@ -1067,4 +1068,6 @@ def load_scene(
     """Read, check and resolve a scene file with command-line options over it."""
     data = apply_overrides(read_scene_data(path), overrides or Overrides())
     config = parse_scene(data, str(path) if path else "command line")
-    return resolve(config, file)
+    scene = resolve(config, file)
+    scene.path = Path(path) if path else None
+    return scene

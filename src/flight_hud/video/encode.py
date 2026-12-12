@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import uuid
 from fractions import Fraction
 from pathlib import Path
 
@@ -97,7 +99,11 @@ def check_nvenc(crf: int | None = 18, bitrate: int | None = None) -> None:
 
 class Encoder:
     """H.264 MP4 writer. Use as a context manager; frames are (H, W, 3) uint8
-    RGB, or (H, W, 4) RGBA with ``rgba`` (the alpha channel is ignored)."""
+    RGB, or (H, W, 4) RGBA with ``rgba`` (the alpha channel is ignored).
+
+    ffmpeg writes a hidden file beside ``path``, which replaces ``path`` only
+    when the video is complete: a failed or aborted encode leaves an earlier
+    file of that name as it was."""
 
     def __init__(
         self,
@@ -122,13 +128,16 @@ class Encoder:
             raise ValueError(f"H.264 needs an even frame size, got {width}x{height}")
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.partial = self.path.with_name(
+            f".{self.path.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.partial{self.path.suffix}"
+        )
         self.shape = (height, width, 4 if rgba else 3)
         self.frames = 0
         cmd = [
             ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgba" if rgba else "rgb24", "-s", f"{width}x{height}",
             "-r", str(Fraction(fps).limit_denominator(100_000)), "-i", "-", *codec,
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.path),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.partial),
         ]  # fmt: skip
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -147,7 +156,9 @@ class Encoder:
         if not self._proc.stdin.closed:
             self._proc.stdin.close()
         if self._proc.wait() != 0:
+            self.partial.unlink(missing_ok=True)
             self._fail()
+        os.replace(self.partial, self.path)
 
     def _fail(self) -> None:
         self._proc.wait()
@@ -157,9 +168,10 @@ class Encoder:
         )
 
     def abort(self) -> None:
+        """Stop ffmpeg and remove what it wrote (``path`` itself is untouched)."""
         self._proc.kill()
         self._proc.wait()
-        self.path.unlink(missing_ok=True)
+        self.partial.unlink(missing_ok=True)
 
     def __enter__(self) -> Encoder:
         return self
