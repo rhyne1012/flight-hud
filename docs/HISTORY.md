@@ -17,7 +17,8 @@ itself (after stage S3). With the scene and the fleet views built, the
 project became **flight-replay** and kept the version line: flight-replay
 0.4.0 is the first release under the new name and the first on PyPI (the
 tags `v0.1.0` to `v0.3.0` stay on flight-hud's releases). The HUD commands moved
-under `flight-replay hud`; see [CHANGELOG.md](../CHANGELOG.md).
+under `flight-replay hud`; see [CHANGELOG.md](../CHANGELOG.md). The old forms,
+kept through 0.4.x, were removed for 0.5.0.
 
 ## The instrument overlay (stages 0 to 6)
 

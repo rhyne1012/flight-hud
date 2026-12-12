@@ -261,6 +261,9 @@ NVIDIA encoder and with x264 otherwise, and say which (`--encoder x264` or
 STEP models. Working files (caches, converted models) go to the directory named by
 `FLIGHT_REPLAY_DATA` when it is set; it is optional, and without it they go
 to `~/.cache/flight-replay` (or `$XDG_CACHE_HOME/flight-replay`).
+Coming from flight-hud (before 0.4.0): the command is `flight-replay`, the
+HUD commands are under `flight-replay hud` (`flight-replay hud frame`), and
+`FLIGHT_HUD_DATA` is no longer read.
 
 ## Inputs
 

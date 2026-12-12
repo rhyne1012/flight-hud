@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+What the rename to flight-replay kept for the 0.4 releases is gone, so the
+next release is 0.5.0.
+
+- The `flight-hud` command is no longer installed; use `flight-replay`.
+  Upgrading removes the script, so there is nothing left to print a note:
+  a shell then says the command is not found.
+- The HUD commands at the top level (`flight-replay frame`, `sheet`, `clip`,
+  `sync`, `calibrate`, `check`, `render`, `tiles`, `elements`) no longer
+  run. Each exits with code 2 and one line naming its new form, for
+  example ``error: frame moved to `flight-replay hud frame` in 0.4.0``.
+- `FLIGHT_HUD_DATA` is no longer read. Set alone (without
+  `FLIGHT_REPLAY_DATA`), it brings one warning naming `FLIGHT_REPLAY_DATA`,
+  and the working files go to the user's cache folder.
+
 ## 0.4.1
 
 No change to the program. The README's moving pictures are animated WebP

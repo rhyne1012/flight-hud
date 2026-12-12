@@ -12,9 +12,6 @@ already built, with their acceptance results, are in [HISTORY.md](HISTORY.md).
   flight-hud's 0.1.0 to 0.3.0): a tag `v*` builds the package
   and publishes it to PyPI (`.github/workflows/release.yml`), once PyPI
   knows the repository as a trusted publisher.
-- A later version removes what the rename kept for one release: the
-  `flight-hud` command, the HUD commands at the top level (now under
-  `flight-replay hud`) and the `FLIGHT_HUD_DATA` variable.
 - Publishable sample log and footage, example configurations. When a flight
   with stock PX4 firmware and onboard video is available, a new anchor with
   footage replaces `tests/anchors/stab-30s/`.
