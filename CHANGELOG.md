@@ -1,0 +1,84 @@
+# Changelog
+
+## 0.4.0
+
+The first release as **flight-replay**, and the first on PyPI. The project
+was called flight-hud before and was tagged 0.1.0 to 0.3.0 in the
+repository only; this release continues that version line under the new
+name, with the 3D replay scene added. Install with
+`pip install flight-replay`, or `flight-replay[scene]` for the 3D scene and
+`flight-replay[cad]` for making aircraft meshes from CAD.
+
+### Instrument overlay (`flight-replay hud`)
+
+- Aviation instruments drawn from a PX4 log: pitch ladder and horizon, roll
+  scale, speed, altitude and heading tapes, vertical speed, flight path
+  marker, flight director, mode annunciator, readouts, strip charts of
+  command against response, and a moving map. Every instrument is optional
+  in the layout and lists its options with `flight-replay hud elements`;
+  new ones can be added as extensions. Built-in layouts `default`,
+  `command-chart`, `aoa-chart` and `map`.
+- Two unit sets shown together (aviation and metric); commanded values in
+  cyan next to the actual ones.
+- Preview without footage: single frames, contact sheets and clips over a
+  synthetic sky and ground (`hud frame`, `hud sheet`, `hud clip`).
+- Over onboard footage: time alignment from the horizon in the picture
+  (`hud sync`), camera calibration including fisheye lenses and the
+  aircraft mask (`hud calibrate`), check frames (`hud check`) and the
+  finished video with sound (`hud render`), on x264 or NVENC.
+- Map tiles from documented sources, downloaded once into the cache and
+  read offline afterwards (`hud tiles`).
+
+### 3D replay scene (`flight-replay scene`, extra `[scene]`)
+
+- A fight between a few aircraft from a Tacview ACMI 2.x file, seen from an
+  outside camera: aircraft models, trails, ground, sky, haze and ground
+  shadows, rendered on the GPU or on a software Vulkan driver.
+- One TOML scene file: aircraft, models, colours, display scale,
+  environment, camera shots with blends (orbit, fit, chase, fixed, top,
+  follow), slow motion and holds.
+- A 2D layer in the HUD's style: data blocks pinned to the aircraft, the
+  line of sight with range and angles, title and clock; the duel's scoring
+  rule, with the scoring cone drawn in 3D.
+- Tools for directing a clip without watching it: `scene events` (facts of
+  the fight), `scene check` (warnings about fast blends and lost aircraft)
+  and `scene preview` (a captioned contact sheet of the clip).
+- Fleet scenes: many simulated flights from track files in local metres
+  (NPZ, CSV or a folder), sharing one model, coloured by group or by a
+  channel, with legends, counters and panels side by side.
+- Aircraft meshes from CAD (STEP) with `flight-replay model` (extra `[cad]`).
+
+### Log tools
+
+- `flight-replay inspect` (what a PX4 log contains, channel by channel),
+  `export` (channels sampled at a fixed rate to CSV) and `channels` (every
+  channel with its unit and stock PX4 source). Mapping profiles adapt
+  custom logs.
+
+### Every command
+
+- A command refuses to write over a file it reads (log, footage, scene
+  file, ACMI or track file, model) and an output whose extension does not
+  fit what it writes, naming both. Pictures, CSV tables and videos are
+  written beside the output and moved into place when complete.
+- The clip commands (`hud clip`, `scene clip`) encode with NVENC where one
+  test frame encodes with it and with x264 otherwise (`--encoder auto`, the
+  default), and print which; `--encoder x264` or `nvenc` chooses.
+
+### Changes from flight-hud 0.3.0
+
+- The command is `flight-replay`; the HUD commands moved under
+  `flight-replay hud` (`flight-hud frame` is now `flight-replay hud frame`).
+  The old top-level forms and a `flight-hud` command still work, with a
+  one-line note naming the new form; they will be removed in a later
+  version.
+- The working-data folder is named by `FLIGHT_REPLAY_DATA`;
+  `FLIGHT_HUD_DATA` is still read when it is not set. Without either, the
+  cache is `~/.cache/flight-replay` (it was `~/.cache/flight-hud`; the old
+  folder can be deleted).
+- The import package is `flight_replay` (HUD element extensions import
+  from `flight_replay.hud.elements.base`).
+- `hud clip` defaults to `--encoder auto` (it was x264); `hud render`
+  still defaults to x264.
+- Help is plain text (no boxes), so names in brackets such as `[tracks]`
+  show as written.

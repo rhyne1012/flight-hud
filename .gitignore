@@ -15,6 +15,7 @@
 /data
 /cache
 /output
+/work
 # Python
 __pycache__/
 *.py[cod]

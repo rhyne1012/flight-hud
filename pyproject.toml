@@ -1,11 +1,33 @@
 [project]
-name = "flight-hud"
-version = "0.3.0"
-description = "HUD overlay for flight videos from PX4 ULog"
+name = "flight-replay"
+version = "0.4.0"
+description = "Flight replays: instruments over onboard footage from a PX4 log, a 3D replay of a fight from an ACMI file, many simulated flights from tracks"
 readme = "README.md"
-license = "BSD-3-Clause"
-license-files = ["LICENSE"]
+# The code is BSD-3-Clause; the bundled fonts (src/flight_replay/hud/fonts/)
+# are OFL-1.1, their licence texts beside them (README "Licence").
+license = "BSD-3-Clause AND OFL-1.1"
+license-files = ["LICENSE", "src/flight_replay/hud/fonts/OFL*.txt"]
 requires-python = ">=3.11"
+authors = [{ name = "rhyne1012" }]
+keywords = [
+    "px4", "ulog", "hud", "flight-log", "video-overlay", "acmi", "tacview",
+    "3d-replay", "uav", "drone", "flight-test",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
     "numpy>=1.26",
     "pyulog>=1.1",
@@ -14,20 +36,67 @@ dependencies = [
     "skia-python>=144.1",
 ]
 
+[project.optional-dependencies]
+# The 3D replay scene (docs/SCENE.md): GPU rendering and mesh loading.
+# pygfx and wgpu change often and are held to the release line the scene's
+# reference images were made with; SCENE.md says how to move to a newer one.
+scene = [
+    "pygfx>=0.18,<0.19",
+    "wgpu>=0.33,<0.34",
+    "rendercanvas>=3.1,<4",
+    "trimesh>=4.4",
+]
+# Making an aircraft mesh from CAD (STEP), once per model: `flight-replay model`.
+# The CAD kernel is large (about 440 MB installed).
+cad = [
+    "cadquery-ocp-novtk>=8.0.1,<9",
+    "fast-simplification>=0.2",
+    "trimesh>=4.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/rhyne1012/flight-replay"
+Documentation = "https://github.com/rhyne1012/flight-replay#readme"
+Source = "https://github.com/rhyne1012/flight-replay"
+Issues = "https://github.com/rhyne1012/flight-replay/issues"
+Changelog = "https://github.com/rhyne1012/flight-replay/blob/main/CHANGELOG.md"
+
 [project.scripts]
-flight-hud = "flight_hud.cli:main"
+flight-replay = "flight_replay.cli:main"
+# The former name, kept for one release: prints a note and runs the same app.
+flight-hud = "flight_replay.cli:main_old_name"
 
 [build-system]
 requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/flight_hud"]
+packages = ["src/flight_replay"]
+
+# The sdist is an allowlist, so that nothing untracked beside the sources
+# (working folders, worktrees, build outputs) can be packed: the package's
+# sources, the licence, the README in both languages, the changelog, the
+# documents' text, the examples and the scripts. The README's pictures stay on
+# GitHub (the page links them there); the tests stay in the repository, as
+# their anchor is a flight log. scripts/check_dist.py checks both archives.
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/flight_replay",
+    "docs",
+    "examples",
+    "scripts",
+    "LICENSE",
+    "README.md",
+    "README.zh-TW.md",
+    "CHANGELOG.md",
+]
+exclude = ["/docs/images"]
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+    "flight-replay[scene]",
 ]
 
 [tool.ruff]

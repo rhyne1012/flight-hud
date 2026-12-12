@@ -1,6 +1,8 @@
-# flight-hud design draft
+# Instrument overlay (HUD): design
 
-Status: draft for discussion. Items marked **OPEN** are not decided.
+The design of flight-replay's first half, the HUD over onboard footage; the
+3D replay scene has its own in [SCENE.md](SCENE.md). Status: draft for
+discussion. Items marked **OPEN** are not decided.
 
 ## 1. Goal
 
@@ -63,7 +65,7 @@ taking over can choose and add without changing the package:
 - Variants of an instrument (for example the flight director's V-bar,
   crossbars or ghost-aircraft styles) are options of one element, not
   separate copies; unchosen variants are kept as options.
-- `flight-hud elements` lists every element type with a summary, the
+- `flight-replay hud elements` lists every element type with a summary, the
   channels it needs, and every option with its default and a one-line help.
 - New element types can be added from a Python file that a layout names
   under `extensions`, with the same interface as the built-in ones.
@@ -142,7 +144,7 @@ camera model:
   and the dark border of a fisheye image are left out.
 
 The values live in a camera file (TOML, with the mask beside it as a PNG) and
-are reused for the same camera mounted the same way. `flight-hud calibrate`
+are reused for the same camera mounted the same way. `flight-replay hud calibrate`
 estimates them from one flight:
 
 1. Find the horizon in frames every 0.2 s with a guessed lens: the direction
@@ -182,7 +184,7 @@ any sensor file written by the camera, so it works the same for any camera.
   shows whether the alignment holds through the flight.
 
 The result is a sync file (TOML). A `manual_offset` added to it overrides the
-offset found, and `--offset` overrides both. `flight-hud check --offsets`
+offset found, and `--offset` overrides both. `flight-replay hud check --offsets`
 draws the moment of fastest roll with the log shifted by −2 to +2 frames, so a
 person or an agent can confirm the offset to a frame.
 
@@ -213,12 +215,12 @@ video ─> probe ─> decode ─────────────────
 ## 8. Command-line interface
 
 ```
-flight-hud inspect   flight.ulg                         # what the log contains
-flight-hud frame     flight.ulg --at 120 -o hud.png      # one preview image
-flight-hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # camera, mask, sync file
-flight-hud sync      flight.ulg a.mp4 b.mp4 -c camera.toml -o sync.toml
-flight-hud check     flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o check.png
-flight-hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o hud.mp4
+flight-replay inspect       flight.ulg                        # what the log contains
+flight-replay hud frame     flight.ulg --at 120 -o hud.png    # one preview image
+flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # camera, mask, sync file
+flight-replay hud sync      flight.ulg a.mp4 b.mp4 -c camera.toml -o sync.toml
+flight-replay hud check     flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o check.png
+flight-replay hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o hud.mp4
 ```
 
 ## 9. Repository rules
@@ -232,8 +234,8 @@ flight-hud render    flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o h
   background. No video of the real footage is published.
 - No code is copied from other overlay tools.
 - Every HUD element is selectable from the layout, listed with all its
-  options by `flight-hud elements`, and new ones can be added as extensions
-  (section 4).
+  options by `flight-replay hud elements`, and new ones can be added as
+  extensions (section 4).
 
 ## 10. Open questions
 

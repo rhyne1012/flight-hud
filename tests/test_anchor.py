@@ -4,7 +4,7 @@ For each folder in tests/anchors/ with an anchor.toml: the inspect report, every
 channel's values and a few HUD frames must match its expected/ files. After a
 deliberate change, regenerate and look at the result:
 
-    FLIGHT_HUD_UPDATE_ANCHOR=1 uv run pytest tests/test_anchor.py
+    FLIGHT_REPLAY_UPDATE_ANCHOR=1 uv run pytest tests/test_anchor.py
 """
 
 from __future__ import annotations
@@ -17,16 +17,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flight_hud.hud.layout import load_layout
-from flight_hud.hud.renderer import Hud
-from flight_hud.preview import save_png
-from flight_hud.source.report import build_report, format_report
-from flight_hud.source.ulog import load_ulog
-from flight_hud.timeline import build_flight, resolve_profile
-from tests.test_reference import ALLOWED, BACKGROUND, DIFF_LEVEL, read_png, write_diff
+from flight_replay.hud.layout import load_layout
+from flight_replay.hud.renderer import Hud
+from flight_replay.preview import save_png
+from flight_replay.source.report import build_report, format_report
+from flight_replay.source.ulog import load_ulog
+from flight_replay.timeline import build_flight, resolve_profile
+from tests.reference_images import read_png, write_diff
+from tests.test_reference import ALLOWED, BACKGROUND, DIFF_LEVEL
 
 ANCHORS = Path(__file__).resolve().parent / "anchors"
-UPDATE = os.environ.get("FLIGHT_HUD_UPDATE_ANCHOR") == "1"
+UPDATE = os.environ.get("FLIGHT_REPLAY_UPDATE_ANCHOR") == "1"
 RTOL, ATOL = 1e-6, 1e-9  # values: the same computation, so only rounding may differ
 
 
@@ -54,7 +55,7 @@ def _check_text(path: Path, actual: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(actual)
         return
-    assert path.is_file(), f"no {path}; create it with FLIGHT_HUD_UPDATE_ANCHOR=1"
+    assert path.is_file(), f"no {path}; create it with FLIGHT_REPLAY_UPDATE_ANCHOR=1"
     expected = path.read_text()
     if expected != actual:
         diff = [
@@ -97,7 +98,7 @@ def test_values(anchor):
             w.writerow(names)
             w.writerows([[f"{x:.9g}" for x in row] for row in actual])
         return
-    assert path.is_file(), f"no {path}; create it with FLIGHT_HUD_UPDATE_ANCHOR=1"
+    assert path.is_file(), f"no {path}; create it with FLIGHT_REPLAY_UPDATE_ANCHOR=1"
     with path.open() as f:
         rows = list(csv.reader(f))
     exp_names = rows[0]
@@ -137,7 +138,7 @@ def test_frame(name, index):
     if UPDATE:
         save_png(actual, path)
         return
-    assert path.is_file(), f"no {path}; create it with FLIGHT_HUD_UPDATE_ANCHOR=1"
+    assert path.is_file(), f"no {path}; create it with FLIGHT_REPLAY_UPDATE_ANCHOR=1"
     expected = read_png(path)
     assert expected.shape == actual.shape, f"size {expected.shape} != {actual.shape}"
     diff = np.abs(expected[..., :3].astype(np.int16) - actual[..., :3].astype(np.int16))
@@ -146,5 +147,5 @@ def test_frame(name, index):
         out = write_diff(f"anchor-{name}-{path.stem}", expected, actual, changed)
         pytest.fail(
             f"{path.name}: {changed.sum()} pixels changed ({changed.mean():.2%}); see {out}. "
-            "If the change is intended, regenerate with FLIGHT_HUD_UPDATE_ANCHOR=1."
+            "If the change is intended, regenerate with FLIGHT_REPLAY_UPDATE_ANCHOR=1."
         )

@@ -18,6 +18,7 @@ position
   lon                deg    missing  tried vehicle_global_position.lon (vehicle_global_position has no field lon)
   alt.amsl           m      mapped   vehicle_global_position.alt                       5.0 Hz      0.2 to 30.0 s   99%
   alt.rel            m      mapped   vehicle_local_position.z                         10.0 Hz      0.1 to 30.0 s  100%
+  alt.agl            m      unmapped
 
 velocity
   vel.n              m/s    mapped   vehicle_local_position.vx                        10.0 Hz      0.1 to 30.0 s  100%
@@ -30,6 +31,7 @@ velocity
 
 air data
   airspeed.ias       m/s    mapped   airspeed_validated.indicated_airspeed_m_s         5.0 Hz      0.1 to 29.9 s   99%
+  airspeed.cas       m/s    unmapped
   airspeed.tas       m/s    mapped   airspeed_validated.true_airspeed_m_s              5.0 Hz      0.1 to 29.9 s   99%
   aoa                rad    unmapped reserved; map it in a user profile
   aos                rad    unmapped reserved; map it in a user profile
@@ -51,6 +53,11 @@ commands
 
 actuation
   throttle           1      mapped   vehicle_thrust_setpoint.xyz[0]                  245.2 Hz      0.0 to 30.0 s  100%
+  flaps              1      unmapped
+  aileron.left       1      unmapped
+  aileron.right      1      unmapped
+  elevator           1      unmapped
+  rudder             1      unmapped
 
 status
   mode               -      mapped   vehicle_status.nav_state                          2.1 Hz      0.3 to 29.9 s   99%

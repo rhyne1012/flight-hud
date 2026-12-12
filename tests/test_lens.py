@@ -7,8 +7,8 @@ import math
 import numpy as np
 import pytest
 
-from flight_hud.hud.layout import CameraConfig
-from flight_hud.hud.projection import Camera
+from flight_replay.hud.layout import CameraConfig
+from flight_replay.hud.projection import Camera
 
 W, H = 1280, 720
 
@@ -73,9 +73,9 @@ def test_config_checks():
 
 def test_fisheye_horizon_spans_the_image():
     """Level flight: the horizon crosses the whole 190-degree image."""
-    from flight_hud.hud.layout import Layout
-    from flight_hud.hud.renderer import Hud
-    from flight_hud.timeline import FlightState
+    from flight_replay.hud.layout import Layout
+    from flight_replay.hud.renderer import Hud
+    from flight_replay.timeline import FlightState
 
     layout = Layout.model_validate(
         {

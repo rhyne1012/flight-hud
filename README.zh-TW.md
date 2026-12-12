@@ -1,123 +1,276 @@
-# flight-hud
+# flight-replay
 
-把 PX4 ULog 飛行紀錄做成 HUD，疊在飛行影片上。
+將飛行資料製成一眼即可讀懂的影片。
 
-[English](README.md)
+[English](https://github.com/rhyne1012/flight-replay/blob/main/README.md)
 
-> **狀態：0.3.0 版。** 讀紀錄檔、畫 HUD、對齊影片、輸出影片都可以用了。
-> 可以拿來試用的 30 秒真實飛行紀錄檔在
-> [`tests/anchors/stab-30s/`](tests/anchors/stab-30s/)（沒有位置資料）。
-> 請看 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/ROADMAP.md](docs/ROADMAP.md)（英文）。
+![模擬一對一纏鬥之導演剪輯：側面視角、攻擊方肩後視角下以四分之一速度呈現其計分過程、切至俯視、以兩倍速度回到近距離，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
 
-`flight-hud` 讀取 PX4 的 `.ulg` 飛行紀錄檔和同一次飛行的機上影片，把兩者的時間對齊，
-再把航空儀表樣式的抬頭顯示器畫在影片上：對齊地平線的俯仰梯、速度帶、高度帶、航向、
-命令值與實際值的標記，以及角落的地圖。
+*依一份簡短場景檔導演之模擬一對一纏鬥：側面視角；A 肩後視角下以四分之一速度呈現其計分過程；
+切至俯視；以兩倍速度回到近距離；最後定格於勝負瞬間，攝影機同時環繞該機。*
 
-它是用設定檔操作的指令工具，沒有圖形編輯介面，由人或 AI 在終端機裡操作。
+`flight-replay` 依據 PX4 飛行紀錄，於機上影片疊加儀表；依據 ACMI 檔，以三維方式重播一對一纏鬥；
+並可同時呈現數百架次模擬飛行。本工具為輕量之命令列程式，於無桌面環境之 Linux 即可執行。
+本工具不提供互動式編輯器：場景為一份簡短之文字檔，由 AI 代理（或使用者）撰寫，
+再以數個指令檢查、預覽並輸出。畫面風格取法航空顯示器，而非電子遊戲。
 
-![真實飛行：HUD 疊在機上影片，向左壓坡度](docs/images/real-flight.jpg)
+## 三種用途
 
-*真實飛行：HUD 疊在機上的魚眼影片上，向左壓 34° 坡度（紀錄檔 214 秒）。*
+### 1. 於機上影片疊加儀表
 
-![同一趟飛行的資料，從左坡度轉到右坡度，畫在合成的天空和地面上](docs/images/real-flight-data.gif)
+依據 PX4 紀錄檔，於同一次飛行之影片上繪製抬頭顯示器：與真實地平線對齊之俯仰梯、速度帶與高度帶、
+航向，以及控制器命令值與實測值之對照。鏡頭參數、相機安裝角度及影片與紀錄檔之時間差，
+皆由畫面本身推算。
 
-*同一趟飛行的資料（紀錄檔 218–230 秒，從左坡度轉到右坡度），畫在合成的天空和地面上。*
+![HUD 疊加於真實飛行之機上影片，向左壓坡度，下方為滾轉與俯仰之命令值對實際值圖表](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
-![35° 轉彎中的 HUD，下方是滾轉和俯仰的命令對實際響應圖](docs/images/demo.jpg)
-
-*同樣的版面，用模擬的飛行資料畫在合成背景上。*
-
-## 畫面上有什麼
-
-![HUD 每個部分的說明](docs/images/anatomy.jpg)
-
-白色是飛機實際量到的值，青色是控制器下的命令。速度和高度同時用兩種單位顯示，
-懂航空和不懂航空的人都看得懂：節和英尺是大字，公里/時和公尺是下面的小字（也可以反過來）。
-
-每個元件都可以不要。版面設定檔列出要畫哪些元件、畫在哪裡，拿掉一個就不顯示。
-同一個時刻用四種版面：
-
-![同一個時刻的精簡版面、預設版面、加上命令響應圖的版面，以及公制單位在前的版面](docs/images/layouts.jpg)
-
-每條線、每個字都有深色外框，所以不管背景是亮的天空、雲、田地還是黃昏，都看得清楚：
-
-![同一個畫面疊在四種合成背景上](docs/images/backgrounds.jpg)
-
-除了前兩張來自真實飛行，這裡的圖都是用模擬的飛行資料畫在合成背景上（`scripts/make_demo.py`）。
-
-## 功能
-
-- 讀取 PX4 ULog：姿態、航向、位置、高度、空速、G 值、飛行模式、控制器命令
-  （攻角與側滑角先保留位置）
-- 俯仰梯對齊影片裡真正的地平線：鏡頭（魚眼或一般鏡頭）和相機的安裝角度，
-  直接從這趟飛行估出來
-- 命令值和實際值一起顯示
-- 角落地圖：飛過的航跡和目前位置
-- 影片和紀錄檔的時間自動對齊，只靠畫面
-- 輸出成完成的影片，可以指定畫質或目標檔案大小
-  （給剪輯軟體用的透明圖層之後再做）
-
-## 試用
-
-需要先安裝 [uv](https://docs.astral.sh/uv/)。在 Linux 上，繪圖函式庫還需要系統的
-EGL 和 GL 函式庫（Debian、Ubuntu 的 `libegl1`、`libgl1`），一般桌面系統都已經有。
+*真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。同一趟飛行之資料繪於合成背景：
+[GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif)；HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
 
 ```bash
-uv sync                                         # 在這個 repository 的複本裡執行
-uv run flight-hud --version
-uv run flight-hud inspect flight.ulg            # 紀錄檔裡有什麼
-uv run flight-hud export flight.ulg --channels roll,pitch,heading --degrees -o att.csv
-uv run flight-hud channels                      # 所有數值和它們在 PX4 裡的來源
-uv run flight-hud frame flight.ulg --at 120 -o hud.png          # 畫一張 HUD
-uv run flight-hud sheet flight.ulg --times 60,120,180 -o sheet.png  # 幾個時刻並排
-uv run flight-hud clip flight.ulg --from 100 --to 130 -o clip.mp4    # 一小段影片
-uv run flight-hud elements                      # 所有 HUD 元件和它們的選項
-uv run flight-hud tiles flight.ulg -l my-map.toml   # 先下載一次地圖圖磚
+flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # 每組相機與安裝方式一次
+flight-replay hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml \
+    --from 210 --to 240 -o hud.mp4                                   # 時間為紀錄檔時間
 ```
 
-`clip` 和下面疊影片的指令都需要先安裝 [ffmpeg](https://ffmpeg.org/)，而且要能在 `PATH` 裡找到。
-
-沒有影片時，HUD 會畫在合成的天空和地面上。加上
-`--layout command-chart` 會在下方多一張命令對實際響應的時間圖；
-`--layout aoa-chart` 則是攻角和側滑角的時間圖（profile 裡要先指定這兩個值的來源）。
-
-`--layout map` 會在角落加上這趟飛行的地圖。要在航跡下面放地圖時，在版面設定檔裡設定 `background`（內建的來源用 `flight-hud tiles --sources` 列出），再用 `flight-hud tiles` 為這趟飛行下載一次圖磚；之後繪製都不用網路。各來源的使用條款整理在 [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md)（英文）。
-
-![map 版面，以及地圖的三種選項](docs/images/map.jpg)
-
-*模擬飛行用 `--layout map` 畫出的畫面，下面是地圖的三種選項。只畫航跡：這個 repository 裡的圖都不會出現真實飛行的地圖或座標。*
-
-每個元件和選項都可以在版面設定檔裡選；也可以用一個 Python 檔加入新的元件，不用改 `flight-hud` 本身。
-請看 [`examples/`](examples/) 和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 “Adding an element”（英文）。
-
-### 疊到機上影片
-
-給這趟飛行的紀錄檔和影片檔，影片照錄影順序排（相機常把一趟飛行切成好幾個檔）：
+`calibrate` 輸出相機檔與 `sync.toml`。無影片時，儀表繪於合成之天空與地面上。
+原始碼庫附有一份 30 秒之範例紀錄檔 `tests/anchors/stab-30s/flight.ulg`（時間 0 至 30 秒），
+可於複製之原始碼庫中試用：
 
 ```bash
-uv run flight-hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # 同一台相機、同樣裝法只要做一次
-uv run flight-hud check flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml -o check.png
-uv run flight-hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml \
-    --from 210 --to 240 -o hud.mp4                                  # 時間用紀錄檔的時間
+uv run flight-replay hud frame tests/anchors/stab-30s/flight.ulg --at 12 -o hud.png
+uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 15 -o hud.mp4
 ```
 
-`calibrate` 會在畫面裡找地平線，拿來和紀錄檔的姿態比對。它寫出相機檔（鏡頭、視角、
-安裝角度，以及遮掉機翼和機身的遮罩）和時間同步檔；同步檔記錄影片和紀錄檔差多少時間，
-是比對地平線的滾轉和紀錄檔的滾轉找出來的，不需要相機另外存的感測器檔。
-同一台相機的其他趟飛行，用 `flight-hud sync ... -c camera.toml -o sync.toml` 只找時間差就好。
+### 2. 一對一纏鬥之三維重播
 
-`check` 會把 HUD 畫在幾張真實畫面上，確認結果對不對；`--offsets` 會挑滾轉最快的那一刻，
-並排顯示紀錄檔提早、延後一格和兩格的樣子。在同步檔裡加上 `manual_offset`，或用 `--offset`，
-可以蓋過自動找到的時間差。`render` 會保留聲音；輸出大小用 `--width` 和
-`--quality high|good|small` 指定，或用 `--size-mb` 指定檔案大小；加
-`--preset veryfast` 編碼時間大約減半，畫面看起來一樣。有 NVIDIA 顯示卡的電腦可以加
-`--encoder nvenc` 改用顯示卡編碼，速度大約是預設的三倍，檔案大約大四分之一。
+輸入 ACMI 檔，輸出經過導演之影片：由選定之攝影機（側視、越肩、俯視）分鏡拍攝，
+每架飛機附資料框，標示距離與接近率；目標進入計分錐時錐體變色，一方持續鎖定對方達規定時間即判定勝方。
 
-`inspect` 會列出每個數值是從哪個 topic 讀來的、頻率多少、涵蓋多少時間，
-也會標出來自自訂韌體的紀錄檔。原生 PX4 沒有的 topic，可以用 `--profile`
-指定一份對照檔來對應；寫法請看
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#mapping-profiles)（英文）。
+![模擬一對一纏鬥之三維畫面：攻擊方之計分錐籠罩另一架飛機，各機旁有資料框，兩機之間標示距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
+
+*模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
+各機附有資料框，兩機之間之標牌顯示距離與接近率。*
+
+![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
+
+*A 計分前後 4.6 秒：越過 A 之肩後拍攝，第二次交會後切換為俯視。*
+
+![勝負判定瞬間之特寫：籠罩 B 之計分錐及其邊緣、受鎖定飛機周圍之方框、A 資料框中加框之 AIM 1.0 s、距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
+
+*判定勝負時之細節：計分錐，以及受鎖定飛機周圍之方框；各資料框之 AIM（鎖定對方之時間）
+與 HIT（遭對方鎖定之時間），決定勝負時加框標示；R 為距離，VC 為接近率。*
+
+場景檔（`duel.toml`，置於 ACMI 檔旁；此例使用 [`scripts/make_duel_acmi.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_duel_acmi.py) 產生之虛構纏鬥）：
+
+```toml
+input = "duel.acmi"
+
+[[aircraft]]
+object = "101"
+name = "A"
+color = "#0072B2"
+
+[[aircraft]]
+object = "102"
+name = "B"
+color = "#D55E00"
+
+[[shot]]                       # 自同一側同時拍攝兩機
+from = 0.0
+camera = "fit"
+bearing = 100
+elevation = 20
+
+[[shot]]                       # 越過 A 之肩後拍攝追擊與勝負
+from = 12.0
+camera = "chase"
+target = "101"
+range = 25
+bearing = -30
+elevation = 12
+blend = 4.6
+
+[overlay.title]
+text = "Synthetic duel"
+
+[cone]
+look = "rim"
+```
+
+```bash
+flight-replay scene clip --scene duel.toml -o duel.mp4
+```
+
+慢動作與定格僅需再加數行：下例將 A 之計分過程放慢為四分之一速度，並將勝負瞬間定格 2 秒，
+期間攝影機環繞 A（見 [docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md)「Slow motion and holds」，英文）：
+
+```toml
+[[tempo]]                      # A's scoring at a quarter speed
+from = 17.95
+to = 18.85
+rate = 0.25
+
+[[hold]]                       # the win frozen, the camera turning round A
+at = 18.85
+hold = 2.0
+orbit = 40
+caption = "A wins"
+```
+
+### 3. 同時呈現大量模擬飛行
+
+蒙地卡羅模擬、訓練回合或參數掃描之結果，以局部公尺座標之軌跡檔輸入：每架次皆繪出飛機與尾跡，
+依資料中之某一通道著色並於畫面上計數，且可排列為網格或分道，使每架次僅呈現其自身之偏差。
+
+![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
+
+![十組各十架次之飛行分道排列，每道下方計數接近配平之架次](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
+
+`[[panel]]` 可將多組結果於同一時刻並排呈現，並使用同一色階：
+
+![同一批一百架機體以兩種方式飛行之並排比較：左側多為紅色，右側多為綠色](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/compare.jpg)
+
+含有 `[tracks]` 表之場景檔即為機隊場景（`runs.npz` 由 [`scripts/make_fleet.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_fleet.py) 產生）：
+
+```toml
+[tracks]
+file = "runs.npz"
+
+[environment]
+ground_style = "grid"
+
+[fleet.color]
+by = "channel"
+channel = "score"
+range = [1.0, 3.0]
+
+[fleet.show]
+lost = "lost"
+
+[[annotations.counter]]
+label = "near trim"
+channel = "score"
+below = 1.0
+
+[[shot]]
+camera = "follow"
+range = 90
+bearing = 230
+elevation = 18
+
+[[panel]]
+caption = "Controller A"
+fleet = { show = { groups = ["A"] } }
+
+[[panel]]
+caption = "Controller B"
+fleet = { show = { groups = ["B"] } }
+```
+
+```bash
+flight-replay scene clip --scene fleet.toml -o fleet.mp4
+```
+
+各場景之飛機模型皆可替換：於 `[models.NAME]` 指定 GLB 或 OBJ 檔，或以
+`flight-replay model convert plane.step`（需額外套件 `cad`）將 STEP 格式之 CAD 檔轉換一次。
+
+## 給 AI 代理
+
+請自 [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md)（英文）讀起：其中說明導演影片之流程、攝影機與各項警告。
+各指令提供事實與畫面供代理判斷，不代為決定美感：
+
+```bash
+flight-replay scene events fight.acmi            # 時長、計分、勝方、交會、誰在誰後方
+flight-replay scene check duel.toml              # 將輸出之內容與警告；不需 GPU
+flight-replay scene preview --scene duel.toml -o sheet.png --at 7.2,12.9   # 供檢視之縮圖總覽
+flight-replay scene cameras                      # 所有攝影機及其選項
+flight-replay scene overlay                      # 所有疊加層表格及選項
+flight-replay scene fleet                        # 所有機隊表格及選項
+flight-replay hud elements                       # 所有 HUD 元件及選項
+```
+
+`scene clip --jobs N` 與 `hud clip --jobs N` 以 N 個行程並行產生畫格（`scene clip` 預設 4，
+`hud clip` 約為 CPU 數之四分之三）。每個行程約占一個 CPU 核心，場景之行程另占 0.5 GB GPU 記憶體；
+請先以 `uptime`、`nproc` 與 `nvidia-smi` 查看機器狀態，若平均負載接近本行程可用之 CPU 數
+（即 `nproc` 所列者）或 GPU 忙碌，請減少行程數。兩者皆於開始時列出行程數、可用 CPU 數及負載。
+
+速度：於桌上型 GPU 約與實際時間相當。一段 13 秒之 1080p 纏鬥影片，視機器當時之負載約需 10 至 20 秒；
+預覽總覽僅需數秒。畫質優先於速度。
+
+## 安裝
+
+可自 PyPI 以 [uv](https://docs.astral.sh/uv/)（系統若無合適之 Python，uv 將自行取得）
+或 pip 安裝；需要 Python 3.11 以上版本：
+
+```bash
+uv tool install "flight-replay[scene]"      # 安裝 flight-replay 指令，含三維場景
+pip install "flight-replay[scene]"          # 或安裝至目前之環境
+flight-replay --help
+```
+
+不加 `[scene]` 時，僅安裝 HUD 與紀錄檔工具。若自原始碼安裝，請於複製之原始碼庫中執行
+（原始碼庫另附範例紀錄檔，以及產生範例資料之腳本）：
+
+```bash
+git clone https://github.com/rhyne1012/flight-replay
+cd flight-replay
+uv sync --extra scene
+uv run flight-replay --help
+```
+
+三維場景（額外套件 `scene`）需要支援 Vulkan 之 GPU，或軟體 Vulkan 驅動程式；
+`scene check`、`scene events` 與 `scene cameras` 則不需要。HUD 之繪圖需要 EGL 與 GL 函式庫
+（Debian 與 Ubuntu 為 `libegl1`、`libgl1`）。輸出影片需要 `PATH` 中有 [ffmpeg](https://ffmpeg.org/)；
+影片指令於機器具備 NVIDIA 編碼器時以 NVENC 編碼，否則以 x264 編碼，並列出所用之編碼器（亦可以
+`--encoder x264` 或 `nvenc` 指定）。
+額外套件 `cad`（約 440 MB）僅用於轉換 STEP 模型。工作檔案（快取、轉換後之模型）於設定
+`FLIGHT_REPLAY_DATA` 時存放於其所指定之目錄；此變數並非必要，未設定時存放於
+`~/.cache/flight-replay`（或 `$XDG_CACHE_HOME/flight-replay`）。
+
+## 輸入
+
+| 輸入 | 用途 | 格式說明 |
+|---|---|---|
+| PX4 ULog（`.ulg`） | `hud`、`inspect`、`export`、`channels` | [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md#4-channels)；可供試用之 30 秒紀錄檔：[`tests/anchors/stab-30s/`](https://github.com/rhyne1012/flight-replay/tree/main/tests/anchors/stab-30s/) |
+| ACMI 2.2 文字檔（`.acmi`） | 一對一纏鬥場景 | [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) |
+| 局部公尺座標之軌跡（NPZ 或 CSV） | 機隊場景 | [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) |
+
+## 文件
+
+以下文件皆為英文。
+
+| 文件 | 內容 |
+|---|---|
+| [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md) | 纏鬥影片之導演：流程、攝影機、轉場、警告 |
+| [docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md) | 場景檔：所有表格、疊加層、機隊、計分 |
+| [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) | 自 ACMI 檔讀取之內容，以及建議寫入之內容 |
+| [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) | 機隊場景之軌跡檔 |
+| [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md) | 程式架構；HUD 元件、版面、對照檔 |
+| [docs/DESIGN.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DESIGN.md)、[docs/ROADMAP.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ROADMAP.md) | 設計決策與開發階段 |
+| [docs/MAP_SOURCES.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/MAP_SOURCES.md) | HUD 角落地圖之圖磚來源 |
+
+## 現況
+
+首次發布。機上影片之 HUD、三維一對一纏鬥及機隊場景皆已可如上所示使用。尚未實作：
+
+- 子母畫面（畫面中之第二視角）
+- 以真實地圖作為三維場景之地面
+- 飛機模型之活動舵面
+- 直接以 GPU 畫格編碼
+- 比較兩機隨時間變化之對照條
 
 ## 授權
 
-BSD 3-Clause，見 [LICENSE](LICENSE)。
+套件中繼資料所載之授權為 `BSD-3-Clause AND OFL-1.1`：
+
+- 字型以外之全部內容：BSD 3-Clause，見
+  [LICENSE](https://github.com/rhyne1012/flight-replay/blob/main/LICENSE)。
+- `src/flight_replay/hud/fonts/` 中隨附之字型：依 SIL Open Font License 1.1 授權，
+  各字型之授權條文置於其旁，套件中亦一併收錄：B612 Regular 與 Bold（HUD 與資料框；`OFL.txt`）、
+  Barlow Semi Condensed Medium（場景標題與時鐘；`OFL-Barlow.txt`），以及 Noto Sans TC Medium
+  之子集（標題中之繁體中文；`OFL-NotoSansTC.txt`）。來源與修改之處見
+  [字型說明](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md)（英文）。
+
+以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及其 GIF 取自一次真實飛行中之短暫片段，
+不含地圖與座標。

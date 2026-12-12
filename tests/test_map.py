@@ -17,13 +17,13 @@ import pytest
 import skia
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.hud.elements.moving_map import MapError, MovingMap, _nice, _runs
-from flight_hud.hud.layout import LayoutError, load_layout
-from flight_hud.hud.renderer import Hud
-from flight_hud.map import geo
-from flight_hud.map.tiles import PRESETS, TileSource, decode, download, tile_path
-from flight_hud.timeline import load_flight
+from flight_replay.cli import app
+from flight_replay.hud.elements.moving_map import MapError, MovingMap, _nice, _runs
+from flight_replay.hud.layout import LayoutError, load_layout
+from flight_replay.hud.renderer import Hud
+from flight_replay.map import geo
+from flight_replay.map.tiles import PRESETS, TileSource, decode, download, tile_path
+from flight_replay.timeline import load_flight
 from tests.demo_flight import simulate
 from tests.ulogwriter import write_ulog
 
@@ -69,7 +69,7 @@ def server():
 
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path / "data"))
     return tmp_path / "data" / "cache" / "tiles"
 
 
@@ -201,9 +201,9 @@ def test_a_gap_in_the_position_breaks_only_the_track(demo, tmp_path):
 def test_room_left_for_the_credit_is_enough(name, tmp_path):
     # The room is reserved from a character count, before any text is drawn;
     # it must never be less than the wrapped text needs.
-    from flight_hud.hud.draw import Pen
-    from flight_hud.hud.elements.moving_map import CREDIT_SIZE, _wrap_text
-    from flight_hud.hud.style import Style
+    from flight_replay.hud.draw import Pen
+    from flight_replay.hud.elements.moving_map import CREDIT_SIZE, _wrap_text
+    from flight_replay.hud.style import Style
 
     for height in (360, 720, 1080, 2160):
         for x1 in (0.3, 0.42, 0.6, 0.95):
@@ -228,7 +228,7 @@ def test_unknown_background_is_a_layout_error(tmp_path):
 
 def test_missing_tiles_stop_with_a_hint(demo, tmp_path, cache, server):
     layout = load_layout(_layout_file(tmp_path, background=_source(server), range=400.0))
-    with pytest.raises(MapError, match="flight-hud tiles"):
+    with pytest.raises(MapError, match="flight-replay hud tiles"):
         _render(layout, demo)
 
 
@@ -264,7 +264,7 @@ def test_failed_tiles_are_reported(demo, tmp_path, cache, server):
 
 def test_tiles_command(demo_log, tmp_path, cache, server):
     path = _layout_file(tmp_path, background=_source(server), range=400.0)
-    args = ["tiles", str(demo_log), "-l", str(path), "--size", f"{W}x{H}"]
+    args = ["hud", "tiles", str(demo_log), "-l", str(path), "--size", f"{W}x{H}"]
     result = runner.invoke(app, [*args, "--dry-run"])
     assert result.exit_code == 0, result.output
     n = int(result.output.split(": ")[1].split()[0])
@@ -279,6 +279,7 @@ def test_tiles_command(demo_log, tmp_path, cache, server):
     result = runner.invoke(
         app,
         [
+            "hud",
             "frame",
             str(demo_log),
             "-l",
@@ -295,7 +296,7 @@ def test_tiles_command(demo_log, tmp_path, cache, server):
 
 
 def test_tiles_command_needs_a_tile_background(demo_log):
-    result = runner.invoke(app, ["tiles", str(demo_log), "-l", "map"])
+    result = runner.invoke(app, ["hud", "tiles", str(demo_log), "-l", "map"])
     assert result.exit_code == 2 and "no map with a tile background" in result.output
 
 
