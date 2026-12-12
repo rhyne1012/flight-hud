@@ -109,26 +109,14 @@ class FrameWriter:
         self._check()
 
 
-TIME_DECIMALS = 9  # frame times are kept to the nanosecond
-
-
 def frame_times(start: float, end: float, fps: float, speed: float) -> np.ndarray:
-    """Flight times of a clip's frames."""
-    if not end > start:
-        raise ValueError("the clip must end after it starts")
+    """Flight times of a clip's frames at one speed (no slow motion or holds):
+    the time map's frame rule (``TimeMap.frame_paces``)."""
+    from flight_replay.scene.tempo import TimeMap
+
     if speed <= 0:
         raise ValueError("speed must be positive")
-    n = max(1, round((end - start) / speed * fps))
-    times = on_time_grid(start + np.arange(n) * speed / fps)
-    times[0] = start
-    return times
-
-
-def on_time_grid(times: np.ndarray) -> np.ndarray:
-    """``times`` rounded to the nanosecond: a frame meant to be at 0.8 s is at
-    the same 0.8 a scene file or ``--at`` writes (added up it may be
-    0.7999999999999999, and land before a cut at 0.8)."""
-    return np.round(times, TIME_DECIMALS)
+    return TimeMap(speed=speed).frame_paces(start, end, fps)
 
 
 def render_clip(

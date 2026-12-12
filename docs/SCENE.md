@@ -370,9 +370,17 @@ runs on which:
 | Digits (`digit_rate`) | video | at most 4 changes a second of video; at 1/4 they may change 16 times per flight second, so slowed values read as finely as the data allows |
 | The tempo cue and captions | video | they ease in and out with the rate, and fade in a plain freeze over 0.25 s |
 
-`scene frame --at T` keeps addressing flight time (at a hold, its first
-frame); `--video V` picks a frame by its video time, which reaches the
-frames inside a hold. `scene preview` spreads its panels over the video
+`scene frame --at T` keeps addressing flight time (the clip's first frame
+at that flight time; at a hold, its first frame); `--video V` picks a frame
+by its video time, which reaches the frames inside a hold. One rule gives
+every frame its time (`TimeMap` in `scene/tempo.py`): frame k of the clip
+is at video time k / fps, its pace is the clip's start plus that times the
+speed, rounded to the nanosecond, and its flight time is the map's, also
+on the nanosecond (a hold's `at` exactly). `scene clip`, `scene frame`
+(`--video`, and `--at` through the clip's frame at that time), `scene
+preview` and the frame pool all use it, so a single frame is the clip's
+frame bit for bit, at a cut too: a frame meant to be at a cut at 0.8 s is
+at 0.8, not at 0.7999999999999999 on the shot before. `scene preview` spreads its panels over the video
 (a slowed stretch gets as many panels as it gets video), captions each
 panel with its rate (`1/4×`, the eased rate while easing) or `HOLD` and
 the seconds held, and draws the ranges (eases shaded) and holds (a

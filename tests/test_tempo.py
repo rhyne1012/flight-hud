@@ -11,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from flight_replay.cli import app
-from flight_replay.scene.tempo import Hold, Tempo, TimeMap, rate_text, smootherstep
+from flight_replay.scene.tempo import Hold, Tempo, TimeMap, on_grid, rate_text, smootherstep
 from tests.test_scene_config import write_acmi
 
 runner = CliRunner()
@@ -71,7 +71,8 @@ def test_map_is_monotonic_and_round_trips():
     for t in np.linspace(0.0, 10.0, 97):
         if any(abs(t - h.at) < 1e-9 for h in tm.holds):
             continue
-        assert tm.flight(tm.pace(float(t))) == pytest.approx(t, abs=1e-10)
+        # both ways on the nanosecond grid of frame times (tempo.on_grid)
+        assert tm.flight(tm.pace(float(t))) == on_grid(float(t))
 
 
 def test_ends_are_exact():
