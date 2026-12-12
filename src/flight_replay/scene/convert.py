@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import time
 from collections.abc import Sequence
@@ -872,9 +871,9 @@ def _options(
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    from flight_replay.outputs import write_atomic
+
+    write_atomic(path, data)  # beside it, moved into place; no partial file left on failure
 
 
 def report_path(glb: str | Path) -> Path:

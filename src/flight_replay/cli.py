@@ -218,27 +218,27 @@ def export(
                 columns.append(v)
 
     label_index = dict(label_columns)
-    if out:
-        from flight_replay.outputs import partial_path
 
-        out.parent.mkdir(parents=True, exist_ok=True)
-        partial = partial_path(out)  # moved over ``out`` once complete
-    stream = partial.open("w", newline="") if out else sys.stdout
-    try:
+    def write(stream) -> None:
         writer = csv.writer(stream)
         writer.writerow(header)
         for row in range(len(times)):
             writer.writerow(_cell(columns[i][row], label_index.get(i)) for i in range(len(columns)))
-    except BaseException:
-        if out:
-            stream.close()
-            partial.unlink(missing_ok=True)
-        raise
-    if out:
-        stream.close()
+
+    if out is None:
+        write(sys.stdout)
+        return
+    from flight_replay.outputs import partial_path
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = partial_path(out)  # moved over ``out`` once complete
+    try:
+        with partial.open("w", newline="") as stream:
+            write(stream)
         partial.replace(out)
-    if out:
-        typer.echo(f"{len(times)} rows, {len(header) - 1} columns written to {out}", err=True)
+    finally:
+        partial.unlink(missing_ok=True)
+    typer.echo(f"{len(times)} rows, {len(header) - 1} columns written to {out}", err=True)
 
 
 def _cell(x: float, labels: dict[int, str] | None) -> str:

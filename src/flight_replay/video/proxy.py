@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from flight_replay.cache import cache_root
+from flight_replay.outputs import partial_path
 from flight_replay.video.decode import output_size
 from flight_replay.video.encode import FfmpegError, ffmpeg_failure, ffmpeg_path
 from flight_replay.video.horizon import ANALYSIS_WIDTH
@@ -35,7 +36,7 @@ def make_proxy(info: VideoInfo, width: int = ANALYSIS_WIDTH, hwaccel: str | None
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     w, h = output_size(info, width)
-    tmp = out.with_suffix(".part.mp4")
+    tmp = partial_path(out)  # moved over ``out`` once complete
     cmd = [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
     if hwaccel:
         cmd += ["-hwaccel", hwaccel]
@@ -44,11 +45,13 @@ def make_proxy(info: VideoInfo, width: int = ANALYSIS_WIDTH, hwaccel: str | None
         "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "12", "-pix_fmt", "yuv420p", str(tmp),
     ]  # fmt: skip
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise ffmpeg_failure(f"could not make an analysis copy of {info.path}", result.stderr)
+        tmp.replace(out)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise ffmpeg_failure(f"could not make an analysis copy of {info.path}", result.stderr)
-    tmp.replace(out)
     return out
 
 

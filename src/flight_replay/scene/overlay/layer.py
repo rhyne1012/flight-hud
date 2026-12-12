@@ -22,8 +22,8 @@ pace, so it keeps its pace in slow motion and through a hold. The order:
 
 from __future__ import annotations
 
+import contextlib
 import math
-import os
 import time
 import warnings
 from dataclasses import dataclass
@@ -418,14 +418,11 @@ class Overlay:
             if self._plan is None:
                 self._plan = plan(g, pl.dwell, pl.ease, self.cuts)
                 if path is not None:
-                    try:
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        tmp = path.with_suffix(f".{os.getpid()}.tmp")
-                        with open(tmp, "wb") as f:
-                            pickle.dump(self._plan, f)
-                        tmp.replace(path)
-                    except OSError:
-                        pass  # no cache: plan again next time
+                    from flight_replay.outputs import write_atomic
+
+                    # whole or not at all, no partial file left behind; none: plan again
+                    with contextlib.suppress(OSError):
+                        write_atomic(path, pickle.dumps(self._plan))
             self.plan_seconds = time.perf_counter() - t0
         return self._plan
 

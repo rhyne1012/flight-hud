@@ -15,7 +15,9 @@ ground and the haze, so they fade with the fields.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -23,6 +25,7 @@ import numpy as np
 
 from flight_replay.cache import cache_root
 from flight_replay.hud.background import PALETTES, Palette
+from flight_replay.outputs import write_atomic
 from flight_replay.scene.frames import srgb_to_linear
 
 SKY_RADIUS_M = 40_000.0
@@ -203,13 +206,12 @@ def cached_texture(kind: str, pal: Palette, grid: Grid | None = None) -> np.ndar
         except (OSError, ValueError):
             pass  # unreadable: make it again
     tex = make(pal)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp.npy")
-        np.save(tmp, tex)
-        tmp.replace(path)
-    except OSError:
-        pass  # a cache that cannot be written only costs time
+    buf = io.BytesIO()
+    np.save(buf, tex)
+    # whole or not at all (frame workers make the same texture at once); a
+    # cache that cannot be written only costs time
+    with contextlib.suppress(OSError):
+        write_atomic(path, buf.getvalue())
     return tex
 
 

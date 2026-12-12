@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -162,13 +163,19 @@ class Encoder:
         self.frames += 1
 
     def close(self) -> None:
+        """Finish the video and move it over ``path``. Whatever stops this
+        (ffmpeg failing, the move failing, an interruption) stops and reaps
+        ffmpeg and removes its partial file: ``path`` is then as it was."""
         assert self._proc.stdin is not None
-        if not self._proc.stdin.closed:
-            self._proc.stdin.close()
-        if self._proc.wait() != 0:
-            self.partial.unlink(missing_ok=True)
-            self._fail()
-        os.replace(self.partial, self.path)
+        try:
+            with contextlib.suppress(BrokenPipeError):  # ffmpeg has gone: its exit code says why
+                if not self._proc.stdin.closed:
+                    self._proc.stdin.close()
+            if self._proc.wait() != 0:
+                self._fail()
+            os.replace(self.partial, self.path)
+        finally:
+            self._cleanup()
 
     def _fail(self) -> None:
         self._proc.wait()
@@ -177,9 +184,27 @@ class Encoder:
 
     def abort(self) -> None:
         """Stop ffmpeg and remove what it wrote (``path`` itself is untouched)."""
-        self._proc.kill()
-        self._proc.wait()
-        self.partial.unlink(missing_ok=True)
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        """Kill ffmpeg if it still runs, reap it (an interruption while
+        waiting does not leave it running) and remove the partial file
+        (gone already after a move into place)."""
+        try:
+            if self._proc.poll() is None:
+                self._proc.kill()
+            while True:
+                try:
+                    self._proc.wait()
+                    break
+                except KeyboardInterrupt:
+                    continue  # it was killed: the wait is short; reap it first
+        finally:
+            for f in (self._proc.stdin, self._proc.stderr):
+                if f is not None and not f.closed:
+                    with contextlib.suppress(OSError):
+                        f.close()
+            self.partial.unlink(missing_ok=True)
 
     def __enter__(self) -> Encoder:
         return self

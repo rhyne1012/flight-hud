@@ -84,6 +84,11 @@ def as_saved(c: CameraConfig) -> CameraConfig:
 
 
 def save_camera(path: str | Path, cam: CameraFile, note: str = "") -> None:
+    """Write the camera file (and its mask beside it), each written beside
+    its place and moved there when complete."""
+    from flight_replay.outputs import write_atomic
+    from flight_replay.preview import save_png
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     c = cam.camera
@@ -109,15 +114,13 @@ def save_camera(path: str | Path, cam: CameraFile, note: str = "") -> None:
         mask_path = path.with_suffix(".mask.png")
         a = np.where(cam.mask, 255, 0).astype(np.uint8)
         rgba = np.dstack([a, a, a, np.full(a.shape, 255, np.uint8)])
-        skia.Image.fromarray(np.ascontiguousarray(rgba), colorType=skia.kRGBA_8888_ColorType).save(
-            str(mask_path)
-        )
+        save_png(rgba, mask_path)  # beside it first, then moved into place
         lines.append(f'mask = "{mask_path.name}"   # white: the outside world; black: ignored')
     if cam.fit:
         lines += ["", "[fit]"]
         for k, v in cam.fit.items():
             lines.append(f"{k} = {v!r}" if not isinstance(v, str) else f'{k} = "{v}"')
-    path.write_text("\n".join(lines) + "\n")
+    write_atomic(path, ("\n".join(lines) + "\n").encode())
 
 
 def camera_files(path: str | Path) -> list[Path]:

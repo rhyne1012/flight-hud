@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from flight_replay import __version__
 from flight_replay.cache import cache_root
 from flight_replay.map.geo import TILE
+from flight_replay.outputs import write_atomic
 
 USER_AGENT = f"flight-replay/{__version__}"
 
@@ -151,10 +152,7 @@ def download(
             except (urllib.error.URLError, OSError, ValueError) as exc:
                 result.failed.append((zoom, x, y, str(exc)))
             else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".part")
-                tmp.write_bytes(data)
-                tmp.replace(path)
+                write_atomic(path, data)  # whole or not at all
                 result.fetched += 1
                 if delay:
                     time.sleep(delay)
