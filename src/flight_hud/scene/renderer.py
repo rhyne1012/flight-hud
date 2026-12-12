@@ -17,7 +17,7 @@ from flight_hud.scene.environment import Environment
 from flight_hud.scene.frames import flight_poses, ned_to_world, object_matrix
 from flight_hud.scene.model import Model, merged
 from flight_hud.scene.readback import Target
-from flight_hud.scene.screen import CoveragePass, Projector
+from flight_hud.scene.screen import NEAR_M, CoveragePass, Projector, drawn
 from flight_hud.scene.shadow import GroundShadows
 from flight_hud.timeline import FlightData
 
@@ -177,7 +177,7 @@ class SceneRenderer:
         sun = gfx.DirectionalLight(intensity=2.2)
         sun.local.position = self.shadows.sun * 1000.0  # it shines towards the world origin
         self.scene.add(sun)
-        self.camera = gfx.PerspectiveCamera(50, size[0] / size[1], depth_range=(0.3, 200_000.0))
+        self.camera = gfx.PerspectiveCamera(50, size[0] / size[1], depth_range=(NEAR_M, 200_000.0))
         for ac in aircraft:
             self._add(ac)
         self.projector = Projector(aircraft, origin, size, self.view, self.tracks.keys)
@@ -250,11 +250,12 @@ class SceneRenderer:
 
     def view(self, t: float) -> View:
         """Where the camera is at flight time ``t`` (the last one is kept: a
-        frame's render and its overlay ask for the same)."""
+        frame's render and its overlay ask for the same), with the field of
+        view the library can draw (``screen.drawn``)."""
         last = self._last_view
         if last is not None and last[0] == t:
             return last[1]
-        v = self.director.view(t, self.tracks)
+        v = drawn(self.director.view(t, self.tracks), self.size[0] / self.size[1])
         self._last_view = (t, v)
         return v
 

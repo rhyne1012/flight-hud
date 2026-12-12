@@ -249,7 +249,11 @@ is smoothed by a zero-phase low-pass over `smooth` seconds (a Hann-weighted
 mean centred on the frame's time), and a distance or field of view that must
 keep aircraft in frame is first raised to its maximum over half a window, so
 smoothing never lets them out. Every view depends on the time only: a single
-frame equals the clip's frame at that time. A mode is a small class in
+frame equals the clip's frame at that time. The narrowest field of view the
+renderer draws is about 1 degree over the mean of the frame's width and
+height (1.28 degrees vertical in a 9:16 frame); a narrower one is widened
+to it, for the 3D frame and the overlay's projection alike, and both leave
+out what is nearer the eye than 0.3 m. A mode is a small class in
 `scene/camera.py` registered by name; a new one needs only `view(t, tracks)`
 and options with a comment each.
 

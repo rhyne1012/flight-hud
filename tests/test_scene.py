@@ -185,6 +185,31 @@ def test_library_fov_is_exact():
                 assert got == pytest.approx(vertical, abs=1e-9)
 
 
+def test_overlay_projects_with_the_field_of_view_and_near_plane_drawn():
+    """At the extremes the library limits its fov; the overlay's projection
+    uses what is drawn, and both clip at the same near distance."""
+    import pygfx as gfx
+
+    from flight_hud.scene.renderer import library_fov
+    from flight_hud.scene.screen import drawn_fov
+
+    for size in [(180, 320), (320, 180), (1280, 160)]:
+        aspect = size[0] / size[1]
+        cam = gfx.PerspectiveCamera(50, aspect)
+        cam.set_view_size(*size)
+        for vertical in (1.0, 1.2, 3.0, 40.0, 150.0):
+            cam.fov = library_fov(vertical, cam.aspect, aspect)
+            got = np.degrees(2 * np.arctan(1 / cam.projection_matrix[1, 1]))
+            assert drawn_fov(vertical, aspect) == pytest.approx(got, abs=1e-9)
+    assert drawn_fov(1.0, 9 / 16) == pytest.approx(1.28, abs=0.01)
+    assert drawn_fov(40.0, 9 / 16) == 40.0
+    import inspect
+
+    from flight_hud.scene import renderer
+
+    assert "depth_range=(NEAR_M," in inspect.getsource(renderer.SceneRenderer.__init__)
+
+
 def _red(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Pixels of a red aircraft, lit or in shade."""
     r, g, b = (img[..., k].astype(int) for k in range(3))
