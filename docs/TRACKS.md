@@ -1,17 +1,17 @@
 # Track input contract
 
-> **First version (S6).** This describes what a fleet scene (`flight-hud
+> **First version.** This describes what a fleet scene (`flight-replay
 > scene ...` with a scene file that has a `[tracks]` table) reads from a
 > track file: many flights in local metres, such as Monte-Carlo runs,
 > training episodes or a parameter sweep. The reader is
-> `src/flight_hud/source/tracks.py`; the scene options are in
-> [SCENE.md](SCENE.md), "Fleet", and `flight-hud scene fleet`.
+> `src/flight_replay/source/tracks.py`; the scene options are in
+> [SCENE.md](SCENE.md), "Fleet", and `flight-replay scene fleet`.
 
 A track file is the neutral input next to ACMI ([ACMI.md](ACMI.md)): no
 geodetic coordinates, no simulator; time, a position in metres from a local
 origin, an attitude, any further channels, and a few facts per flight. The
 task that makes the file decides what the numbers mean (a deviation from
-trim, a score); flight-hud only draws them.
+trim, a score); flight-replay only draws them.
 
 ## 1. Files
 
@@ -106,7 +106,7 @@ order of preference:
    horizontal travel; held where slower than 0.5 m/s).
 4. With no attitude at all, the aircraft is drawn level, nose along its path.
 
-`flight-hud scene check` names which of these was used.
+`flight-replay scene check` names which of these was used.
 
 ## 4. Time
 
@@ -142,7 +142,7 @@ ones too).
   (`order`, `lane_by`) and moves each in a frame at its own speed (a
   metadata field, `frame_speed`).
 
-## 6. Writing a file for flight-hud
+## 6. Writing a file for flight-replay
 
 The simplest file: an NPZ with `t` (T,), `north`, `east`, `up` (N, T),
 `roll`, `pitch`, `yaw` (N, T) in radians, one or two channels (N, T) for
@@ -151,7 +151,7 @@ colour and counters, and `group`, `label` (N,) as text.
 synthetic fleet:
 
 ```sh
-uv run python scripts/make_fleet.py "$FLIGHT_HUD_DATA/work/fleet/synthetic.npz" [--n 60] [--seed 0]
+uv run python scripts/make_fleet.py "$FLIGHT_REPLAY_DATA/work/fleet/synthetic.npz" [--n 60] [--seed 0]
 ```
 
 Arrays laid out for another tool (a forward distance `x` and a height `z`
