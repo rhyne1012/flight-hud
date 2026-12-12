@@ -528,3 +528,65 @@ def test_a_hold_at_the_clip_end_brings_its_camera_move_to_rest(ease):
     steps = np.diff(amount)
     assert amount[-1] > 0.9999 and np.all(steps >= 0)
     assert steps[-1] < 0.01 * steps.max()
+
+
+@pytest.mark.parametrize("ease", [0.0, 0.3])
+@pytest.mark.parametrize("at", [4.5, 4.05, 3.8, 5.2])  # inside, at the edge, in the eases
+def test_a_hold_inside_a_slowed_range_composes(at, ease):
+    """A hold whose ``at`` lies in a [[tempo]] range (or its ease) works: the
+    map stays monotonic and continuous, stops exactly at ``at`` and adds the
+    hold's video seconds to the slowed length."""
+    slow = Tempo(4.0, 5.0, 0.25, 0.5)
+    tm = TimeMap([slow], [Hold(at, 1.0, ease)], speed=1.0)
+    alone = TimeMap([slow], speed=1.0)
+    assert tm.video_length(0.0, 8.0) == pytest.approx(alone.video_length(0.0, 8.0) + 1.0 + ease)
+    a, b = tm.clip_span(0.0, 8.0)
+    ps = np.linspace(a, b, 40_001)
+    ts = tm.flight(ps)
+    assert np.all(np.diff(ts) >= -1e-12)
+    assert np.abs(np.diff(ts)).max() < 1e-3  # no jump
+    h0, h1 = tm.hold_span(0)
+    for p in np.linspace(h0, h1, 5):
+        assert tm.flight(float(p)) == at
+    for t in (2.0, 3.9, 4.3, 4.9, 5.4, 7.0):
+        if abs(t - at) > 0.2:
+            assert tm.flight(tm.pace(t)) == pytest.approx(t, abs=1e-9)
+
+
+def test_3d_frames_of_a_hold_inside_a_slowed_range(gpu, tmp_path):
+    """The held frames are the frame at the hold's flight time."""
+    from flight_replay.scene.clip import render_frame
+
+    plain = _scene(tmp_path, "")
+    slow = _scene(
+        tmp_path, "[[tempo]]\nfrom = 3\nto = 5\nrate = 0.25\n[[hold]]\nat = 4\nhold = 1\n"
+    )
+    tm = slow.tempo
+    ra, rb = plain.renderer(), slow.renderer()
+    want = render_frame(ra, 4.0).copy()
+    h0, h1 = tm.hold_span(0)
+    for p in (h0, 0.5 * (h0 + h1), h1):
+        assert np.array_equal(render_frame(rb, p).copy(), want)
+
+
+def test_check_counts_the_gap_between_win_and_cut_in_video_seconds(tmp_path):
+    from flight_replay.scene.shotcheck import changes_in_scoring
+
+    ev = {"aircraft": [], "duel": {"scoring": [], "winner": {"t": 5.0, "aircraft": "101"}}}
+    cut = '[[shot]]\nfrom = 5.3\ncamera = "orbit"\n'
+    plain = _scene(tmp_path, cut)
+    assert any("at the win" in w for w in changes_in_scoring(plain.director(), ev))
+    held = _scene(tmp_path, cut + "[[hold]]\nat = 5.0\nhold = 1.5\n")
+    assert not changes_in_scoring(held.director(), ev)  # the win is seen 1.5 s before the cut
+    slowed = _scene(tmp_path, cut + "[[tempo]]\nfrom = 4.5\nto = 6\nrate = 0.25\nease = 0\n")
+    assert not changes_in_scoring(slowed.director(), ev)  # 0.3 s of flight is 1.2 s of video
+
+
+def test_check_lists_the_last_shot_to_the_clip_end(tmp_path):
+    _scene(tmp_path, "")
+    (tmp_path / "s.toml").write_text(SCENE.replace("fps = 10", "fps = 10\nto = 6.5"))
+    from flight_replay.scene.config import load_scene
+
+    s = load_scene(tmp_path / "s.toml")
+    assert s.shot_end(len(s.shots) - 1) == 6.5
+    assert "0.00 -   6.50 s" in s.summary()

@@ -340,7 +340,9 @@ on the same curve. The map is monotonic, exact at the clip's ends, and
 composed with `[output] speed` (a hold's length stays in video seconds).
 `scene check` prints each range and hold with its video length and the
 clip's total. Ranges may not overlap with their eases, nor holds with
-theirs; the messages name the two. A hold at the clip's `from` or `to` is
+theirs; the messages name the two. A hold may lie inside a range (or its
+ease): the flight slows with the range, stops at the hold's `at` and goes
+on at the range's rate. A hold at the clip's `from` or `to` is
 inside the clip. Without `[[tempo]]` and `[[hold]]` the clip is made
 exactly as before.
 

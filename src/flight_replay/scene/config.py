@@ -887,7 +887,8 @@ class Scene:
         return timeline
 
     def shot_end(self, i: int) -> float:
-        return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
+        """Where shot ``i`` ends: the next shot's start, the last at the clip's end."""
+        return self.shots[i + 1].start if i + 1 < len(self.shots) else self.end
 
     def tracks(self, models: dict[str, Model] | None = None) -> Tracks:
         """The aircraft as the cameras see them (no GPU): the same poses and

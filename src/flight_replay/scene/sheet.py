@@ -374,8 +374,10 @@ def render_sheet(
     first_s = t_render - t_first
     director = renderer.director
     infos = panel_infos(director, times)
+    # on the timeline the last shot runs to the file's end (panels may lie past the clip's)
+    ends = [s.start for s in scene.shots[1:]] + [scene.file.duration]
     shots = [
-        (s.start if i else min(s.start, 0.0), s.blend, scene.shot_end(i), s.camera.name)
+        (s.start if i else min(s.start, 0.0), s.blend, ends[i], s.camera.name)
         for i, s in enumerate(scene.shots)
     ]
     marks: list[Mark] = []

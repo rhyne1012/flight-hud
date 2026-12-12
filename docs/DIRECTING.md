@@ -118,6 +118,9 @@ Options worth knowing:
   come closer, or raise the model's `scale`.
 - `shot N: cut at T during the scoring of ID` / `blend ... during the
   scoring` / `at the win`: move the change before or after the interval.
+  "At the win" means within half a second of video of it, counted with
+  the slow motion and holds between them: a hold on the win before the cut
+  keeps the win on screen.
 - `scene check` only checks the aircraft a shot frames: a `chase` frames
   its target only. Whether the opponent is in the picture you see in the
   preview.
@@ -312,9 +315,10 @@ with `scene frame --video V`.
   and cone show the point.
 - **Captions that repeat the overlay** or guess numbers. Say what the
   frame cannot (who wins, why), and copy figures from the frame.
-- **Range and hold too close**: the time map refuses overlaps with the
-  eases; put at least the two eases between them, or let the range end at
-  the hold (`to` = `at`).
+- **Holds too close**: the time map refuses two holds whose eases
+  overlap, and two ranges whose eases overlap; the message names both. A
+  hold inside a slowed range (or its ease) is fine: the flight slows with
+  the range, stops at `at` and goes on at the range's rate.
 
 **Worked example (continued).** In the synthetic duel above, A scores
 from 17.95 s and wins at 18.85 s. Slow that interval to a quarter, freeze

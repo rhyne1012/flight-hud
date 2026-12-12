@@ -600,8 +600,9 @@ class FleetScene:
         return self.panels[0].shots
 
     def shot_end(self, i: int) -> float:
+        """Where shot ``i`` ends: the next shot's start, the last at the clip's end."""
         shots = self.shots
-        return shots[i + 1].start if i + 1 < len(shots) else self.duration
+        return shots[i + 1].start if i + 1 < len(shots) else self.end
 
     def director(self, panel: int = 0):
         from flight_replay.scene.camera import Director
@@ -610,7 +611,7 @@ class FleetScene:
 
     def panel_shot_end(self, panel: int, i: int) -> float:
         shots = self.panels[panel].shots
-        return shots[i + 1].start if i + 1 < len(shots) else self.duration
+        return shots[i + 1].start if i + 1 < len(shots) else self.end
 
     def panel_rects(self) -> list[tuple[int, int, int, int]]:
         """Pixel rectangles (x0, y0, x1, y1) of the panels in the frame."""
