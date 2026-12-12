@@ -473,10 +473,12 @@ def test_every_cue_style_draws_and_fades_with_the_rate(gpu, tmp_path, style):
     renderer, base = s.renderer(), plain.renderer()
     ov, ov_plain = s.overlay(renderer), plain.overlay(base)
     tm = s.tempo
-    # before any range the cue is not drawn: the clock area is as without tempo
+    # before any range the cue is not drawn: the clock area (top right) is as without
+    # tempo (the data blocks may sit elsewhere: their way is worked out over the
+    # whole file, slow motion included)
     a = render_frame(renderer, tm.pace(1.0), ov)
     b = render_frame(base, 1.0, ov_plain)
-    top = slice(0, 40)
+    top = (slice(0, 40), slice(a.shape[1] // 2, None))
     assert np.array_equal(a[top], b[top])
     inside = render_frame(renderer, tm.pace(4.5), ov)
     plain_inside = render_frame(base, 4.5, ov_plain)

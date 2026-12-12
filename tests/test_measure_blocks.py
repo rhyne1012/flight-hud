@@ -91,3 +91,26 @@ def test_collect_on_the_synthetic_duel():
                                      "safe area"}  # fmt: skip
         assert r["max_offset_step"] >= 0 and r["moves_per_minute"] >= 0
     assert "block A" in mb.text(rep, ["A", "B"])
+
+
+def test_defaults_calm_the_synthetic_duel():
+    """On the synthetic duel with cuts, the default placement throws no block
+    from side to side and keeps every block's offset steady between frames;
+    the options of 0.4 did throw them."""
+    from flight_replay.scene.overlay.config import OverlayConfig
+    from tests.test_overlay import SCORING_ZONE, directed_shots, duel_scene
+
+    mb = _module()
+
+    def report(placement):
+        config = OverlayConfig.model_validate(
+            {"scoring": SCORING_ZONE, "placement": {"cache": False, **placement}}
+        )
+        _, ov = duel_scene(config, shots=directed_shots())
+        return mb.report(mb.collect(ov, np.arange(0.0, 10.0, 1 / 30)), 30.0)
+
+    calm = report({})
+    assert all(not r["flips"] for r in calm.values())
+    old = report({"correction": "shortest", "cut": "jump", "max_speed": 0, "switch_cost": 150,
+                  "dwell": 0.2})  # fmt: skip
+    assert any(r["flips"] for r in old.values())

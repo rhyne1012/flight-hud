@@ -654,3 +654,234 @@ def test_viterbi_moves_freely_at_a_cut():
     assert list(stay) == [0, 0, 0, 0]
     free = np.array([False, False, True, False])
     assert list(viterbi(costs, 100.0, free)) == [0, 0, 2, 2]
+
+
+# --- calm blocks: the drawn path, cuts, the options as in 0.4 ---------------------------
+
+
+def _grid(n: int = 41, cell: float = 10.0):
+    """A square grid of offsets from -cell * (n // 2) to cell * (n // 2)."""
+    from flight_replay.scene.overlay.placement import OffsetGrid
+
+    half = cell * (n // 2)
+    return OffsetGrid(-half, -half, cell, n, n)
+
+
+def test_glide_goes_round_an_obstacle_in_time_and_no_faster_than_a_cell():
+    """A box held at offset (0, 0) whose place is covered from step 20 to 40
+    leaves before it is covered, at most one cell per step (straight or
+    diagonal), is never covered, and comes back afterwards."""
+    from flight_replay.scene.overlay.placement import glide, glide_costs
+
+    grid = _grid()
+    n = 60
+    ref = np.array([500.0, 500.0])
+    size = np.array([100.0, 40.0])
+    safe = (0.0, 0.0, 1920.0, 1080.0)
+    block = (480.0, 480.0, 620.0, 560.0)  # over the box at offset (0, 0) and round it
+
+    def costs(k):
+        rects = [block] if 20 <= k < 40 else []
+        return glide_costs(grid, ref, size, np.zeros(2), [], rects, safe)
+
+    path, fresh = glide(grid, costs, n, np.zeros(n, bool), [None] * n)
+    assert fresh[0] and not fresh[1:].any()
+    steps = np.abs(np.diff(path, axis=0)).max(axis=1)
+    assert steps.max() <= grid.cell + 1e-9
+    for k in range(20, 40):
+        x, y = ref + path[k]
+        assert x + size[0] <= block[0] or x >= block[2] or y + size[1] <= block[1] or y >= block[3]
+    assert np.allclose(path[:5], 0.0) and np.allclose(path[-5:], 0.0)
+    assert np.abs(path[19]).max() > 0  # on its way before the obstacle comes
+
+
+def test_glide_keeps_off_aircraft_and_the_line_of_sight():
+    """Aircraft outline points and points along the line of sight under the
+    planned place push the box off them."""
+    from flight_replay.scene.overlay.placement import glide, glide_costs
+
+    grid = _grid()
+    n = 30
+    ref = np.array([500.0, 500.0])
+    size = np.array([100.0, 40.0])
+    safe = (0.0, 0.0, 1920.0, 1080.0)
+    craft = [np.array([[550.0, 520.0], [560.0, 515.0]])]
+    line = np.stack([np.linspace(400, 700, 60), np.full(60, 530.0)], -1)
+    for points, ln in ((craft, None), ([], line)):
+
+        def costs(k, p=points, ln=ln):
+            return glide_costs(grid, ref, size, np.zeros(2), p, [], safe, ln)
+
+        path, _ = glide(grid, costs, n, np.zeros(n, bool), [None] * n)
+        x0, y0 = ref + path[n // 2]
+        pts = points[0] if points else ln
+        inside = (pts[:, 0] > x0) & (pts[:, 0] < x0 + size[0]) & (pts[:, 1] > y0)
+        assert not (inside & (pts[:, 1] < y0 + size[1])).any()
+
+
+def test_glide_holds_across_a_cut_or_begins_afresh():
+    """At a cut, a block whose screen position after the cut (the hold shift)
+    is clear keeps it and glides on from there; where it would be covered
+    there, it is not drawn there: it begins afresh or, having made room
+    before the cut, keeps a screen position that is clear. Without a hold it
+    begins afresh at its place."""
+    from flight_replay.scene.overlay.placement import glide, glide_costs
+
+    grid = _grid()
+    n = 40
+    ref = np.array([500.0, 500.0])
+    size = np.array([100.0, 40.0])
+    safe = (0.0, 0.0, 1920.0, 1080.0)
+    start = np.zeros(n, bool)
+    start[20] = True
+    hold = [None] * n
+    hold[20] = (0, 5)  # the block stays on the screen: its offset grows by five cells
+
+    def costs_with(rects_after):
+        return lambda k: glide_costs(grid, ref, size, np.zeros(2), [],
+                                     rects_after if k >= 20 else [], safe)  # fmt: skip
+
+    held, fresh = glide(grid, costs_with([]), n, start, hold)
+    assert np.allclose(held[20], held[19] + [50.0, 0.0]) and not fresh[20]
+    assert np.abs(np.diff(held[20:], axis=0)).max() <= grid.cell + 1e-9
+    assert np.allclose(held[-1], 0.0)  # back at its place in the end
+    covered, fresh = glide(grid, costs_with([(612.0, 480.0, 700.0, 560.0)]), n, start, hold)
+    x = ref[0] + covered[20, 0]
+    assert x + size[0] <= 612.0  # not where it would have been held
+    assert fresh[20] or np.allclose(covered[20], covered[19] + [50.0, 0.0])
+    jumped, fresh = glide(grid, costs_with([]), n, start, [None] * n)
+    assert fresh[20] and np.allclose(jumped[20], 0.0)
+
+
+def test_smooth_runs_never_crosses_a_fresh_beginning():
+    from flight_replay.scene.overlay.placement import smooth_runs
+
+    path = np.zeros((30, 2))
+    path[15:] = 100.0
+    path[10] = np.nan
+    fresh = np.zeros(30, bool)
+    fresh[15] = True
+    out = smooth_runs(path, fresh, 2.0)
+    assert np.allclose(out[:10], 0.0) and np.isnan(out[10]).all()
+    assert np.allclose(out[15:], 100.0)
+    step = np.zeros((30, 2))
+    step[20:] = 30.0
+    smoothed = smooth_runs(step, np.zeros(30, bool), 2.0)
+    assert np.abs(np.diff(smoothed, axis=0)).max() < 10.0  # eased, not a step
+
+
+def test_drawn_offset_and_fade_at_a_cut():
+    """The drawn offset is linear between steps but never across a cut; a
+    block fading at a cut is clear at the cut and opaque a fade away."""
+    from flight_replay.scene.overlay.placement import Drawn
+
+    times = np.array([0.0, 0.1, 0.2, 0.3])
+    after = np.array([False, False, True, False])
+    off = np.array([[0.0, 0.0], [10.0, 0.0], [50.0, 0.0], [60.0, 0.0]])
+    d = Drawn(times, after, {0: off}, {0: [0.2]}, 0.1)
+    assert np.allclose(d.offset(0, 0.05), [5.0, 0.0])
+    assert np.allclose(d.offset(0, 0.15), [10.0, 0.0])  # held, not drawn towards the next shot
+    assert np.allclose(d.offset(0, 0.25), [55.0, 0.0])
+    assert d.offset(1, 0.1) is None
+    assert d.alpha(0, 0.2) == pytest.approx(0.0)
+    assert d.alpha(0, 0.05) == 1.0 and d.alpha(0, 0.35) == 1.0
+    assert 0.0 < d.alpha(0, 0.15) < 1.0 and 0.0 < d.alpha(0, 0.25) < 1.0
+
+
+def _directed(placement: dict | None = None):
+    config = OverlayConfig.model_validate(
+        {"title": {"text": "Synthetic duel", "subtitle": "cuts and blends"},
+         "scoring": SCORING_ZONE, "placement": {"cache": False, **(placement or {})}}
+    )  # fmt: skip
+    return duel_scene(config, shots=directed_shots())[1]
+
+
+AS_IN_0_4 = {"correction": "shortest", "cut": "jump", "max_speed": 0, "switch_cost": 150,
+             "dwell": 0.2}  # fmt: skip
+
+
+def test_drawn_path_keeps_to_max_speed_between_cuts():
+    """Between steps of the drawn path (1/30 s of video) a block's offset from
+    where it hangs changes by about max_speed / 30 at most (the smoothing and
+    the exact hold at a cut add a little), but at a cut."""
+    ov = _directed()
+    d = ov.plan().drawn
+    limit = ov.config.placement.max_speed * (d.times[1] - d.times[0]) / ov.tempo.speed
+    for off in d.offsets.values():
+        step = np.hypot(*np.diff(off, axis=0).T)
+        ok = np.isfinite(step) & ~d.after_cut[1:]
+        assert step[ok].max() <= 1.1 * limit
+
+
+def test_cut_options_fade_hold_and_jump():
+    """jump: nothing fades; fade: every block drawn on both sides of a cut
+    fades there; hold: some block keeps its screen position across a cut,
+    and only the blocks that do not hold fade."""
+    from flight_replay.scene.overlay.layer import scaled
+
+    def at(ov, t):
+        on = [scaled(o, 1 / ov.u) for o in ov.projector.at(t)]
+        labels, rbox = ov.placed(t, on)
+        out = {i: np.array(b[0]) for i, b in labels.items()}
+        if rbox is not None:
+            out["readout"] = np.array(rbox)
+        return out
+
+    jump, fade, hold = (_directed({"cut": c}) for c in ("jump", "fade", "hold"))
+    assert all(not f for f in jump.plan().drawn.fades.values())
+    cut = 6.3
+    both = at(fade, cut - 1e-3).keys() & at(fade, cut).keys()
+    assert both and all(cut in fade.plan().drawn.fades[k] for k in both)
+    before, after = at(hold, cut - 1e-3), at(hold, cut)
+    kept = [k for k in before.keys() & after.keys()
+            if np.abs(before[k] - after[k]).max() < 8.0]  # fmt: skip
+    assert kept
+    assert all(cut not in hold.plan().drawn.fades[k] for k in kept)
+    assert hold.alphas(cut, kept) == {}
+
+
+def test_options_as_in_0_4_plan_as_0_4_did():
+    """With the options of 0.4 the plan is the one plan's own defaults give
+    and nothing is worked out ahead for drawing (each frame is settled on
+    its own)."""
+    from flight_replay.scene.overlay.placement import plan
+
+    ov = _directed(AS_IN_0_4)
+    g = ov.geometry()
+    dwell, ease = ov._plan_times()
+    old = plan(g, dwell, ease, ov.cuts)
+    new = ov.plan()
+    assert new.drawn is None
+    for i, track in old.labels.items():
+        assert np.array_equal(track.states, new.labels[i].states)
+        assert new.labels[i].move_s is None or not np.isfinite(new.labels[i].move_s).any()
+
+
+def test_placement_option_pairs_are_checked():
+    with pytest.raises(ValueError, match="needs cut"):
+        OverlayConfig.model_validate({"placement": {"correction": "shortest", "cut": "hold"}})
+    with pytest.raises(ValueError, match="max_speed"):
+        OverlayConfig.model_validate({"placement": {"max_speed": 0}})
+    OverlayConfig.model_validate({"placement": AS_IN_0_4})
+
+
+def test_a_fading_block_is_drawn_as_one_translucent_group():
+    """Pen.opacity lays what is flushed inside over the canvas at that
+    opacity, outline and colour together."""
+    import skia
+
+    from flight_replay.hud.draw import Pen
+    from flight_replay.hud.style import Style, StyleConfig
+
+    def drawn(alpha):
+        frame = np.zeros((20, 20, 4), np.uint8)
+        surface = skia.Surface(frame)
+        pen = Pen(surface.getCanvas(), Style.resolve(StyleConfig(), 360))
+        with pen.opacity(alpha):
+            pen.fill_rect((4, 4, 16, 16), (255, 255, 255, 255))
+            pen.flush()
+        return frame
+
+    full, half, none = drawn(1.0), drawn(0.5), drawn(0.0)
+    assert full[10, 10, 3] == 255 and abs(int(half[10, 10, 3]) - 128) <= 1
+    assert not none.any()

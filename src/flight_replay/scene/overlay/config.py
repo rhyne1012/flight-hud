@@ -255,8 +255,61 @@ class ScoringOptions(_Opts):
 class PlacementOptions(_Opts):
     """How labels and the readout find their place and move."""
 
-    dwell: float = Field(0.5, ge=0)  # shortest time a label stays in one place, s
-    ease: float = Field(0.3, ge=0)  # time a label takes to move to a new place, s
+    dwell: float = Field(
+        1.0,
+        ge=0,
+        description=(
+            "shortest rest of a block after it arrives before it moves again, video s, unless "
+            "staying would cover an aircraft (0.2: as in 0.4, whose dwell 0.5 counted the 0.3 s "
+            "move)"
+        ),
+    )
+    ease: float = Field(0.3, ge=0)  # shortest time a block takes to move to a new place, video s
+    max_speed: float = Field(
+        360.0,
+        ge=0,
+        description=(
+            "fastest a block moves relative to its aircraft, px at 1080 lines per video second: "
+            "a move lasts long enough to stay under it, and the correction and the way back "
+            "after a cut keep to it too (0: no limit, as in 0.4)"
+        ),
+    )
+    switch_cost: float = Field(
+        400.0,
+        ge=0,
+        description=(
+            "how much the plan dislikes moving a block: the higher, the longer a block stays "
+            "where it is (150: as in 0.4)"
+        ),
+    )
+    correction: Literal["steady", "shortest"] = Field(
+        "steady",
+        description=(
+            "what keeps blocks clear of what the plan could not avoid: steady works out each "
+            "block's way over the whole file before drawing, so it sets off in time to go round "
+            "an aircraft or another block and never moves faster than max_speed; shortest "
+            "moves each box the least distance in each frame on its own, as in 0.4 (it may "
+            "throw a block to the other side of an aircraft from one frame to the next; it "
+            "needs cut = jump)"
+        ),
+    )
+    cut: Literal["hold", "fade", "jump"] = Field(
+        "hold",
+        description=(
+            "a block at a camera cut: hold keeps it where it was on the screen when that is "
+            "clear and not far from its place after the cut, then glides it to its place "
+            "(else it fades); fade fades it out before the cut and in at its new place "
+            "after; jump puts it at its new place at once, as in 0.4"
+        ),
+    )
+    fade: float = Field(
+        0.2,
+        gt=0,
+        le=2,
+        description=(
+            "cut = fade (and hold when it cannot hold): video s of fading out, and again in"
+        ),
+    )
     safe_area: float = Field(
         0.05,
         ge=0,
@@ -271,6 +324,14 @@ class PlacementOptions(_Opts):
             "at once"
         ),
     )
+
+    @model_validator(mode="after")
+    def _steady_or_as_before(self):
+        if self.correction == "shortest" and self.cut != "jump":
+            raise ValueError('correction = "shortest" needs cut = "jump"')
+        if self.correction == "steady" and self.max_speed <= 0:
+            raise ValueError('correction = "steady" needs max_speed > 0')
+        return self
 
 
 class OverlayConfig(_Opts):
