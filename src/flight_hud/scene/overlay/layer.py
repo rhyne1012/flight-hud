@@ -80,6 +80,22 @@ from flight_hud.scene.screen import OnScreen, Projector
 REFERENCE_HEIGHT = 1080.0
 TRAIL_STEP_S = 0.1  # trail line sample spacing
 AVOID_S = 2.0  # seconds of trail that labels keep off
+CUT_TILE = 32  # px: the trails are cut by the aircraft and the plates tile by tile
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What the overlay draws at one time (``Overlay.prepare``)."""
+
+    t: float  # flight time
+    pace: float  # the frame's pace (scene/tempo.py): t unless the scene has tempo or holds
+    labels: dict  # aircraft -> (box, leader start, leader end, bar on the left)
+    rbox: tuple | None  # the readout's box
+    seg: tuple | None  # the line of sight
+    targets: list  # OnScreen of each aircraft in a designator square
+    readout: tuple[str, str] | None  # range and closure text
+    contents: dict  # aircraft -> Content of its label
+    trails: list  # Overlay._trail_marks
 
 
 @dataclass(frozen=True)
@@ -199,6 +215,7 @@ class Overlay:
         self.plan_seconds = 0.0
         self.plan_cached = False
         self._views: dict = {}
+        self._layer: Layer | None = None
         # Planning works in reference pixels on a frame 1080 lines high.
         self.frame = (0.0, 0.0, w / self.u, h / self.u)
         ref = (round(REFERENCE_HEIGHT * w / h), round(REFERENCE_HEIGHT))
@@ -470,8 +487,11 @@ class Overlay:
     def draw(self, frame: np.ndarray, p: float, coverage: np.ndarray | None = None) -> np.ndarray:
         """Draw the overlay over ``frame`` (H, W, 4) uint8 RGBA for the frame
         at pace ``p`` (the flight time unless the scene has tempo or holds)."""
-        if not frame.flags.writeable or not frame.flags.c_contiguous:
-            frame = np.ascontiguousarray(frame).copy()
+        return self.paint(frame, self.prepare(p), coverage)
+
+    def prepare(self, p: float) -> Prepared:
+        """Everything the overlay at pace ``p`` draws, worked out without the
+        frame (so while the GPU renders it): ``paint`` then draws it."""
         u = self.u
         cfg = self.config
         t = float(self.tempo.flight(p))
@@ -480,50 +500,64 @@ class Overlay:
         on = [scaled(o, 1.0 / u) for o in on_px]
         labels, rbox = self.placed(t, on, p)
         states = self.readouts.states(t)
-        if self.cue is not None:
-            self.cue.picture(frame, p, coverage)
-        surface = skia.Surface(frame)
-        canvas = surface.getCanvas()
-        plates = [scale_rect(b, u) for b, *_ in labels.values()]
-        if rbox is not None and self.readout.look.plate is not None:
-            plates.append(scale_rect(rbox, u))
-        if cfg.trail.style in ("dots", "line", "ribbon"):
-            self._trails(canvas, t, view, coverage, plates)
-        pen = Pen(canvas, self.style)
         seg = None
         if self.pair is not None and cfg.line_of_sight.show:
             seg = los_segment(on[self.pair[0]], on[self.pair[1]], cfg.label.gap)
-            draw_line_of_sight(pen, u, seg, rbox, self.readout.look)
+        targets = []
         if self.pair is not None and cfg.designator.show:
             for i in shooters(states):
                 target = self.measures.opponent(i)
                 if target is not None and on_px[target].visible:
-                    draw_designator(pen, u, on_px[target].xy, on_px[target].radius,
-                                    cfg.designator.pad)  # fmt: skip
-        pen.flush()
+                    targets.append(on_px[target])
+        readout = None
         if rbox is not None:
-            self.readout.draw(pen, u, rbox, self.readouts.range_text(p),
-                              self.readouts.closure_text(p))  # fmt: skip
+            readout = (self.readouts.range_text(p), self.readouts.closure_text(p))
+        contents = {i: self.content(i, t, p) for i in labels} if cfg.label.show else {}
+        trails = self._trail_marks(t, view) if cfg.trail.style in ("dots", "line", "ribbon") else []
+        return Prepared(t, p, labels, rbox, seg, targets, readout, contents, trails)
+
+    def paint(self, frame: np.ndarray, p: Prepared, coverage: np.ndarray | None = None):
+        """Draw what ``prepare`` worked out over ``frame`` (H, W, 4) uint8 RGBA."""
+        if not frame.flags.writeable or not frame.flags.c_contiguous:
+            frame = np.ascontiguousarray(frame).copy()
+        if self.cue is not None:
+            self.cue.picture(frame, p.pace, coverage)
+        u = self.u
+        cfg = self.config
+        surface = skia.Surface(frame)
+        canvas = surface.getCanvas()
+        plates = [scale_rect(b, u) for b, *_ in p.labels.values()]
+        if p.rbox is not None and self.readout.look.plate is not None:
+            plates.append(scale_rect(p.rbox, u))
+        if p.trails:
+            self._trails(canvas, p.t, p.trails, coverage, plates)
+        pen = Pen(canvas, self.style)
+        if p.seg is not None:
+            draw_line_of_sight(pen, u, p.seg, p.rbox, self.readout.look)
+        for target in p.targets:
+            draw_designator(pen, u, target.xy, target.radius, cfg.designator.pad)
+        pen.flush()
+        if p.rbox is not None:
+            self.readout.draw(pen, u, p.rbox, *p.readout)
             pen.flush()
-        if cfg.label.show:
-            for i, (box, start, end, bar_left) in labels.items():
-                self.label.draw(pen, u, box, bar_left, start, end, self.content(i, t, p))
+        for i, (box, start, end, bar_left) in p.labels.items():
+            if i in p.contents:
+                self.label.draw(pen, u, box, bar_left, start, end, p.contents[i])
                 pen.flush()
         x0, y0, x1, _ = self.safe
         if cfg.title.show and not self.title.empty:
             self.title.draw(pen, u, x0, y0)
         if cfg.clock.show:
-            self.clock.draw(pen, u, x1, self.clock_y0, t)
+            self.clock.draw(pen, u, x1, self.clock_y0, p.t)
         if self.cue is not None:
-            self.cue.draw(pen, u, p, self.safe, x1, self.clock_y0 if cfg.clock.show else y0,
+            self.cue.draw(pen, u, p.pace, self.safe, x1, self.clock_y0 if cfg.clock.show else y0,
                           cfg.clock.show)  # fmt: skip
         pen.flush()
         return frame
 
-    def _trails(self, canvas, t, view, coverage, plates) -> None:
+    def _trail_marks(self, t: float, view) -> list:
+        """Each trail at ``t``: (member, length, line px, dots px, dot times)."""
         cfg = self.config.trail
-        u = self.u
-        w, h = self.size
         marks = []
         for i, mb in enumerate(self.members):
             length = mb.trail_s if cfg.length is None else cfg.length
@@ -542,8 +576,14 @@ class Overlay:
                 dot_t = np.arange(first, t + 1e-9, cfg.every)
                 dot_t = dot_t[(dot_t >= 0) & (dot_t > t - length)]
                 dots = self.projector.track(i, dot_t, view)
-            marks.append((i, mb, length, line, dots, dot_t))
-        points = [m[3] for m in marks] + [m[4] for m in marks if m[4] is not None]
+            marks.append((mb, length, line, dots, dot_t))
+        return marks
+
+    def _trails(self, canvas, t, marks, coverage, plates) -> None:
+        cfg = self.config.trail
+        u = self.u
+        w, h = self.size
+        points = [m[2] for m in marks] + [m[3] for m in marks if m[3] is not None]
         points = np.concatenate(points) if points else np.zeros((0, 2))
         points = points[np.isfinite(points).all(axis=1)]
         if not len(points):
@@ -552,25 +592,75 @@ class Overlay:
         lo, hi = points.min(axis=0) - m, points.max(axis=0) + m
         box = (math.floor(max(lo[0], 0)), math.floor(max(lo[1], 0)),
                math.ceil(min(hi[0], w)), math.ceil(min(hi[1], h)))  # fmt: skip
-        layer = Layer(w, h, self.style, box)
-        if layer.empty:
+        if box[2] <= box[0] or box[3] <= box[1]:
             return
-        for _, mb, length, line, dots, dot_t in marks:
-            color = rgba(mb.color)
-            if cfg.style == "dots":
-                draw_dots_trail(layer.pen, u, line, dots, t - dot_t, length, color)
-            elif cfg.style == "line":
-                draw_line_trail(layer.pen, u, line, color)
-            else:
-                draw_ribbon_trail(layer.pen, u, line, color)
-        layer.pen.flush()
-        if coverage is not None:
-            layer.cut(coverage)
         fixed = [scale_rect(_grow(r, -SAFE_GAP + 6), u) for r in self.keepouts]
-        if plates or fixed:
-            layer.cut_rects([_grow(r, 6 * u) for r in plates] + fixed)
+        cuts = [_grow(r, 6 * u) for r in plates] + fixed
+
+        def draw_marks(pen: Pen) -> None:
+            for mb, length, line, dots, dot_t in marks:
+                color = rgba(mb.color)
+                if cfg.style == "dots":
+                    draw_dots_trail(pen, u, line, dots, t - dot_t, length, color)
+                elif cfg.style == "line":
+                    draw_line_trail(pen, u, line, color)
+                else:
+                    draw_ribbon_trail(pen, u, line, color)
+            pen.flush()
+
+        # Away from the aircraft (most of their box) the trails are drawn
+        # straight onto the frame, clipped off the plates; only the tiles the
+        # aircraft touch go through a layer that the aircraft's coverage cuts
+        # before it is laid over the frame.
+        under = cut_tiles(box, coverage)
+        canvas.save()
+        canvas.clipRect(skia.Rect.MakeLTRB(*box))
+        if not under.isEmpty():
+            canvas.clipRegion(under, skia.ClipOp.kDifference)
+        for r in cuts:
+            canvas.clipRect(skia.Rect.MakeLTRB(*r), skia.ClipOp.kDifference, True)
+        draw_marks(Pen(canvas, self.style))
+        canvas.restore()
+        if under.isEmpty():
+            return
+        if self._layer is None:  # made once: a frame's worth of pixels is costly to make
+            self._layer = Layer(w, h, self.style)
+        layer = self._layer
+        b = under.getBounds()
+        layer.reset((b.left(), b.top(), b.right(), b.bottom()))
+        layer.pen.canvas.clipRegion(under)
+        draw_marks(layer.pen)
+        layer.cut(coverage)
+        layer.cut_rects(cuts)
+        canvas.save()
+        canvas.clipRegion(under)
         layer.draw_onto(canvas)
+        canvas.restore()
 
 
 def _grow(r, d):
     return (r[0] - d, r[1] - d, r[2] + d, r[3] + d)
+
+
+def cut_tiles(box, coverage: np.ndarray | None, tile: int = CUT_TILE) -> skia.Region:
+    """The tiles of the frame (squares of ``tile`` px on a grid from its
+    corner) inside ``box`` (x0, y0, x1, y1) where the ``coverage`` mask (H, W)
+    is not zero."""
+    region = skia.Region()
+    if coverage is None:
+        return region
+    x0, y0, x1, y1 = (int(v) for v in box)
+    tx0, ty0 = x0 // tile, y0 // tile
+    if x1 <= x0 or y1 <= y0:
+        return region
+    part = coverage[ty0 * tile : y1, tx0 * tile : min(x1 + -x1 % tile, coverage.shape[1])]
+    step = tile
+    if tile % 8 == 0 and part.shape[1] % 8 == 0 and part.strides[1] == 1:
+        part, step = part.view(np.uint64), tile // 8  # eight pixels at a time
+    rows = np.bitwise_or.reduceat(part, np.arange(0, part.shape[0], tile), axis=0)
+    used = np.bitwise_or.reduceat(rows, np.arange(0, part.shape[1], step), axis=1) > 0
+    for j, i in zip(*np.nonzero(used), strict=True):
+        x, y = (tx0 + int(i)) * tile, (ty0 + int(j)) * tile
+        region.op(skia.IRect.MakeLTRB(max(x, x0), max(y, y0), min(x + tile, x1), min(y + tile, y1)),
+                  skia.Region.kUnion_Op)  # fmt: skip
+    return region

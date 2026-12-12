@@ -24,6 +24,7 @@ from flight_hud.scene.camera import View
 NEAR_M = 0.5  # points nearer the camera than this are not drawn
 OUTLINE_DIRECTIONS = 200
 INTERIOR_POINTS = 200
+POSITIONS_KEPT = 20_000  # per aircraft (``Projector.positions``)
 
 
 def model_points(model, outline: int = OUTLINE_DIRECTIONS, interior: int = INTERIOR_POINTS):
@@ -107,6 +108,7 @@ class Projector:
             keys = [a.key or str(i) for i, a in enumerate(aircraft)]
         self.keys = list(keys)
         self._points = {}
+        self._positions: dict[int, dict[float, np.ndarray]] = {}
 
     def _model_points(self, ac) -> np.ndarray:
         key = id(ac.model)
@@ -194,9 +196,25 @@ class Projector:
     def track(self, i: int, times: np.ndarray, view: View) -> np.ndarray:
         """Positions of aircraft ``i`` at ``times`` as pixels (N, 2); NaN
         where there is no data or the point is behind the camera."""
-        ned, _ = self.poses(i, times)
-        px, _ = self.project(view, ned)
+        px, _ = self.project(view, self.positions(i, times))
         return px
+
+    def positions(self, i: int, times: np.ndarray) -> np.ndarray:
+        """Positions NED (N, 3) of aircraft ``i`` at ``times``. Each time's
+        position is kept: a trail samples the same flight times frame after
+        frame, so a frame works out only the few that are new."""
+        known = self._positions.setdefault(i, {})
+        keys = np.asarray(times, float).tolist()
+        new = list(dict.fromkeys(k for k in keys if k not in known))
+        if new:
+            if len(known) + len(new) > POSITIONS_KEPT:
+                known.clear()
+                new = list(dict.fromkeys(keys))
+            ned, _ = self.poses(i, np.array(new))
+            known.update(zip(new, ned, strict=True))
+        if not keys:
+            return np.zeros((0, 3))
+        return np.array([known[k] for k in keys])
 
 
 class CoveragePass:
@@ -206,11 +224,12 @@ class CoveragePass:
 
     def __init__(self, renderer) -> None:
         import pygfx as gfx
-        from rendercanvas.offscreen import RenderCanvas
+
+        from flight_hud.scene.readback import Target
 
         self._renderer = renderer
-        self._canvas = RenderCanvas(size=renderer.size, pixel_ratio=1)
-        self._gfx = gfx.WgpuRenderer(self._canvas, pixel_scale=1)
+        self._target = Target(renderer.size, "rgba8unorm")
+        self._gfx = gfx.WgpuRenderer(self._target.texture, pixel_scale=1)
         self.scene = gfx.Scene()
         self._pairs = []
         material = gfx.MeshBasicMaterial(color="#ffffff")
@@ -220,11 +239,24 @@ class CoveragePass:
                 group.add(gfx.Mesh(mesh.geometry, material))
             self.scene.add(group)
             self._pairs.append((ac._mesh, group))
-        self._canvas.request_draw(lambda: self._gfx.render(self.scene, renderer.camera))
+        w, h = renderer.size
+        self._alpha = np.empty((h, w), np.uint8)
+        self._submitted = False
 
-    def render(self) -> np.ndarray:
-        """Coverage for the time the main renderer last drew."""
+    def submit(self) -> None:
+        """Start the pass for the time the main renderer last drew, without
+        waiting for it."""
         for source, copy in self._pairs:
             copy.visible = source.visible
             copy.local.matrix = source.local.matrix
-        return np.asarray(self._canvas.draw())[..., 3]
+        self._gfx.render(self.scene, self._renderer.camera)
+        self._target.request()
+        self._submitted = True
+
+    def render(self) -> np.ndarray:
+        """Coverage for the time the main renderer last drew (valid until the
+        next call): the pass ``submit`` started, or a new one."""
+        if not self._submitted:
+            self.submit()
+        self._submitted = False
+        return self._target.read(self._alpha, channel=3)

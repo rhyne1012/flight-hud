@@ -493,21 +493,41 @@ class Layer:
     way) before the layer is laid over the frame. ``box`` (x0, y0, x1, y1)
     limits the layer to the part of the frame the marks can reach: work on a
     layer costs in proportion to its area.
+
+    A layer is made once for a frame size and used again for every frame:
+    ``reset`` empties it and sets the next frame's box (making the pixels
+    of a full frame costs more than drawing the marks).
     """
 
     def __init__(
         self, width: int, height: int, style: Style, box: tuple[int, int, int, int] | None = None
     ) -> None:
-        x0, y0, x1, y1 = box if box is not None else (0, 0, width, height)
+        self.width, self.height = int(width), int(height)
+        # premultiplied BGRA, a raster surface's own layout: laid over a frame,
+        # it blends to the same values as a surface skia makes itself
+        self.pixels = np.zeros((self.height, self.width, 4), np.uint8)
+        self._words = self.pixels.view(np.uint32)[..., 0]  # one per pixel: quicker to clear
+        self.surface = skia.Surface(
+            self.pixels, colorType=skia.kBGRA_8888_ColorType, alphaType=skia.kPremul_AlphaType
+        )
+        self.pen = Pen(self.surface.getCanvas(), style)
+        self.x0 = self.y0 = self.x1 = self.y1 = 0
+        self.empty = True
+        self.reset(box)
+
+    def reset(self, box: tuple[int, int, int, int] | None = None) -> None:
+        """Empty the layer (marks not yet drawn are dropped) and limit it to ``box``."""
+        self.pen._prims = []
+        if not self.empty:
+            self._words[self.y0 : self.y1, self.x0 : self.x1] = 0
+        x0, y0, x1, y1 = box if box is not None else (0, 0, self.width, self.height)
         self.x0, self.y0 = max(0, int(x0)), max(0, int(y0))
-        self.x1, self.y1 = min(width, int(x1)), min(height, int(y1))
+        self.x1, self.y1 = min(self.width, int(x1)), min(self.height, int(y1))
         self.empty = self.x1 <= self.x0 or self.y1 <= self.y0
-        w, h = (1, 1) if self.empty else (self.x1 - self.x0, self.y1 - self.y0)
-        self.surface = skia.Surface(w, h)
-        canvas = self.surface.getCanvas()
-        canvas.clear(skia.ColorTRANSPARENT)
-        canvas.translate(-self.x0, -self.y0)
-        self.pen = Pen(canvas, style)
+        canvas = self.pen.canvas
+        canvas.restoreToCount(1)
+        canvas.save()
+        canvas.clipRect(skia.Rect.MakeLTRB(self.x0, self.y0, self.x1, self.y1))
 
     def cut(self, coverage: np.ndarray) -> None:
         """Clear the layer where ``coverage`` (frame H, W) uint8 is opaque, in proportion."""
@@ -515,29 +535,32 @@ class Layer:
         if self.empty:
             return
         part = coverage[self.y0 : self.y1, self.x0 : self.x1]
+        rows = np.flatnonzero(part.any(axis=1))
+        if not len(rows):
+            return
+        cols = np.flatnonzero(part[rows[0] : rows[-1] + 1].any(axis=0))
+        # only where the mask is: drawing it costs in proportion to its area
+        y0, y1 = self.y0 + int(rows[0]), self.y0 + int(rows[-1]) + 1
+        x0, x1 = self.x0 + int(cols[0]), self.x0 + int(cols[-1]) + 1
+        mask = np.ascontiguousarray(coverage[y0:y1, x0:x1])
+        image = skia.Image.fromarray(mask, colorType=skia.kAlpha_8_ColorType)
         paint = skia.Paint(BlendMode=skia.BlendMode.kDstOut)
-        canvas = self.surface.getCanvas()
-        # only the covered tiles: drawing a mask costs in proportion to its area
-        tile = 64
-        h, w = part.shape
-        ht, wt = -(-h // tile), -(-w // tile)
-        padded = np.zeros((ht * tile, wt * tile), np.uint8)
-        padded[:h, :w] = part
-        used = padded.reshape(ht, tile, wt, tile).any(axis=(1, 3))
-        for ty, tx in zip(*np.nonzero(used), strict=True):
-            y, x = int(ty) * tile, int(tx) * tile
-            mask = np.ascontiguousarray(padded[y : y + tile, x : x + tile])
-            image = skia.Image.fromarray(mask, colorType=skia.kAlpha_8_ColorType)
-            canvas.drawImage(image, self.x0 + x, self.y0 + y, skia.SamplingOptions(), paint)
+        self.pen.canvas.drawImage(image, x0, y0, skia.SamplingOptions(), paint)
 
     def cut_rects(self, rects) -> None:
         """Clear the layer inside rectangles (x0, y0, x1, y1), anti-aliased."""
         self.pen.flush()
         paint = skia.Paint(BlendMode=skia.BlendMode.kClear, AntiAlias=True)
         for r in rects:
-            self.surface.getCanvas().drawRect(skia.Rect.MakeLTRB(*r), paint)
+            self.pen.canvas.drawRect(skia.Rect.MakeLTRB(*r), paint)
 
     def draw_onto(self, canvas: skia.Canvas) -> None:
         self.pen.flush()
-        if not self.empty:
-            canvas.drawImage(self.surface.makeImageSnapshot(), self.x0, self.y0)
+        if self.empty:
+            return
+        image = skia.Image.fromarray(
+            self.pixels, colorType=skia.kBGRA_8888_ColorType, alphaType=skia.kPremul_AlphaType,
+            copy=False,
+        )  # fmt: skip
+        box = skia.Rect.MakeLTRB(self.x0, self.y0, self.x1, self.y1)
+        canvas.drawImageRect(image, box, box, skia.SamplingOptions())

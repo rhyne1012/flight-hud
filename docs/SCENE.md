@@ -23,8 +23,12 @@ What it must do:
 3. **Any aircraft shape.** A model is a mesh file made once from CAD (STEP)
    or taken as glTF/OBJ/STL. Each aircraft in a scene names its model, colour
    and display scale.
-4. **Faster than real time.** Frames are rendered one by one on the GPU and
-   piped to the encoder; rendering time does not depend on flight time.
+4. **As fast as is reasonable, picture first.** Frames are rendered one by
+   one on the GPU and piped to the encoder; rendering time depends on the
+   number of frames, not on flight time. Speed is worked on where it costs
+   nothing in the picture; a clip is not required to render faster than
+   real time, and timings are reported as measured (section "Speed of a
+   clip").
 5. **Picture in picture.** A corner of the frame can show one aircraft's
    cockpit view with the HUD, drawn by the existing renderer.
 
@@ -637,24 +641,40 @@ instead; the others switch it off.
 screen position, depth, projected outline points and the projected radius of
 its model (the designator's size); `SceneRenderer.coverage()` returns the
 coverage of the last frame. Measured on an RTX 3090 at 1920x1080 on the
-12.9 s duel (with an unrelated job keeping 14 cores busy): planning about
-1 s once per scene (the projected geometry; the plan itself comes from the
-cache after the first run, 1 to 3 s without), coverage pass 5 to 13 ms and
-overlay drawing 17 to 40 ms a frame (more with long trails over much of
-the frame).
+12.9 s duel: planning about 0.5 s once per scene idle, 1 s loaded (the
+projected geometry; the plan itself comes from the cache after the first
+run, 1 to 3 s without), coverage pass about 1 ms and overlay drawing 8 to
+17 ms a frame (more with long trails over much of the frame).
 
-**Speed of a clip.** A frame costs about 25 ms of 3D rendering, 8 ms of
-coverage, 35 ms of overlay and 4 ms of encoding, nearly all of it Python on
-one core while the GPU waits. Since a frame depends on its time alone,
-`scene clip` makes frames in `--jobs` processes side by side (default 4,
-fewer on a small machine), each with its own renderer and overlay, the plan
-made once and sent to each; the frames are written into shared memory and
-encoded in order, and are the same as those of `--jobs 1`
-(`test_frame_pool_gives_the_frames_of_one_process`). Each process starts a
-renderer and compiles its shaders (3 to 5 s, once). On a loaded machine
-the 12.9 s duel took 37 s with one process and 20 to 24 s with four
-(frames after the first: 64 ms each with one process, 25 ms with four,
-17 ms with six). The CPU, not the GPU, sets the pace.
+**Speed of a clip.** On an RTX 3090 at 1920x1080 (the 12.9 s duel, two
+models of 150 000 triangles, shadows, cones, overlay with dot trails) one
+process spends about 22 ms a frame on an idle machine and 39 ms with 11 of
+14 cores busy with other work, nearly all of it Python on one core while
+the GPU waits: the scene update (poses, camera, cones, shadows) about
+3.5 ms, pygfx's draw calls about 3 ms, the overlay about 8 ms (3.5 ms
+worked out while the GPU renders, 4.5 ms painted after; trails about 3 ms
+of it) and piping the frame to ffmpeg about 3.5 ms, done from a thread of
+its own. The frame is read straight from the GPU into the caller's array
+(`scene/readback.py`); the copy is queued as soon as the frame is drawn, so
+the overlay's work overlaps the GPU's. The trail layer is made once and
+only the tiles the aircraft cover pass through it. `scripts/bench_scene.py`
+prints this table for the synthetic duel (or any scene file) and times
+whole clips with `--jobs`.
+
+Since a frame depends on its time alone, `scene clip` makes frames in
+`--jobs` processes side by side (default 4, fewer on a small machine), each
+with its own renderer and overlay, the plan made once and sent to each; the
+frames are written into shared memory and encoded in order, and are the
+same as those of `--jobs 1` (`test_frame_pool_gives_the_frames_of_one_process`).
+Each process starts a renderer and compiles its shaders (2 to 5 s, once)
+and takes about 0.5 GB of GPU memory. The 12.9 s duel took, wall time with
+start-up: on an idle machine 11.3 s with one process, 9.6 s with two and
+10.1 s with four; with 11 of 14 cores busy (load average 10 to 14) 20.5 s,
+17.9 s, 18.1 s (three) and 18.8 s (four). Start-up (about 3 s idle, 7 s
+loaded) and the ffmpeg pipe (about 5 ms a frame) set the floor, so more
+processes gain little; on a busy machine use 1 or 2 (see DIRECTING, "Know
+the machine"). `scene clip` prints the jobs, the load and the free GPU
+memory at its start, with a hint when the machine looks crowded.
 
 **Fonts.** B612 (labels), Barlow Semi Condensed Medium (title and clock of
 the shadow style) and a subset of Noto Sans TC Medium (the Big5 common

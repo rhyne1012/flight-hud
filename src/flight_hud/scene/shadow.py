@@ -155,6 +155,8 @@ class GroundShadows:
         part), kept for every aircraft with the same parts."""
         import pygfx as gfx
 
+        if len(meshes) == 1:
+            return meshes[0].geometry  # with its normals: none to work out
         key = tuple(id(m.geometry) for m in meshes)
         if key not in self._geometries:
             positions, indices, start = [], [], 0

@@ -15,12 +15,14 @@ from flight_hud.hud.background import Palette
 from flight_hud.scene.camera import CameraMode, Director, Orbit, Subject, Tracks, View
 from flight_hud.scene.environment import Environment
 from flight_hud.scene.frames import flight_poses, ned_to_world, object_matrix
-from flight_hud.scene.model import Model
+from flight_hud.scene.model import Model, merged
+from flight_hud.scene.readback import Target
 from flight_hud.scene.screen import CoveragePass, Projector
 from flight_hud.scene.shadow import GroundShadows
 from flight_hud.timeline import FlightData
 
 TRAIL_POINTS = 240
+POSES_KEPT = 8  # single-time poses kept per aircraft
 
 
 @dataclass
@@ -43,10 +45,27 @@ class Aircraft:
     _mesh: object = field(default=None, repr=False)
     _trail: object = field(default=None, repr=False)
     _shadow: object = field(default=None, repr=False)
+    _pose_at: dict = field(default_factory=dict, repr=False)
 
     def poses(self, times: np.ndarray, origin) -> tuple[np.ndarray, np.ndarray]:
-        """Position NED (N, 3) and body-to-earth rotation (N, 3, 3); NaN = no data."""
-        return flight_poses(self.flight, times, origin, self.interpolation)
+        """Position NED (N, 3) and body-to-earth rotation (N, 3, 3); NaN = no data.
+
+        The pose at a single time is kept (read-only) for the next few
+        calls: a frame asks for it from the renderer, the cones, the shadow
+        and the overlay."""
+        times = np.asarray(times, dtype=np.float64)
+        if times.shape != (1,):
+            return flight_poses(self.flight, times, origin, self.interpolation)
+        key = (float(times[0]), tuple(origin))
+        pose = self._pose_at.get(key)
+        if pose is None:
+            if len(self._pose_at) >= POSES_KEPT:
+                self._pose_at.clear()
+            pose = flight_poses(self.flight, times, origin, self.interpolation)
+            for a in pose:
+                a.flags.writeable = False
+            self._pose_at[key] = pose
+        return pose
 
     def subject(self, origin, key: str) -> Subject:
         """The aircraft as the camera sees it: poses, drawn size, time span."""
@@ -126,7 +145,6 @@ class SceneRenderer:
         grid=None,
     ) -> None:
         import pygfx as gfx
-        from rendercanvas.offscreen import RenderCanvas
 
         self._gfx = gfx
         self.aircraft = aircraft
@@ -143,11 +161,11 @@ class SceneRenderer:
         # cones) follow the frame here.
         self.updaters: list[Callable[[float], None]] = []
         self._last_view: tuple[float, View] | None = None
-        self._canvas = RenderCanvas(size=size, pixel_ratio=1)
+        self._target = Target(size)
         try:
             # The shadows need a stencil buffer.
             self._renderer = gfx.WgpuRenderer(
-                self._canvas, pixel_scale=supersample, enable_stencil=True
+                self._target.texture, pixel_scale=supersample, enable_stencil=True
             )
         except Exception as e:
             raise GpuError(_gpu_help(e)) from e
@@ -162,7 +180,6 @@ class SceneRenderer:
         self.camera = gfx.PerspectiveCamera(50, size[0] / size[1], depth_range=(0.3, 200_000.0))
         for ac in aircraft:
             self._add(ac)
-        self._canvas.request_draw(lambda: self._renderer.render(self.scene, self.camera))
         self.projector = Projector(aircraft, origin, size, self.view, self.tracks.keys)
         self._coverage: CoveragePass | None = None
 
@@ -170,23 +187,28 @@ class SceneRenderer:
         """Which pixels the aircraft cover in the frame last rendered: (H, W)
         uint8 alpha, from a second pass of the aircraft alone (no sky, ground,
         haze, shadows or trails)."""
+        return self._coverage_pass().render()
+
+    def _coverage_pass(self) -> CoveragePass:
         if self._coverage is None:
             self._coverage = CoveragePass(self)
-        return self._coverage.render()
+        return self._coverage
 
     def _add(self, ac: Aircraft) -> None:
         gfx = self._gfx
         group = gfx.Group()
-        for part in ac.model.parts:
-            mesh = gfx.Mesh(
-                gfx.Geometry(
-                    positions=(part.positions - ac.model.origin).astype(np.float32),
-                    indices=part.indices,
-                    normals=part.normals,
-                ),
-                gfx.MeshPhongMaterial(color=ac.color, shininess=20, specular="#333333"),
-            )
-            group.add(mesh)
+        # All parts in one mesh: they share the material, and every object
+        # drawn costs the same time on the CPU, however small.
+        part = merged(ac.model)
+        mesh = gfx.Mesh(
+            gfx.Geometry(
+                positions=(part.positions - ac.model.origin).astype(np.float32),
+                indices=part.indices,
+                normals=part.normals,
+            ),
+            gfx.MeshPhongMaterial(color=ac.color, shininess=20, specular="#333333"),
+        )
+        group.add(mesh)
         ac._mesh = group
         self.scene.add(group)
         ac._shadow = self.shadows.make(group)
@@ -247,9 +269,23 @@ class SceneRenderer:
         self.camera.fov = library_fov(view.fov, self.camera.aspect, self.size[0] / self.size[1])
         self.environment.place(eye_w)
 
-    def render(self, pace: float) -> np.ndarray:
-        """The frame at ``pace`` (seconds), (H, W, 4) uint8 RGBA. Frames are
-        addressed by pace (``scene/tempo.py``), which is the flight time
-        unless the scene has slow motion or holds."""
+    def render(self, pace: float, out: np.ndarray | None = None) -> np.ndarray:
+        """The frame at ``pace`` (seconds), (H, W, 4) uint8 RGBA, written into
+        ``out`` when given. Frames are addressed by pace (``scene/tempo.py``),
+        which is the flight time unless the scene has slow motion or holds."""
+        self.submit(pace)
+        return self.collect(out)
+
+    def submit(self, pace: float, coverage: bool = False) -> None:
+        """Start the frame at ``pace`` on the GPU (with ``coverage``, its
+        coverage pass too) and return without waiting; ``collect`` gives it.
+        The caller can work meanwhile, as long as it changes nothing here."""
         self._update(float(self.director.tempo.flight(pace)), pace)
-        return np.asarray(self._canvas.draw())
+        self._renderer.render(self.scene, self.camera)
+        self._target.request()
+        if coverage:
+            self._coverage_pass().submit()
+
+    def collect(self, out: np.ndarray | None = None) -> np.ndarray:
+        """The frame last submitted, as ``render`` gives it."""
+        return self._target.read(out)
