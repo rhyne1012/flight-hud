@@ -13,6 +13,8 @@ from pathlib import Path
 import skia
 from pydantic import BaseModel, ConfigDict, Field
 
+from flight_replay.hud import fontmgr
+
 REFERENCE_HEIGHT = 1080.0
 
 FONT_DIR = Path(__file__).parent / "fonts"
@@ -98,6 +100,7 @@ class Style:
 
 @cache
 def load_typeface(font: str, weight: int = 700) -> skia.Typeface:
+    fontmgr.ready()
     path = Path(font)
     for candidate in (path, FONT_DIR / font):
         if candidate.suffix.lower() in (".ttf", ".otf") and candidate.is_file():
