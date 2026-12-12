@@ -101,8 +101,6 @@ to = 1.3
 
 [overlay]
 title = {{ text = "frame time" }}
-[overlay.placement]
-cache = false
 
 [[shot]]
 camera = "orbit"
