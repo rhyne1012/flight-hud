@@ -11,7 +11,7 @@
   2026-12-11, is the README demo from the development flight's log 210–240 s
   (no map, no coordinates): one still of the HUD over the onboard video
   (`docs/images/real-flight.jpg`) and a GIF of the log over the synthetic
-  background (`docs/images/real-flight-data.gif`). No video of the real
+  background (`docs/images/real-flight-data.gif`, since removed). No video of the real
   footage anywhere on GitHub, nothing else from it, never the whole flight.
   A second exception, approved by the user on 2026-12-12: screenshots and
   short GIF excerpts of the simulated duel and fleet runs may appear in the
@@ -24,9 +24,9 @@
   ground (`docs/images/hud.webp`) is shown in the README. It replaces the
   GIF of the first exception in the README; the still of the first
   exception stays.
-  The four GIFs of release 0.4.0 stay in `docs/images/` although the README
-  no longer shows them: the 0.4.0 page on PyPI links to them on `main`.
-  Remove them once a later release's page has replaced it.
+  The GIFs of release 0.4.0 were removed on 2026-12-12 with the user's
+  consent, once 0.4.1 was the page PyPI shows; the 0.4.0 page there has
+  lost its moving pictures.
   The description PyPI shows is fixed at each release and links to pictures
   on `main`: do not rename or remove a picture a released README shows
   without releasing again.
