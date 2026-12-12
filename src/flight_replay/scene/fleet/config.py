@@ -319,6 +319,8 @@ class LegendOptions(_Table):
     names: dict[str, str] = Field(
         default_factory=dict, description="text shown for a group (default: its value)"
     )
+    low: str = ""  # a colour scale's low end: a word after its value, e.g. "near trim"
+    high: str = ""  # a colour scale's high end: a word after its value, e.g. "diverging"
 
 
 class CounterEntry(_Table):

@@ -250,7 +250,8 @@ class Annotator:
             )
             h = PAD + (head.cap + 12 if title else 0) + len(rows) * (self.small.cap + 12) - 12 + PAD
         else:
-            w = 260.0
+            ends = self._ends(lg)
+            w = max(260.0, sum(self.tiny.width(e) for e in ends) + 24 + 2 * PAD)
             h = PAD + (head.cap + 12 if title else 0) + 12 + 10 + self.tiny.cap + PAD
         if right is not None:
             x0 = right - w
@@ -280,8 +281,16 @@ class Annotator:
             pen.fill_rect((a * u, y * u, b * u, (y + 10) * u), c)
         y += 10 + 8 + self.tiny.cap
         tf = self.tiny.with_cap(self.tiny.cap * u)
-        pen.write(bx0 * u, y * u, f"{lg.low:g}", tf, DIM, outline=0.0)
-        pen.write(bx1 * u, y * u, f"{lg.high:g}", tf, DIM, "right", outline=0.0)
+        low, high = self._ends(lg)
+        pen.write(bx0 * u, y * u, low, tf, DIM, outline=0.0)
+        pen.write(bx1 * u, y * u, high, tf, DIM, "right", outline=0.0)
+
+    def _ends(self, lg: Legend) -> tuple[str, str]:
+        """The texts under a colour scale's ends: the value, and the word for
+        that end ([annotations.legend] low, high) when one is given."""
+        lo, hi = self.cfg.legend.low, self.cfg.legend.high
+        return (f"{lg.low:g} {lo}" if lo else f"{lg.low:g}",
+                f"{hi} {lg.high:g}" if hi else f"{lg.high:g}")  # fmt: skip
 
     def _labels(self, pen: Pen, st: PanelState, t: float) -> None:
         style, tracks = st.panel.style, st.panel.tracks
