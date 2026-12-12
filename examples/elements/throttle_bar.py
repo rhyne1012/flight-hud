@@ -12,14 +12,14 @@ Any element works the same way: subclass ``Element``, give it a ``name``,
 list the channels it ``needs``, describe its options in an ``Options`` class
 with a comment after each option, draw through the ``Pen`` in ``f.pen`` (so
 every stroke gets its outline), and decorate it with ``@register``.
-``flight-hud elements --layout <layout>`` then lists it with the built-in ones.
+``flight-replay hud elements --layout <layout>`` then lists it with the built-in ones.
 """
 
 from __future__ import annotations
 
 from pydantic import Field
 
-from flight_hud.hud.elements.base import Element, Frame, Options, register
+from flight_replay.hud.elements.base import Element, Frame, Options, register
 
 
 @register

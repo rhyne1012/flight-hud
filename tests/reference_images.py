@@ -1,6 +1,6 @@
 """Shared by the reference-image tests: reading, updating and showing differences.
 
-``FLIGHT_HUD_UPDATE_REFERENCE=1`` makes the tests write their renders as the
+``FLIGHT_REPLAY_UPDATE_REFERENCE=1`` makes the tests write their renders as the
 new references instead of comparing. A failing comparison writes
 expected | actual | changed to build/reference-diff/.
 """
@@ -14,12 +14,12 @@ import numpy as np
 import pytest
 import skia
 
-from flight_hud.preview import save_png
+from flight_replay.preview import save_png
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "tests" / "reference"
 DIFF_DIR = ROOT / "build" / "reference-diff"
-UPDATE = os.environ.get("FLIGHT_HUD_UPDATE_REFERENCE") == "1"
+UPDATE = os.environ.get("FLIGHT_REPLAY_UPDATE_REFERENCE") == "1"
 
 
 def read_png(path: Path) -> np.ndarray:
@@ -42,7 +42,7 @@ def reference_or_update(name: str, path: Path, actual: np.ndarray) -> np.ndarray
         save_png(actual, path)
         return None
     if not path.is_file():
-        pytest.fail(f"no reference image {path}; create it with FLIGHT_HUD_UPDATE_REFERENCE=1")
+        pytest.fail(f"no reference image {path}; create it with FLIGHT_REPLAY_UPDATE_REFERENCE=1")
     expected = read_png(path)
     assert expected.shape == actual.shape, f"{name}: size {expected.shape} != {actual.shape}"
     return expected

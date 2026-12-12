@@ -202,8 +202,8 @@ wheels = [
 ]
 
 [[package]]
-name = "flight-hud"
-version = "0.3.0"
+name = "flight-replay"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -229,7 +229,7 @@ scene = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "flight-hud", extra = ["scene"] },
+    { name = "flight-replay", extra = ["scene"] },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -253,7 +253,7 @@ provides-extras = ["scene", "cad"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "flight-hud", extras = ["scene"] },
+    { name = "flight-replay", extras = ["scene"] },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
 ]

@@ -10,13 +10,13 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.hud.catalogue import catalogue
-from flight_hud.hud.elements.base import REGISTRY, load_extension
-from flight_hud.hud.elements.tapes import _rate
-from flight_hud.hud.layout import ElementConfig, LayoutError, load_layout
-from flight_hud.hud.renderer import Hud
-from flight_hud.timeline import FlightState, load_flight
+from flight_replay.cli import app
+from flight_replay.hud.catalogue import catalogue
+from flight_replay.hud.elements.base import REGISTRY, load_extension
+from flight_replay.hud.elements.tapes import _rate
+from flight_replay.hud.layout import ElementConfig, LayoutError, load_layout
+from flight_replay.hud.renderer import Hud
+from flight_replay.timeline import FlightState, load_flight
 from tests.demo_flight import simulate
 from tests.ulogwriter import write_ulog
 
@@ -61,10 +61,10 @@ def test_every_element_and_option_is_described():
 
 
 def test_elements_command_text_and_json():
-    result = runner.invoke(app, ["elements"])
+    result = runner.invoke(app, ["hud", "elements"])
     assert result.exit_code == 0, result.output
     assert "flight_director" in result.output and 'style = "vbar"' in result.output
-    result = runner.invoke(app, ["elements", "--json"])
+    result = runner.invoke(app, ["hud", "elements", "--json"])
     items = json.loads(result.output)
     fd = next(i for i in items if i["type"] == "flight_director")
     assert fd["needs"] == ["roll", "pitch", "cmd.roll", "cmd.pitch"]
@@ -86,7 +86,7 @@ def test_example_extension_loads_and_draws(flight):
 
 
 def test_elements_command_lists_extensions():
-    result = runner.invoke(app, ["elements", "--layout", str(EXAMPLE)])
+    result = runner.invoke(app, ["hud", "elements", "--layout", str(EXAMPLE)])
     assert result.exit_code == 0, result.output
     assert "throttle_bar  (extension)" in result.output
 
@@ -98,12 +98,12 @@ def test_extension_errors(tmp_path):
         load_layout(layout)
     clash = tmp_path / "clash.py"
     clash.write_text(
-        "from flight_hud.hud.elements.base import Element, register\n"
+        "from flight_replay.hud.elements.base import Element, register\n"
         "@register\nclass Mine(Element):\n    name = 'speed_tape'\n"
     )
     with pytest.raises(ValueError, match="already used"):
         load_extension(clash)
-    assert REGISTRY["speed_tape"].__module__ == "flight_hud.hud.elements.tapes"
+    assert REGISTRY["speed_tape"].__module__ == "flight_replay.hud.elements.tapes"
 
 
 def test_clip_workers_load_the_extension(tmp_path):
@@ -115,7 +115,7 @@ def test_clip_workers_load_the_extension(tmp_path):
     log = tmp_path / "demo.ulg"
     write_ulog(log, simulate())
     out = tmp_path / "c.mp4"
-    args = ["clip", str(log), "-l", str(EXAMPLE), "--from", "15", "--to", "15.4"]
+    args = ["hud", "clip", str(log), "-l", str(EXAMPLE), "--from", "15", "--to", "15.4"]
     result = runner.invoke(
         app, [*args, "--fps", "5", "--size", "160x90", "--jobs", "2", "-o", str(out)]
     )

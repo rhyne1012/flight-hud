@@ -1,4 +1,4 @@
-"""Cut an anchor log from a PX4 ULog: a short window, only what flight-hud reads, no position.
+"""Cut an anchor log from a PX4 ULog: a short window, only what flight-replay reads, no position.
 
 Only the topics and fields listed in KEEP are copied, so nothing else can slip
 through: no latitude or longitude (of the global position only the altitude

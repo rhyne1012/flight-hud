@@ -7,8 +7,8 @@ import itertools
 import numpy as np
 import pytest
 
-from flight_hud.hud.projection import euler_to_dcm
-from flight_hud.scene.cone import (
+from flight_replay.hud.projection import euler_to_dcm
+from flight_replay.scene.cone import (
     LOOKS,
     STATES,
     ConeGeometry,
@@ -20,9 +20,9 @@ from flight_hud.scene.cone import (
     state_colors,
     with_look,
 )
-from flight_hud.scene.frames import EARTH_RADIUS_M, flight_poses
-from flight_hud.scene.scoring import ScoringRule, ScoringTimeline
-from flight_hud.source.acmi import load_acmi
+from flight_replay.scene.frames import EARTH_RADIUS_M, flight_poses
+from flight_replay.scene.scoring import ScoringRule, ScoringTimeline
+from flight_replay.source.acmi import load_acmi
 
 ALPHA = np.radians(10.0)
 
@@ -201,7 +201,7 @@ def test_round_two_looks_are_kept_with_the_first():
 
 
 def test_edge_colour_is_darker_and_turns_green():
-    from flight_hud.scene.cone import edge_color
+    from flight_replay.scene.cone import edge_color
 
     look = LOOKS["contour"]
     fill, _, _ = look_colors(look, "#0072B2", 0.0)
@@ -254,7 +254,7 @@ def test_unknown_state():
 def test_deep_colour_lifts_a_dark_blue_and_keeps_its_hue():
     w = np.array([0.2126, 0.7152, 0.0722])
     for owner in ("#0072B2", "#D55E00"):
-        from flight_hud.scene.cone import _linear
+        from flight_replay.scene.cone import _linear
 
         deep = deep_color(owner, 0.24)
         assert deep @ w >= 0.24 - 1e-3
@@ -300,7 +300,7 @@ def test_score_fraction(tmp_path):
 
 def test_unknown_look():
     pytest.importorskip("pygfx")
-    from flight_hud.scene.cone import ScoringCone
+    from flight_replay.scene.cone import ScoringCone
 
     with pytest.raises(ValueError, match="unknown cone look"):
         ScoringCone("#ffffff", "neon")
@@ -319,10 +319,10 @@ def _scene(
     palette="clear",
 ):
     pytest.importorskip("trimesh")
-    from flight_hud.scene.camera import Orbit
-    from flight_hud.scene.cone import attach_cones
-    from flight_hud.scene.model import placeholder_model
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.camera import Orbit
+    from flight_replay.scene.cone import attach_cones
+    from flight_replay.scene.model import placeholder_model
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     f = load_acmi(write_duel(tmp_path / "duel.acmi"))
     colors = ("#2050ff", "#ff2020")
@@ -402,7 +402,7 @@ def _red(img):
 def test_cone_changes_pixels_inside_its_outline_only(gpu, tmp_path):
     r, _ = _scene(tmp_path)
     plain = r.render(1.0).astype(int)
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     (cone, _) = attach_cones(r, with_look("veil", body=0.08, rings=()))
     drawn = r.render(1.0).astype(int)
@@ -419,7 +419,7 @@ def test_cone_changes_pixels_inside_its_outline_only(gpu, tmp_path):
 def test_outline_band_marks_the_silhouette_only(gpu, tmp_path):
     r, _ = _scene(tmp_path)
     plain = r.render(1.0).astype(int)
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     (cone, _) = attach_cones(r, with_look("veil", body=0.0, rings=(), band=0.6))
     drawn = r.render(1.0).astype(int)
@@ -435,7 +435,7 @@ def test_outline_band_marks_the_silhouette_only(gpu, tmp_path):
 
 
 def test_opponent_inside_stays_visible(gpu, tmp_path):
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     r, _ = _scene(tmp_path)
     t = 3.0  # A is scoring: B is in its zone and the zone is green
@@ -457,7 +457,7 @@ def test_opponent_inside_stays_visible(gpu, tmp_path):
 
 
 def test_looks_differ(gpu, tmp_path):
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     r, _ = _scene(tmp_path)
     images = {}
@@ -473,7 +473,7 @@ def test_looks_differ(gpu, tmp_path):
 
 def test_camera_inside_the_zone(gpu, tmp_path):
     """From inside, the zone covers the whole frame (no near side to draw it)."""
-    from flight_hud.scene.camera import Director, Orbit
+    from flight_replay.scene.camera import Director, Orbit
 
     r, _ = _scene(tmp_path, look=with_look("veil", body=0.08, rings=()))
     plain_r, _ = _scene(tmp_path)
@@ -492,8 +492,8 @@ def test_camera_inside_the_zone(gpu, tmp_path):
 def _cone_on(r, state, level, fraction=0.0, color="#0072B2", t=1.0):
     """A's cone with a fixed state (no updater), posed at time t, its rings
     shaded for the camera's current place."""
-    from flight_hud.scene.cone import ScoringCone
-    from flight_hud.scene.frames import NED_TO_WORLD, ned_to_world
+    from flight_replay.scene.cone import ScoringCone
+    from flight_replay.scene.frames import NED_TO_WORLD, ned_to_world
 
     cone = ScoringCone(color, "rim", state=state)
     ned, rot = r.aircraft[0].poses(np.array([t]), r.origin)
@@ -505,7 +505,7 @@ def _cone_on(r, state, level, fraction=0.0, color="#0072B2", t=1.0):
 
 
 def _linear_image(img):
-    from flight_hud.scene.frames import srgb_to_linear
+    from flight_replay.scene.frames import srgb_to_linear
 
     return srgb_to_linear(img[..., :3] / 255.0)
 
@@ -566,7 +566,7 @@ def test_fill_front_is_where_the_fraction_says(gpu, tmp_path):
 
 @pytest.mark.parametrize("state", ["deepen", "fill", "lock"])
 def test_opponent_inside_keeps_its_colour(gpu, tmp_path, state):
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     r, _ = _scene(tmp_path)
     t = 3.0  # A is scoring: B is in its zone

@@ -15,10 +15,10 @@ from pathlib import Path
 
 import numpy as np
 
-from flight_hud.hud.layout import CameraConfig
-from flight_hud.hud.projection import View
-from flight_hud.timeline import FlightData
-from flight_hud.video.encode import Encoder
+from flight_replay.hud.layout import CameraConfig
+from flight_replay.hud.projection import View
+from flight_replay.timeline import FlightData
+from flight_replay.video.encode import Encoder
 from tests.demo_flight import _quat, simulate
 from tests.ulogwriter import Topic, write_ulog
 

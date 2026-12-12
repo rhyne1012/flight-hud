@@ -13,7 +13,7 @@ lack. The full variable Noto Sans TC is about 12 MB; this keeps one weight
 Characters outside the subset are looked up in the system's fonts at run time.
 
     uv run python scripts/subset_cjk_font.py NotoSansTC[wght].ttf \
-        src/flight_hud/hud/fonts/NotoSansTC-Medium-Big5.ttf
+        src/flight_replay/hud/fonts/NotoSansTC-Medium-Big5.ttf
 
 The source is google/fonts, ofl/notosanstc (SIL Open Font License 1.1). The
 subsetter is HarfBuzz's (uharfbuzz, installed with the scene extra).

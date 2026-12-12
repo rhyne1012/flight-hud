@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.scene.tempo import Hold, Tempo, TimeMap, rate_text, smootherstep
+from flight_replay.cli import app
+from flight_replay.scene.tempo import Hold, Tempo, TimeMap, rate_text, smootherstep
 from tests.test_scene_config import write_acmi
 
 runner = CliRunner()
@@ -32,7 +32,7 @@ def test_identity_without_tempo_or_holds():
     assert tm.identity
     assert tm.flight(3.7) == 3.7 and tm.pace(3.7) == 3.7
     times = tm.frame_paces(1.0, 5.0, 30.0)
-    from flight_hud.scene.clip import frame_times
+    from flight_replay.scene.clip import frame_times
 
     assert np.array_equal(times, frame_times(1.0, 5.0, 30.0, 2.0))  # as a clip without tempo
     assert np.allclose(times, 1.0 + np.arange(60) * 2.0 / 30.0, atol=1e-9, rtol=0)
@@ -202,7 +202,7 @@ aircraft = ["101", "102"]
 
 
 def _scene(tmp_path, extra: str):
-    from flight_hud.scene.config import load_scene
+    from flight_replay.scene.config import load_scene
 
     write_acmi(tmp_path / "duel.acmi")
     (tmp_path / "s.toml").write_text(SCENE + extra)
@@ -253,7 +253,7 @@ def test_scene_file_tables_and_summary(tmp_path):
     ],
 )
 def test_scene_file_errors(tmp_path, extra, expected):
-    from flight_hud.scene.config import SceneError
+    from flight_replay.scene.config import SceneError
 
     with pytest.raises(SceneError) as e:
         _scene(tmp_path, extra)
@@ -281,7 +281,7 @@ def test_check_warns_of_a_blend_through_slow_motion(tmp_path):
 
 
 def _tracks():
-    from flight_hud.scene.camera import Subject, Tracks
+    from flight_replay.scene.camera import Subject, Tracks
 
     def poses(times):
         times = np.asarray(times, float)
@@ -292,7 +292,7 @@ def _tracks():
 
 
 def test_flight_time_views_are_the_same_whatever_the_tempo():
-    from flight_hud.scene.camera import Chase, Director, Fit, Shot
+    from flight_replay.scene.camera import Chase, Director, Fit, Shot
 
     tracks = _tracks()
     shots = [Shot(0.0, Fit()), Shot(5.0, Chase(target="101"), blend=2.0)]
@@ -306,7 +306,7 @@ def test_flight_time_views_are_the_same_whatever_the_tempo():
 
 
 def test_hold_orbit_and_push_about_the_point_looked_at():
-    from flight_hud.scene.camera import Director, Fit, Shot
+    from flight_replay.scene.camera import Director, Fit, Shot
 
     tracks = _tracks()
     tm = TimeMap(holds=[Hold(3.0, 2.0, orbit=40.0, push=0.8, release=1.0)])
@@ -332,7 +332,7 @@ def test_hold_orbit_and_push_about_the_point_looked_at():
 
 
 def test_orbit_turns_on_video_time_unless_told():
-    from flight_hud.scene.camera import Orbit
+    from flight_replay.scene.camera import Orbit
 
     tracks = _tracks()
     video = Orbit(target="101", turn_rate=30.0)
@@ -345,7 +345,7 @@ def test_orbit_turns_on_video_time_unless_told():
 
 
 def test_blend_counted_in_video_seconds():
-    from flight_hud.scene.camera import Chase, Director, Fit, Shot
+    from flight_replay.scene.camera import Chase, Director, Fit, Shot
 
     tm = TimeMap([Tempo(4.0, 8.0, 0.25, 0.0)])
     shots = [Shot(0.0, Fit()), Shot(5.0, Chase(target="101"), blend=1.0, clock="video")]
@@ -364,9 +364,9 @@ def test_blend_counted_in_video_seconds():
 def _overlay(tempo: TimeMap | None, config=None):
     """The synthetic duel's overlay (``tests.test_overlay.duel_scene``), with
     the camera and the overlay on ``tempo``."""
-    from flight_hud.scene.camera import Director, Fit, Shot, Tracks
-    from flight_hud.scene.overlay import Overlay
-    from flight_hud.scene.screen import Projector
+    from flight_replay.scene.camera import Director, Fit, Shot, Tracks
+    from flight_replay.scene.overlay import Overlay
+    from flight_replay.scene.screen import Projector
     from tests.test_overlay import duel_scene
 
     aircraft, ov = duel_scene(config)
@@ -432,7 +432,7 @@ cache = false
 
 
 def test_3d_frame_at_a_flight_time_is_the_same_whatever_the_tempo(gpu, tmp_path):
-    from flight_hud.scene.clip import render_frame
+    from flight_replay.scene.clip import render_frame
 
     plain = _scene(tmp_path, "")
     slow = _scene(
@@ -447,8 +447,8 @@ def test_3d_frame_at_a_flight_time_is_the_same_whatever_the_tempo(gpu, tmp_path)
 
 
 def test_frame_pool_gives_the_frames_of_one_process_with_tempo(gpu, tmp_path):
-    from flight_hud.scene.clip import render_frame
-    from flight_hud.scene.pool import FramePool
+    from flight_replay.scene.clip import render_frame
+    from flight_replay.scene.pool import FramePool
 
     s = _scene(tmp_path, FRAME_SCENE.replace("[overlay]", TEMPO + "\n[overlay]")
                + '[overlay.tempo]\nstyle = "bars"\n')  # fmt: skip
@@ -465,7 +465,7 @@ def test_frame_pool_gives_the_frames_of_one_process_with_tempo(gpu, tmp_path):
 
 @pytest.mark.parametrize("style", ["readout", "boxed", "bars", "desaturate", "vignette", "tape"])
 def test_every_cue_style_draws_and_fades_with_the_rate(gpu, tmp_path, style):
-    from flight_hud.scene.clip import render_frame
+    from flight_replay.scene.clip import render_frame
 
     s = _scene(tmp_path, TEMPO + FRAME_SCENE + f'[overlay.tempo]\nstyle = "{style}"\n')
     plain = _scene(tmp_path, FRAME_SCENE)
@@ -496,7 +496,7 @@ def test_cli_frame_by_video_time_inside_a_hold(gpu, tmp_path):
 
 
 def test_preview_shows_the_tempo(gpu, tmp_path):
-    from flight_hud.scene.sheet import panel_infos
+    from flight_replay.scene.sheet import panel_infos
 
     s = _scene(tmp_path, TEMPO)
     d = s.director()

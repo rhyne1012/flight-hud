@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from flight_hud.timeline import load_flight
+from flight_replay.timeline import load_flight
 from tests.conftest import true_pitch, true_roll, true_yaw
 
 

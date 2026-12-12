@@ -12,7 +12,7 @@ import math
 import numpy as np
 import pytest
 
-from flight_hud.scene.camera import (
+from flight_replay.scene.camera import (
     CAMERAS,
     NORTH,
     UP,
@@ -394,7 +394,7 @@ def _chase_to_top(blend: float, keep: bool = True) -> Director:
 def _kept_inside(d: Director, tracks: Tracks, t: float) -> float:
     """How far (m) the least kept aircraft is inside the frame less the keeping
     margin at ``t`` (negative: outside)."""
-    from flight_hud.scene.camera import KEEP_MARGIN
+    from flight_replay.scene.camera import KEEP_MARGIN
 
     i = d.active(t)
     idx, w = d.kept(i, d.blending(t), tracks)
@@ -447,7 +447,7 @@ def test_keeping_changes_nothing_when_both_shots_frame_everything():
 
 
 def test_keep_weights_ramp():
-    from flight_hud.scene.camera import KEEP_RAMP, keep_weights
+    from flight_replay.scene.camera import KEEP_RAMP, keep_weights
 
     both, only_a, only_b = keep_weights(0.0, [True, True, False], [True, False, True])
     assert (both, only_a, only_b) == (1.0, 1.0, 0.0)
@@ -458,7 +458,7 @@ def test_keep_weights_ramp():
 
 
 def test_keeping_pulls_the_eye_straight_back_just_as_far_as_needed():
-    from flight_hud.scene.camera import keep_in_view, tan_needed
+    from flight_replay.scene.camera import keep_in_view, tan_needed
 
     a = View(np.array([-30.0, 0.0, -110.0]), np.array([0.0, 0.0, -100.0]), UP, 40.0)
     points = np.array([[0.0, 0.0, -100.0], [0.0, 900.0, -100.0]])
@@ -490,7 +490,7 @@ def hovering(key, at, size=3.0):
 
 
 def test_blend_rates_shrink_with_the_blend_and_suggest_a_length():
-    from flight_hud.scene.shotcheck import blend_rates
+    from flight_replay.scene.shotcheck import blend_rates
 
     tracks = Tracks([hovering("1", (0, 0, -100)), hovering("2", (0, 200, -100))], 16 / 9)
 
@@ -511,7 +511,7 @@ def test_blend_rates_shrink_with_the_blend_and_suggest_a_length():
 
 
 def test_lost_aircraft_out_of_frame_and_too_small():
-    from flight_hud.scene.shotcheck import describe, lost_aircraft
+    from flight_replay.scene.shotcheck import describe, lost_aircraft
 
     tracks = _apart()
     d = Director([Shot(0.0, Chase(target="101")), Shot(2.0, Top(max_range=100.0))])
@@ -532,7 +532,7 @@ def test_lost_aircraft_out_of_frame_and_too_small():
 
 
 def test_fit_share_ignores_an_outlier():
-    from flight_hud.scene.camera import fit_distance
+    from flight_replay.scene.camera import fit_distance
 
     pts = np.zeros((20, 1, 3))
     pts[:, 0, 1] = np.linspace(-10, 10, 20)
@@ -544,7 +544,7 @@ def test_fit_share_ignores_an_outlier():
 
 
 def test_follow_keeps_its_distance_from_the_middle():
-    from flight_hud.scene.camera import Follow
+    from flight_replay.scene.camera import Follow
 
     subjects = [straight(k, start=(0.0, 10.0 * i), heading_deg=0.0) for i, k in enumerate("abc")]
     tracks = Tracks(subjects, 16 / 9)

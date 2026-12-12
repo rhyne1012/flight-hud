@@ -10,7 +10,7 @@ expected | actual | changed squares to build/reference-diff/scene-<shot>.png.
 After a deliberate change to the look, regenerate on the NVIDIA GPU and look
 at the result (docs/SCENE.md, "Moving to a newer graphics library"):
 
-    FLIGHT_HUD_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA \
+    FLIGHT_REPLAY_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA \
         uv run pytest tests/test_scene_reference.py
 
 ``WGPUPY_WGPU_ADAPTER_NAME`` (read by wgpu) chooses the adapter by part of its
@@ -29,15 +29,15 @@ import pytest
 pytest.importorskip("pygfx")
 pytest.importorskip("trimesh")
 
-from flight_hud.channels.derive import derive
-from flight_hud.channels.registry import CHANNELS
-from flight_hud.channels.series import Series
-from flight_hud.hud.background import PALETTES, Palette
-from flight_hud.scene.camera import Orbit
-from flight_hud.scene.frames import EARTH_RADIUS_M
-from flight_hud.scene.model import placeholder_model
-from flight_hud.source.ulog import LogInfo
-from flight_hud.timeline import FlightData
+from flight_replay.channels.derive import derive
+from flight_replay.channels.registry import CHANNELS
+from flight_replay.channels.series import Series
+from flight_replay.hud.background import PALETTES, Palette
+from flight_replay.scene.camera import Orbit
+from flight_replay.scene.frames import EARTH_RADIUS_M
+from flight_replay.scene.model import placeholder_model
+from flight_replay.source.ulog import LogInfo
+from flight_replay.timeline import FlightData
 from tests.conftest import euler_to_quat
 from tests.reference_images import REFERENCE, UPDATE, read_png, reference_or_update, write_diff
 
@@ -206,7 +206,7 @@ def render(
 ) -> np.ndarray:
     """The shot's frame, RGBA uint8. The keyword arguments only exist to check
     that the comparison notices such changes; ``options`` go to the renderer."""
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     model = placeholder_model(2.0)
     aircraft = [
@@ -304,7 +304,7 @@ def test_scene_reference_image(gpu, name):
         out = write_diff(f"scene-{name}", expected, actual, c.changed_pixels(actual.shape))
         pytest.fail(
             f"{name} on {gpu}: {c.describe()}; see {out}. "
-            "If the change is intended, regenerate with FLIGHT_HUD_UPDATE_REFERENCE=1."
+            "If the change is intended, regenerate with FLIGHT_REPLAY_UPDATE_REFERENCE=1."
         )
 
 

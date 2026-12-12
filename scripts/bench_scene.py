@@ -107,7 +107,7 @@ def synthetic_scene(folder: Path) -> Path:
     """The synthetic duel (ACMI, heavy model, scene file) in ``folder``."""
     import trimesh
 
-    from flight_hud.scene.model import merged, placeholder_model
+    from flight_replay.scene.model import merged, placeholder_model
 
     folder.mkdir(parents=True, exist_ok=True)
     acmi = folder / "duel.acmi"
@@ -146,9 +146,9 @@ class Timer:
 
 
 def stages(scene_path: Path, frames: int) -> None:
-    from flight_hud.scene.clip import FrameWriter, frame_times, render_frame_into
-    from flight_hud.scene.config import load_scene
-    from flight_hud.video.encode import Encoder
+    from flight_replay.scene.clip import FrameWriter, frame_times, render_frame_into
+    from flight_replay.scene.config import load_scene
+    from flight_replay.video.encode import Encoder
 
     t0 = time.perf_counter()
     scene = load_scene(scene_path)
@@ -208,7 +208,7 @@ def clips(scene_path: Path, jobs: list[int]) -> None:
         for j in jobs:
             t0 = time.perf_counter()
             subprocess.run(
-                [sys.executable, "-m", "flight_hud", "scene", "clip", "--scene", str(scene_path),
+                [sys.executable, "-m", "flight_replay", "scene", "clip", "--scene", str(scene_path),
                  "-o", str(Path(tmp) / f"clip{j}.mp4"), "--jobs", str(j)],
                 check=True, capture_output=True,
             )  # fmt: skip
@@ -222,7 +222,7 @@ def main() -> None:
     ap.add_argument("--frames", type=int, default=150, help="frames timed in one process")
     ap.add_argument("--jobs", default="", help="also time whole clips, e.g. 1,2,4")
     a = ap.parse_args()
-    scene = a.scene or synthetic_scene(Path(tempfile.gettempdir()) / "flight-hud-bench-scene")
+    scene = a.scene or synthetic_scene(Path(tempfile.gettempdir()) / "flight-replay-bench-scene")
     print(f"scene {scene}; load average {os.getloadavg()[0]:.1f}, {os.cpu_count()} CPUs")
     stages(scene, a.frames)
     if a.jobs:

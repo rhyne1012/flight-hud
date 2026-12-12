@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.scene.camera import Chase, Fit, Orbit, Top
-from flight_hud.scene.config import (
+from flight_replay.cli import app
+from flight_replay.scene.camera import Chase, Fit, Orbit, Top
+from flight_replay.scene.config import (
     COMMAND_LINE_MODEL,
     Overrides,
     SceneError,
@@ -122,7 +122,7 @@ blend = 2.0
 @pytest.fixture
 def scene_dir(tmp_path) -> Path:
     pytest.importorskip("trimesh")
-    from flight_hud.scene.model import placeholder_model
+    from flight_replay.scene.model import placeholder_model
 
     write_acmi(tmp_path / "duel.acmi")
     (tmp_path / "models").mkdir()
@@ -409,8 +409,8 @@ def test_documented_example_is_valid():
 
 
 def test_every_scene_file_key_has_help():
-    from flight_hud.hud.catalogue import describe_options
-    from flight_hud.scene import config as c
+    from flight_replay.hud.catalogue import describe_options
+    from flight_replay.scene import config as c
 
     for cls in (c.SceneConfig, c.OutputConfig, c.EnvironmentConfig, c.ModelConfig,
                 c.AircraftDefaults, c.AircraftEntry, c.ShotConfig, c.ConeConfig):  # fmt: skip

@@ -6,7 +6,7 @@ every adapter; the 3D frame under it differs a little between GPUs, so the
 comparison is the scene references' (``compare``: colours averaged over
 squares). References are made on an NVIDIA GPU and must pass on llvmpipe:
 
-    FLIGHT_HUD_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA \\
+    FLIGHT_REPLAY_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA \\
         uv run pytest tests/test_overlay_reference.py
 """
 
@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("pygfx")
 pytest.importorskip("trimesh")
 
-from flight_hud.scene.overlay.config import OverlayConfig
+from flight_replay.scene.overlay.config import OverlayConfig
 from tests.reference_images import REFERENCE, reference_or_update, write_diff
 from tests.test_overlay import duel_scene
 from tests.test_scene_reference import compare
@@ -59,9 +59,9 @@ SHOTS = {
 
 
 def scene(options: dict):
-    from flight_hud.scene.camera import Director, Fit
-    from flight_hud.scene.overlay import Overlay
-    from flight_hud.scene.renderer import SceneRenderer
+    from flight_replay.scene.camera import Director, Fit
+    from flight_replay.scene.overlay import Overlay
+    from flight_replay.scene.renderer import SceneRenderer
 
     config = OverlayConfig.model_validate(options)
     aircraft, ov = duel_scene(config, SIZE)
@@ -77,7 +77,7 @@ def scene(options: dict):
 
 @pytest.mark.parametrize("name", list(SHOTS))
 def test_overlay_reference_image(gpu, name):
-    from flight_hud.scene.clip import render_frame
+    from flight_replay.scene.clip import render_frame
 
     t, options = SHOTS[name]
     renderer, overlay = scene(options)
@@ -90,7 +90,7 @@ def test_overlay_reference_image(gpu, name):
         out = write_diff(f"overlay-{name}", expected, actual, c.changed_pixels(actual.shape))
         pytest.fail(
             f"{name} on {gpu}: {c.describe()}; see {out}. "
-            "If the change is intended, regenerate with FLIGHT_HUD_UPDATE_REFERENCE=1."
+            "If the change is intended, regenerate with FLIGHT_REPLAY_UPDATE_REFERENCE=1."
         )
 
 
@@ -98,7 +98,7 @@ def test_frame_equals_the_clip_frame(gpu):
     """``scene frame --at T`` draws what the clip draws at T: the same
     function on a fresh renderer and overlay gives the same pixels as the
     clip's frame made after all those before it."""
-    from flight_hud.scene.clip import frame_times, render_frame
+    from flight_replay.scene.clip import frame_times, render_frame
 
     options = {"title": TITLE, "scoring": SCORING}
     renderer, overlay = scene(options)
@@ -114,9 +114,9 @@ def test_no_costly_objects_made_per_frame(gpu, monkeypatch):
     """A clip's frames reuse what is costly to make: the trail layer (a
     frame's worth of pixels), the coverage pass, the readback buffers. Only
     the first frame makes them."""
-    from flight_hud.hud import draw
-    from flight_hud.scene import readback, screen
-    from flight_hud.scene.clip import frame_times, render_frame_into
+    from flight_replay.hud import draw
+    from flight_replay.scene import readback, screen
+    from flight_replay.scene.clip import frame_times, render_frame_into
 
     made = {"layer": 0, "coverage": 0, "target": 0}
 

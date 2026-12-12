@@ -8,15 +8,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flight_hud.channels.derive import derive
-from flight_hud.channels.mapping import Resolution
-from flight_hud.channels.registry import CHANNELS
-from flight_hud.channels.series import Series
-from flight_hud.scene.frames import EARTH_RADIUS_M, flight_poses, quat_to_dcm_many
-from flight_hud.scene.poses import qexp, qlog, qmul, same_hemisphere, sample_pose
-from flight_hud.source.acmi import parse_acmi
-from flight_hud.source.ulog import LogInfo
-from flight_hud.timeline import FlightData
+from flight_replay.channels.derive import derive
+from flight_replay.channels.mapping import Resolution
+from flight_replay.channels.registry import CHANNELS
+from flight_replay.channels.series import Series
+from flight_replay.scene.frames import EARTH_RADIUS_M, flight_poses, quat_to_dcm_many
+from flight_replay.scene.poses import qexp, qlog, qmul, same_hemisphere, sample_pose
+from flight_replay.source.acmi import parse_acmi
+from flight_replay.source.ulog import LogInfo
+from flight_replay.timeline import FlightData
 from tests.conftest import euler_to_quat
 
 G = 9.80665

@@ -178,7 +178,7 @@ def scene_cache(_scene_data, monkeypatch):
     """The scene's textures are cached on disk. Keep the tests out of the
     user's cache, in one folder for the whole run: making the textures of a
     palette takes seconds."""
-    monkeypatch.setenv("FLIGHT_HUD_DATA", str(_scene_data))
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(_scene_data))
     return _scene_data
 
 

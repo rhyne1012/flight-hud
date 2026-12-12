@@ -10,11 +10,11 @@ import pytest
 pytest.importorskip("pygfx")
 pytest.importorskip("trimesh")
 
-from flight_hud.hud.background import PALETTES
-from flight_hud.scene.camera import Orbit
-from flight_hud.scene.frames import ned_to_world, srgb_to_linear
-from flight_hud.scene.model import placeholder_model
-from flight_hud.scene.shadow import (
+from flight_replay.hud.background import PALETTES
+from flight_replay.scene.camera import Orbit
+from flight_replay.scene.frames import ned_to_world, srgb_to_linear
+from flight_replay.scene.model import placeholder_model
+from flight_replay.scene.shadow import (
     FADE_ELEVATION,
     SQUASH,
     GroundShadows,
@@ -105,7 +105,7 @@ def test_shadow_hides_for_missing_or_underground_positions():
 
 
 def _renderer(flights, cam, palette=NO_HAZE, **options):
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     model = placeholder_model(2.0)
     aircraft = [Aircraft(f, model, color="#ff2020", scale=scale, trail_s=0) for f, scale in flights]
@@ -175,12 +175,12 @@ def _leg(heading_deg: float, alt: float, start_ne: tuple[float, float]):
     """A level leg at 20 m/s starting ``start_ne`` metres from the origin."""
     from pathlib import Path
 
-    from flight_hud.channels.derive import derive
-    from flight_hud.channels.registry import CHANNELS
-    from flight_hud.channels.series import Series
-    from flight_hud.scene.frames import EARTH_RADIUS_M
-    from flight_hud.source.ulog import LogInfo
-    from flight_hud.timeline import FlightData
+    from flight_replay.channels.derive import derive
+    from flight_replay.channels.registry import CHANNELS
+    from flight_replay.channels.series import Series
+    from flight_replay.scene.frames import EARTH_RADIUS_M
+    from flight_replay.source.ulog import LogInfo
+    from flight_replay.timeline import FlightData
 
     t = np.arange(0.0, 10.0, 0.02)
     h = np.radians(heading_deg)

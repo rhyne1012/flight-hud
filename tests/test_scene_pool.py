@@ -30,7 +30,7 @@ def _shm() -> set[str]:
 
 @needs_ffmpeg
 def test_a_failed_clip_keeps_the_file_it_would_replace(tmp_path, monkeypatch):
-    from flight_hud.scene import clip, pool
+    from flight_replay.scene import clip, pool
 
     s = _scene(tmp_path, FRAME_SCENE)
     out = tmp_path / "out.mp4"
@@ -49,7 +49,7 @@ def test_a_failed_clip_keeps_the_file_it_would_replace(tmp_path, monkeypatch):
 
 @needs_ffmpeg
 def test_a_clip_replaces_its_file_only_when_done(tmp_path):
-    from flight_hud.video.encode import Encoder
+    from flight_replay.video.encode import Encoder
 
     out = tmp_path / "x.mp4"
     out.write_bytes(b"old")
@@ -62,7 +62,7 @@ def test_a_clip_replaces_its_file_only_when_done(tmp_path):
 
 @needs_ffmpeg
 def test_a_clip_refuses_to_write_over_its_input(tmp_path):
-    from flight_hud.scene.clip import render_scene_clip
+    from flight_replay.scene.clip import render_scene_clip
 
     s = _scene(tmp_path, FRAME_SCENE)
     before = (tmp_path / "duel.acmi").read_bytes()
@@ -78,8 +78,8 @@ def test_a_clip_refuses_to_write_over_its_input(tmp_path):
 def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
     """Shared memory and workers are given back when construction fails,
     before and after the workers start."""
-    from flight_hud.scene.overlay import Overlay
-    from flight_hud.scene.pool import FramePool
+    from flight_replay.scene.overlay import Overlay
+    from flight_replay.scene.pool import FramePool
 
     s = _scene(tmp_path, FRAME_SCENE)
     before = _shm()
@@ -105,7 +105,7 @@ def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
 
 
 def test_pool_closes_twice_without_harm(tmp_path):
-    from flight_hud.scene.pool import FramePool
+    from flight_replay.scene.pool import FramePool
 
     s = _scene(tmp_path, "")
     pool = FramePool(s, 1, overlay=False)
@@ -120,9 +120,9 @@ from pathlib import Path
 
 import numpy as np
 
-from flight_hud.scene.config import load_scene
-from flight_hud.scene.overlay import Overlay
-from flight_hud.scene.pool import FramePool
+from flight_replay.scene.config import load_scene
+from flight_replay.scene.overlay import Overlay
+from flight_replay.scene.pool import FramePool
 
 
 def main():
@@ -186,7 +186,7 @@ camera = "top"
 
 @pytest.mark.parametrize("tempo", ["", "[[tempo]]\nfrom = 1.5\nto = 1.8\nrate = 0.5\nease = 0.3\n"])
 def test_a_clip_frame_at_a_cut_is_the_standalone_frame_at_the_cut(tmp_path, tempo):
-    from flight_hud.scene.config import load_scene
+    from flight_replay.scene.config import load_scene
     from tests.test_scene_config import write_acmi
 
     write_acmi(tmp_path / "duel.acmi")
@@ -202,7 +202,7 @@ def test_a_clip_frame_at_a_cut_is_the_standalone_frame_at_the_cut(tmp_path, temp
 
 
 def test_clip_frame_times_land_on_decimal_times():
-    from flight_hud.scene.clip import frame_times
+    from flight_replay.scene.clip import frame_times
 
     ts = frame_times(0.1, 2.0, 30, 1.0)
     assert ts[21] == 0.8 and ts[3] == 0.2
@@ -215,7 +215,7 @@ def test_clip_frame_times_land_on_decimal_times():
 def test_plan_cache_key_tells_apart_inputs_that_plan_differently():
     """Still aircraft and aircraft creeping at 1e-5 px/s plan differently (the
     planner keeps labels behind any motion), so they must not share a key."""
-    from flight_hud.scene.overlay.placement import plan
+    from flight_replay.scene.overlay.placement import plan
     from tests.test_overlay import duel_scene
 
     _, ov = duel_scene()

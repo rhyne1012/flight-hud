@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from flight_hud.scene.frames import quat_to_dcm_many
-from flight_hud.scene.overlay.config import OverlayConfig
-from flight_hud.scene.overlay.measure import (
+from flight_replay.scene.frames import quat_to_dcm_many
+from flight_replay.scene.overlay.config import OverlayConfig
+from flight_replay.scene.overlay.measure import (
     FT_M,
     KT_MS,
     Craft,

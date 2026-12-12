@@ -13,13 +13,13 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.hud.projection import Camera, View, earth_direction
-from flight_hud.timeline import load_flight
-from flight_hud.video.calibrate import CameraFile, calibrate, load_camera, save_camera
-from flight_hud.video.probe import Footage, probe
-from flight_hud.video.render import plan_output
-from flight_hud.video.sync import (
+from flight_replay.cli import app
+from flight_replay.hud.projection import Camera, View, earth_direction
+from flight_replay.timeline import load_flight
+from flight_replay.video.calibrate import CameraFile, calibrate, load_camera, save_camera
+from flight_replay.video.probe import Footage, probe
+from flight_replay.video.render import plan_output
+from flight_replay.video.sync import (
     MARGIN,
     Expected,
     Sync,
@@ -42,7 +42,7 @@ runner = CliRunner()
 def setup(tmp_path_factory):
     d = tmp_path_factory.mktemp("footage")
     mp = pytest.MonkeyPatch()
-    mp.setenv("FLIGHT_HUD_DATA", str(d / "data"))
+    mp.setenv("FLIGHT_REPLAY_DATA", str(d / "data"))
     log = ff.write_log(d / "manoeuvre.ulg")
     flight = load_flight(log)
     video = ff.write_footage(d / "onboard.mp4", flight)
@@ -125,7 +125,7 @@ def test_camera_and_sync_files(tmp_path, calibration):
 def test_sync_command(setup):
     d, log, _, video = setup
     out = d / "sync.toml"
-    r = runner.invoke(app, ["sync", str(log), str(video), "-o", str(out), "--jobs", "1"])
+    r = runner.invoke(app, ["hud", "sync", str(log), str(video), "-o", str(out), "--jobs", "1"])
     assert r.exit_code == 0, r.output
     assert abs(load_sync(out).offset - ff.OFFSET) < FRAME
     assert "correlation" in r.output
@@ -143,7 +143,9 @@ def test_sync_with_the_camera_file_reuses_the_calibration_scan(setup, calibratio
     d, log, video, cam, _ = _files(setup, calibration)
     scans = d / "data" / "cache" / "horizon"
     before = sorted(scans.iterdir())
-    r = runner.invoke(app, ["sync", str(log), str(video), "-c", str(cam), "-o", str(d / "s.toml")])
+    r = runner.invoke(
+        app, ["hud", "sync", str(log), str(video), "-c", str(cam), "-o", str(d / "s.toml")]
+    )
     assert r.exit_code == 0, r.output
     assert sorted(scans.iterdir()) == before  # no new scan
     assert load_sync(d / "s.toml").offset == pytest.approx(calibration.sync.offset, abs=1e-4)
@@ -155,7 +157,7 @@ def test_check_command(setup, calibration):
         out = d / name
         r = runner.invoke(
             app,
-            ["check", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+            ["hud", "check", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
              "-o", str(out), "--cell-width", "320", *extra],
         )  # fmt: skip
         assert r.exit_code == 0, r.output
@@ -168,7 +170,7 @@ def test_render_command(setup, calibration):
     t0 = ff.OFFSET + 2.0
     r = runner.invoke(
         app,
-        ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+        ["hud", "render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
          "--from", str(t0), "--to", str(t0 + 2.0), "-o", str(out), "--jobs", "2",
          "--preset", "veryfast"],
     )  # fmt: skip
@@ -179,7 +181,9 @@ def test_render_command(setup, calibration):
     # The wrong files for this sync file are refused.
     other = d / "other.mp4"
     shutil.copy(video, other)
-    r = runner.invoke(app, ["render", str(log), str(other), "--sync", str(sync), "-o", str(out)])
+    r = runner.invoke(
+        app, ["hud", "render", str(log), str(other), "--sync", str(sync), "-o", str(out)]
+    )
     assert r.exit_code == 2 and "was made for" in r.output
 
 
@@ -195,7 +199,7 @@ def test_render_keeps_the_sound(tmp_path, setup):
     out = tmp_path / "out.mp4"
     r = runner.invoke(
         app,
-        ["render", str(log), str(clip), "--offset", "10", "--from", "10.5", "--to", "12",
+        ["hud", "render", str(log), str(clip), "--offset", "10", "--from", "10.5", "--to", "12",
          "-o", str(out), "--jobs", "1", "--size-mb", "0.5"],
     )  # fmt: skip
     assert r.exit_code == 0, r.output
@@ -208,7 +212,7 @@ def test_unknown_preset_is_refused(setup, calibration):
     d, log, video, cam, sync = _files(setup, calibration)
     r = runner.invoke(
         app,
-        ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+        ["hud", "render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
          "-o", str(d / "x.mp4"), "--preset", "quick"],
     )  # fmt: skip
     assert r.exit_code != 0 and "veryfast" in r.output
@@ -218,7 +222,7 @@ def test_preset_is_refused_with_nvenc(setup, calibration):
     d, log, video, cam, sync = _files(setup, calibration)
     r = runner.invoke(
         app,
-        ["render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
+        ["hud", "render", str(log), str(video), "--camera", str(cam), "--sync", str(sync),
          "-o", str(d / "x.mp4"), "--encoder", "nvenc", "--preset", "veryfast"],
     )  # fmt: skip
     assert r.exit_code == 2 and "x264 speed" in r.output

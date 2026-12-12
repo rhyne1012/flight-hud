@@ -14,9 +14,9 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from flight_hud.video.decode import footage_frames, frames_between, read_frames
-from flight_hud.video.encode import Encoder
-from flight_hud.video.probe import Footage, probe
+from flight_replay.video.decode import footage_frames, frames_between, read_frames
+from flight_replay.video.encode import Encoder
+from flight_replay.video.probe import Footage, probe
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 FPS = 10.0
