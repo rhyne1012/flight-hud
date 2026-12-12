@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import queue
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,12 +46,67 @@ def render_frame_into(
     frame: np.ndarray | None = None,
 ) -> np.ndarray:  # fmt: skip
     """``render_frame`` written into ``out`` (H, W, 4) uint8 (``frame``: the
-    3D frame at ``t`` when already rendered)."""
-    out[...] = renderer.render(t) if frame is None else frame
+    3D frame at ``t`` when already rendered). The overlay works out what it
+    draws while the GPU renders."""
+    if frame is not None:
+        out[...] = frame
+        if overlay is not None:
+            coverage = renderer.coverage() if overlay.needs_coverage else None
+            overlay.draw(out, t, coverage)
+        return out
+    needs_coverage = overlay is not None and overlay.needs_coverage
+    renderer.submit(t, coverage=needs_coverage)
+    prepared = overlay.prepare(t) if overlay is not None else None
+    renderer.collect(out)
     if overlay is not None:
-        coverage = renderer.coverage() if overlay.needs_coverage else None
-        overlay.draw(out, t, coverage)
+        overlay.paint(out, prepared, renderer.coverage() if needs_coverage else None)
     return out
+
+
+class FrameWriter:
+    """Hands frames to an ``Encoder`` from a thread of its own, so that piping
+    one frame (a few milliseconds, the GIL let go) overlaps making the next.
+    ``buffer()`` gives a free frame buffer (H, W, 4) to draw into, ``put``
+    queues it; ``close`` waits for the last write. A few buffers are made
+    once and used again."""
+
+    def __init__(self, encoder: Encoder, shape: tuple[int, ...], buffers: int = 3) -> None:
+        self.encoder = encoder
+        self._free: queue.Queue = queue.Queue()
+        for _ in range(buffers):
+            self._free.put(np.zeros(shape, np.uint8))
+        self._full: queue.Queue = queue.Queue()
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            frame = self._full.get()
+            if frame is None:
+                return
+            if self._error is None:
+                try:
+                    self.encoder.write(frame)
+                except BaseException as e:  # raised in the caller's thread
+                    self._error = e
+            self._free.put(frame)
+
+    def _check(self) -> None:
+        if self._error is not None:
+            raise self._error
+
+    def buffer(self) -> np.ndarray:
+        self._check()
+        return self._free.get()
+
+    def put(self, frame: np.ndarray) -> None:
+        self._full.put(frame)
+
+    def close(self) -> None:
+        self._full.put(None)
+        self._thread.join()
+        self._check()
 
 
 def frame_times(start: float, end: float, fps: float, speed: float) -> np.ndarray:
@@ -82,10 +139,14 @@ def render_clip(
     if overlay is not None:
         overlay.plan()
     with Encoder(out, w, h, fps, crf=crf, rgba=True, encoder=encoder) as enc:
-        for i, t in enumerate(times):
-            enc.write(render_frame(renderer, float(t), overlay))
-            if progress is not None and (i + 1) % 100 == 0:
-                progress(i + 1, n)
+        writer = FrameWriter(enc, (h, w, 4))
+        try:
+            for i, t in enumerate(times):
+                writer.put(render_frame_into(renderer, float(t), overlay, writer.buffer()))
+                if progress is not None and (i + 1) % 100 == 0:
+                    progress(i + 1, n)
+        finally:
+            writer.close()
     return ClipStats(n, n / fps, end - start, time.perf_counter() - t0)
 
 
