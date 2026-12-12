@@ -180,23 +180,64 @@ def scene_data(fleet_file, **over):
 
 
 def test_fleet_renders_with_few_draw_calls(gpu, tmp_path, fleet_file):
-    s = load_fleet_scene(tmp_path / "s.toml", scene_data(fleet_file))
-    r = s.renderer(supersample=1.0)
+    from flight_hud.scene.fleet.renderer import ALPHA_STEP, COLOR_STEPS, is_drawn
+
+    show = {"below_ground": "show", "after_end": "hold"}
+    one = load_fleet_scene(tmp_path / "s.toml", scene_data(
+        fleet_file, fleet={"color": {"by": "fixed"}, "show": show}))  # fmt: skip
+    r = one.renderer(supersample=1.0).renderers[0]
     frame = r.render(2.0)
     assert frame.shape == (180, 320, 4)
-    assert 1 <= r.draw_calls <= 12  # bins, never more than the aircraft
     assert frame[..., :3].std() > 5  # not blank
+    assert is_drawn(r.last_opacity).sum() == 12
+    assert r.draw_calls == 1  # twelve aircraft of one look: one batch
+    meshes = [m for pool in r._pool.values() for m in pool]
+    r.render(2.5)
+    assert [m for pool in r._pool.values() for m in pool] == meshes  # reused, not rebuilt
+    groups = load_fleet_scene(tmp_path / "s.toml", scene_data(
+        fleet_file, fleet={"color": {"by": "group"}, "show": show}))  # fmt: skip
+    g = groups.renderer(supersample=1.0).renderers[0]
+    g.render(2.0)
+    assert g.draw_calls == 2  # one per group
+    s = load_fleet_scene(tmp_path / "s.toml", scene_data(fleet_file))
+    c = s.renderer(supersample=1.0).renderers[0]
+    c.render(2.0)
+    op = c.last_opacity
+    rgb = np.clip(np.round(c.style.colors(2.0) * (COLOR_STEPS - 1)), 0, COLOR_STEPS - 1)
+    bins = {(*rgb[i], round(op[i] / ALPHA_STEP)) for i in np.flatnonzero(is_drawn(op))}
+    assert c.draw_calls == len(bins) < 12  # one per colour and opacity bin
 
 
 def test_fleet_ribbons_and_panels_render(gpu, tmp_path, fleet_file):
-    data = scene_data(
-        fleet_file,
-        fleet={"trail": {"style": "ribbon", "color": "history"}, "shadows": False},
-        panel=[{"caption": "one"}, {"caption": "two", "fleet": {"show": {"groups": ["B"]}}}],
-    )
-    s = load_fleet_scene(tmp_path / "s.toml", data)
-    frame = s.renderer(supersample=1.0).render(3.0)
-    assert frame.shape == (180, 320, 4)
+    def frame(trail, groups_b=("B",)):
+        data = scene_data(
+            fleet_file,
+            fleet={"trail": trail, "shadows": False},
+            annotations={"show": False},
+            panel=[{"caption": "one"},
+                   {"caption": "two", "fleet": {"show": {"groups": list(groups_b)}}}],
+        )  # fmt: skip
+        s = load_fleet_scene(tmp_path / "s.toml", data)
+        comp = s.renderer(supersample=1.0)
+        return comp.render(3.0)[..., :3].astype(int), comp.rects
+
+    ribbon, rects = frame({"style": "ribbon", "color": "history", "length": 2.0})
+    bare, _ = frame({"length": 0.0})
+    assert ribbon.shape == (180, 320, 3)
+    for x0, y0, x1, y1 in rects:
+        part = ribbon[y0:y1, x0:x1]
+        assert part.std() > 5  # each panel shows something
+        changed = np.abs(part - bare[y0:y1, x0:x1]).max(axis=-1) > 30
+        assert changed.mean() > 0.002  # the ribbons are drawn in each panel
+    (a0, _, a1, _), (b0, _, b1, _) = rects
+    w = min(a1 - a0, b1 - b0)
+
+    def apart(img):  # share of pixels that differ between the two panels
+        return (np.abs(img[:, a0 : a0 + w] - img[:, b0 : b0 + w]).max(axis=-1) > 30).mean()
+
+    both, _ = frame({"style": "ribbon", "color": "history", "length": 2.0}, ("A", "B"))
+    assert apart(both) < 0.04  # the same flights: the panels agree (a pixel of width aside)
+    assert apart(ribbon) > 0.08  # panel two draws group B only
 
 
 def test_fleet_reference_image(gpu, tmp_path, fleet_file):
