@@ -137,7 +137,7 @@ def test_old_command_name(monkeypatch, capsys):
         cli.main_old_name()
     assert stop.value.code == 0
     out = capsys.readouterr()
-    assert "flight-replay 0.4.0" in out.out
+    assert "flight-replay 0.4.1" in out.out
     assert out.err.count("\n") == 1 and "`flight-hud` is now `flight-replay`" in out.err
 
     monkeypatch.setattr(cli, "_prog", "flight-replay")

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+No change to the program. The README's moving pictures are animated WebP
+(full colour, 1280 px, 24 frames a second) instead of GIF, the duel picture
+rises to the view from above in one camera move, and the HUD animation is
+shown in the page, drawn from the sample log in the repository. Released so
+that the project page on PyPI shows them.
+
 ## 0.4.0
 
 The first release as **flight-replay**, and the first on PyPI. The project
