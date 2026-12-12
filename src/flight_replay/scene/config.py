@@ -605,9 +605,10 @@ def _explain_error(e: dict, allowed: list[str] | None) -> str:
     return f"{path}: {msg}" if path else msg
 
 
-def _model_at(loc) -> type[BaseModel] | None:
-    """The model class whose keys are allowed at ``loc`` in a scene file."""
-    cls: Any = SceneConfig
+def _model_at(loc, root: type[BaseModel] | None = None) -> type[BaseModel] | None:
+    """The model class whose keys are allowed at ``loc`` in a scene file
+    (``root``: the whole file's model, default a duel scene's)."""
+    cls: Any = root or SceneConfig
     for part in loc:
         if isinstance(part, int):
             continue
@@ -637,13 +638,13 @@ def _inner(annotation):
     return annotation
 
 
-def _explain(where: str, err: ValidationError) -> str:
+def _explain(where: str, err: ValidationError, root: type[BaseModel] | None = None) -> str:
     lines = [f"{where}: invalid scene"]
     for e in err.errors():
         if e["type"] == "value_error" and "\n" in e["msg"]:
             lines += [f"  {m}" for m in e["msg"].removeprefix("Value error, ").splitlines()]
             continue
-        parent = _model_at(e["loc"][:-1]) if e["type"] == "extra_forbidden" else None
+        parent = _model_at(e["loc"][:-1], root) if e["type"] == "extra_forbidden" else None
         lines.append("  " + _explain_error(e, _keys(parent) if parent else None))
     return "\n".join(lines)
 

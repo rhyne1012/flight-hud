@@ -467,16 +467,26 @@ def panel_data(data: dict[str, Any], i: int) -> dict[str, Any]:
     return d
 
 
+# Tables of a duel scene that a fleet scene does not take.
+DUEL_ONLY = ("tempo", "hold")
+
+
 def parse_fleet(data: dict[str, Any], where: str = "scene") -> FleetSceneConfig:
+    duel = [k for k in DUEL_ONLY if k in data]
+    if duel:
+        raise SceneError(
+            f"{where}: {', '.join(f'[[{k}]]' for k in duel)}: slow motion and holds are for "
+            "duel scenes; a fleet scene plays at one speed ([output] speed)"
+        )
     try:
         cfg = FleetSceneConfig.model_validate(data)
     except ValidationError as e:
-        raise SceneError(_explain(where, e)) from None
+        raise SceneError(_explain(where, e, FleetSceneConfig)) from None
     for i in range(len(cfg.panel)):
         try:
             FleetSceneConfig.model_validate(panel_data(data, i))
         except ValidationError as e:
-            raise SceneError(_explain(f"{where}, panel[{i}]", e)) from None
+            raise SceneError(_explain(f"{where}, panel[{i}]", e, FleetSceneConfig)) from None
     return cfg
 
 
@@ -566,8 +576,21 @@ class FleetScene:
     def frames(self) -> int:
         return max(1, round((self.end - self.start) / self.speed * self.fps))
 
+    @property
+    def tempo(self):
+        """The clip's time map: a fleet scene plays at one speed (no [[tempo]]
+        or [[hold]]), so video time is flight time over the speed."""
+        from flight_replay.scene.tempo import TimeMap
+
+        return TimeMap(speed=self.speed)
+
+    @property
+    def video_s(self) -> float:
+        """Length of the clip's video, seconds."""
+        return self.tempo.video_length(self.start, self.end)
+
     def frame_times(self) -> np.ndarray:
-        """Scene times of the clip's frames (a fleet scene has no tempo yet)."""
+        """Scene times of the clip's frames (one speed: no slow motion or holds)."""
         from flight_replay.scene.clip import frame_times
 
         return frame_times(self.start, self.end, self.fps, self.speed)
