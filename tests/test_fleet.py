@@ -510,3 +510,29 @@ def test_legend_end_labels_are_drawn(gpu, tmp_path, fleet_file):
     diff = np.argwhere((plain != named).any(axis=2))
     assert len(diff) > 50
     assert diff[:, 0].min() > plain.shape[0] // 2  # only in the legend, at the bottom
+
+
+def test_matching_panels_share_a_scale_beside_an_unrelated_panel(tmp_path):
+    """A third panel with its own range does not stop the two panels that
+    colour one channel automatically from sharing their range."""
+    a = np.array([[0.0, 0.5, 1.0], [0.0, 0.2, 9.0]])
+    f1 = tiny_fleet(tmp_path / "f1.npz", score=a)
+    f2 = tiny_fleet(tmp_path / "f2.npz", score=a * 100)
+    color = {"by": "channel", "channel": "score"}
+
+    def scene(*extra):
+        panels = [{"tracks": {"file": str(f1)}}, {"tracks": {"file": str(f2)}}, *extra]
+        return load_fleet_scene(tmp_path / "s.toml", {
+            "tracks": {"file": str(f1)}, "fleet": {"color": color}, "panel": panels})  # fmt: skip
+
+    two = scene()
+    shared = {(p.style.low, p.style.high) for p in two.panels}
+    assert len(shared) == 1
+    three = scene({"fleet": {"color": {"range": [0, 1]}}},
+                  {"fleet": {"color": {"channel": "score", "over": "peak"}}})  # fmt: skip
+    p0, p1, p2, p3 = three.panels
+    assert (p0.style.low, p0.style.high) == (p1.style.low, p1.style.high) == shared.pop()
+    assert (p2.style.low, p2.style.high) == (0, 1)
+    assert (p3.style.low, p3.style.high) != (p0.style.low, p0.style.high)  # peak: its own group
+    lg = three.legends()
+    assert len(lg) == 4 and (lg[0].low, lg[0].high) == (lg[1].low, lg[1].high)

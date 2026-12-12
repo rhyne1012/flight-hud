@@ -773,7 +773,8 @@ own flights at the panel's own shape, and finds a counter's channel or
 and clock serve the frame; counters and labels are per panel.
 Panels that colour the same channel (or field) the same way through an
 automatic range share one range, taken from all of them, so a colour means
-one value in every panel. One legend serves the frame when the panels'
+one value in every one of those panels; panels with their own `range` or
+another colouring keep theirs and do not stop the others sharing. One legend serves the frame when the panels'
 legends say the same (scale and ends, or group colours); otherwise each
 panel gets its own legend, in the same corner of that panel. Give the
 panels one `range` to compare different channels on one scale.
