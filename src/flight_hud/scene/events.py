@@ -11,7 +11,8 @@ Per aircraft: data span, height above the scene's ground and altitude,
 speed, peak load factor, the turns (left, right, straight) and their
 reversals. For the duel's two aircraft: range (closest approach, crossings
 of the zone's limits), scoring intervals, time on target and the winner,
-merges, and who is behind whom. For more than two aircraft
+merges, and who is behind whom; a pair that is never in the air together
+has none of these, only ``together = false``. For more than two aircraft
 the duel is the chosen pair (``[scoring] pair``, ``--pair`` or the first
 two) and the closest approach of every pair is listed too. The extent of the fight is
 the bounding box of all positions, metres from the scene's origin.
@@ -109,15 +110,24 @@ def _extreme(t: np.ndarray, v: np.ndarray, fn) -> dict | None:
 
 
 def _hann_mean(values: np.ndarray, n: int) -> np.ndarray:
-    """Hann-weighted moving mean with ``n`` samples each side, NaN ignored."""
+    """Hann-weighted moving mean with ``n`` samples each side, NaN ignored
+    (and kept: no value is made where there was none); as long as
+    ``values``, however short."""
     if n <= 0:
         return values.copy()
     w = 0.5 + 0.5 * np.cos(np.pi * np.arange(-n, n + 1) / (n + 1))
     ok = np.isfinite(values)
-    num = np.convolve(np.where(ok, values, 0.0), w, mode="same")
-    den = np.convolve(ok.astype(float), w, mode="same")
+    num = np.convolve(np.where(ok, values, 0.0), w, mode="full")[n : n + len(values)]
+    den = np.convolve(ok.astype(float), w, mode="full")[n : n + len(values)]
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(den > 0, num / den, np.nan)
+        return np.where(ok & (den > 0), num / den, np.nan)
+
+
+def _true_runs(flags: np.ndarray) -> list[tuple[int, int]]:
+    """Index ranges [a, b) where ``flags`` holds."""
+    edges = np.diff(np.concatenate([[0], np.asarray(flags, bool).astype(int), [0]]))
+    return list(zip(np.nonzero(edges == 1)[0].tolist(), np.nonzero(edges == -1)[0].tolist(),
+                    strict=True))  # fmt: skip
 
 
 def _join_short(states: np.ndarray, t: np.ndarray, min_s: float) -> np.ndarray:
@@ -142,11 +152,15 @@ def _join_short(states: np.ndarray, t: np.ndarray, min_s: float) -> np.ndarray:
 def turns(t: np.ndarray, vel: np.ndarray) -> tuple[list[dict], list[dict]]:
     """Turn stretches (left, right, straight) from the track's turn rate, and
     the reversals (a turn followed by one the other way)."""
-    heading = np.unwrap(np.arctan2(vel[:, 1], vel[:, 0]))
-    moving = np.hypot(vel[:, 0], vel[:, 1]) > 1.0
-    heading = np.where(moving, heading, np.nan)
+    moving = np.hypot(vel[:, 0], vel[:, 1]) > 1.0  # False where NaN
+    heading = np.full(len(t), np.nan)
+    rate = np.full(len(t), np.nan)
+    # Each stretch of known heading on its own: a NaN would spoil the rest.
+    for a, b in _true_runs(moving):
+        heading[a:b] = np.unwrap(np.arctan2(vel[a:b, 1], vel[a:b, 0]))
+        if b - a >= 2:
+            rate[a:b] = np.degrees(np.gradient(heading[a:b], t[a:b]))
     dt = t[1] - t[0]
-    rate = np.degrees(np.gradient(heading, t))
     rate = _hann_mean(rate, max(1, round(TURN_SMOOTH_S / 2 / dt)))
     state = np.where(rate > TURN_RATE_DEG_S, 1, np.where(rate < -TURN_RATE_DEG_S, -1, 0))
     state = np.where(np.isfinite(rate), state, 0)
@@ -225,8 +239,13 @@ def _duel(m: Measures, keys: list[str]) -> dict:
             "caps": rule.caps,
         },
         "score_source": m.score_source,
+        "together": bool(np.isfinite(rng).any()),
     }
     tot = {keys[i]: _r(m.score[i][-1]) for i in (a, b)}
+    if not out["together"]:  # never in the air at the same time: no range, no duel
+        out.update(closest=None, range_m=None, zone_limits=[], merges=[], behind=[])
+        _scoring(out, m, keys, tot)
+        return out
     k = int(np.nanargmin(rng))
     out |= {
         "closest": {"t": _r(t[k]), "range_m": _r(rng[k], 1)},
@@ -422,11 +441,14 @@ def events_text(ev: dict) -> str:
             f"{r['min_range_m']:g} to {r['max_range_m']:g} m; win at {r['win_s']:g} s on "
             f"target; scoring from {d['score_source']}"
         )
-        mx, c = d["range_m"]["max"], d["closest"]
-        lines.append(
-            f"  range     starts {d['range_m']['start']:.0f} m, closest {c['range_m']:.1f} m "
-            f"at {c['t']:.2f} s, largest {_at(mx, ' m', 0)}"
-        )
+        if d["together"]:
+            mx, c = d["range_m"]["max"], d["closest"]
+            lines.append(
+                f"  range     starts {d['range_m']['start']:.0f} m, closest {c['range_m']:.1f} m "
+                f"at {c['t']:.2f} s, largest {_at(mx, ' m', 0)}"
+            )
+        else:
+            lines.append("  range     --: never in the air at the same time")
         for z in d["zone_limits"]:
             lines.append(f"  limit     {z['t']:6.2f} s  range {z['range']} {z['range_m']:g} m")
         for s in d["scoring"]:

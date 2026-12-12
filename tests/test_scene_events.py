@@ -235,6 +235,61 @@ def test_worked_example_of_directing(tmp_path):
     assert second.shot[1].blend == 4.6 and second.shot[1].mode.bearing == -30
 
 
+# --- short, late and disjoint recordings --------------------------------------------
+
+
+def test_a_short_recording(tmp_path):
+    """0.2 s: fewer samples than the turn smoothing window."""
+    tracks = {"101": lambda t: (20 * t, 0.0, 100.0, 0.0),
+              "102": lambda t: (30 + 20 * t, 0.0, 100.0, 0.0)}  # fmt: skip
+    ev = _fight(tmp_path, tracks, 0.2)
+    assert ev["duration_s"] == 0.2
+    assert [s["turn"] for s in ev["aircraft"][0]["turns"]] == ["straight"]
+    assert ev["duel"]["time_on_target_s"]["101"] == pytest.approx(0.2, abs=1e-6)
+    assert "winner    none" in events_text(ev)
+
+
+def _write_disjoint(path: Path) -> Path:
+    """A from 0 to 1 s (then removed), B from 2 to 3 s: never in the air together."""
+    lines = ["FileType=text/acmi/tacview", "FileVersion=2.2",
+             f"0,ReferenceLongitude={LON0}", f"0,ReferenceLatitude={LAT0}"]  # fmt: skip
+    for k in range(61):
+        t = k / RATE_HZ
+        lines.append(f"#{t:.3f}")
+        if t <= 1:
+            lines.append(f"101,T=0|{t * 1e-4:.9f}|100")
+        if t >= 2:
+            lines.append(f"102,T=0.001|{t * 1e-4:.9f}|100")
+        if k == RATE_HZ:
+            lines.append("-101")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_a_pair_never_in_the_air_together(tmp_path):
+    acmi = _write_disjoint(tmp_path / "d.acmi")
+    ev = fight_events(from_scene(load_scene(None, Overrides(input=acmi)), clip=False))
+    d = ev["duel"]
+    assert d["together"] is False
+    assert d["closest"] is None and d["merges"] == [] and d["scoring"] == []
+    assert d["winner"] is None
+    assert "never in the air at the same time" in events_text(ev)
+    r = runner.invoke(app, ["scene", "events", str(acmi), "--json"])
+    assert r.exit_code == 0, r.output
+
+
+def test_turns_of_an_aircraft_that_starts_late():
+    """No heading before 3 s, then a right turn at 1 rad/s: the turn is
+    found (a leading NaN does not spoil the unwrapped heading)."""
+    t = np.arange(0, 10, 0.05)
+    hdg = np.where(t >= 3, t - 3, np.nan)
+    vel = np.stack([20 * np.cos(hdg), 20 * np.sin(hdg), 0 * t], -1)
+    segs, _ = turns(t, vel)
+    right = [s for s in segs if s["turn"] == "right"]
+    assert len(right) == 1 and right[0]["start"] == pytest.approx(3.0, abs=0.3)
+    assert right[0]["mean_rate_deg_s"] == pytest.approx(57.3, abs=3.0)
+
+
 # --- what the overlay shows does not change the facts --------------------------------
 
 
