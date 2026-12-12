@@ -233,3 +233,97 @@ def test_worked_example_of_directing(tmp_path):
     assert [s.camera for s in first.shot] == ["fit", "chase"]
     second = parse_scene({"shot": [{"camera": "fit"}, *tomllib.loads(blocks[1])["shot"]]})
     assert second.shot[1].blend == 4.6 and second.shot[1].mode.bearing == -30
+
+
+# --- short, late and disjoint recordings --------------------------------------------
+
+
+def test_a_short_recording(tmp_path):
+    """0.2 s: fewer samples than the turn smoothing window."""
+    tracks = {"101": lambda t: (20 * t, 0.0, 100.0, 0.0),
+              "102": lambda t: (30 + 20 * t, 0.0, 100.0, 0.0)}  # fmt: skip
+    ev = _fight(tmp_path, tracks, 0.2)
+    assert ev["duration_s"] == 0.2
+    assert [s["turn"] for s in ev["aircraft"][0]["turns"]] == ["straight"]
+    assert ev["duel"]["time_on_target_s"]["101"] == pytest.approx(0.2, abs=1e-6)
+    assert "winner    none" in events_text(ev)
+
+
+def _write_disjoint(path: Path) -> Path:
+    """A from 0 to 1 s (then removed), B from 2 to 3 s: never in the air together."""
+    lines = ["FileType=text/acmi/tacview", "FileVersion=2.2",
+             f"0,ReferenceLongitude={LON0}", f"0,ReferenceLatitude={LAT0}"]  # fmt: skip
+    for k in range(61):
+        t = k / RATE_HZ
+        lines.append(f"#{t:.3f}")
+        if t <= 1:
+            lines.append(f"101,T=0|{t * 1e-4:.9f}|100")
+        if t >= 2:
+            lines.append(f"102,T=0.001|{t * 1e-4:.9f}|100")
+        if k == RATE_HZ:
+            lines.append("-101")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_a_pair_never_in_the_air_together(tmp_path):
+    acmi = _write_disjoint(tmp_path / "d.acmi")
+    ev = fight_events(from_scene(load_scene(None, Overrides(input=acmi)), clip=False))
+    d = ev["duel"]
+    assert d["together"] is False
+    assert d["closest"] is None and d["merges"] == [] and d["scoring"] == []
+    assert d["winner"] is None
+    assert "never in the air at the same time" in events_text(ev)
+    r = runner.invoke(app, ["scene", "events", str(acmi), "--json"])
+    assert r.exit_code == 0, r.output
+
+
+def test_turns_of_an_aircraft_that_starts_late():
+    """No heading before 3 s, then a right turn at 1 rad/s: the turn is
+    found (a leading NaN does not spoil the unwrapped heading)."""
+    t = np.arange(0, 10, 0.05)
+    hdg = np.where(t >= 3, t - 3, np.nan)
+    vel = np.stack([20 * np.cos(hdg), 20 * np.sin(hdg), 0 * t], -1)
+    segs, _ = turns(t, vel)
+    right = [s for s in segs if s["turn"] == "right"]
+    assert len(right) == 1 and right[0]["start"] == pytest.approx(3.0, abs=0.3)
+    assert right[0]["mean_rate_deg_s"] == pytest.approx(57.3, abs=3.0)
+
+
+# --- what the overlay shows does not change the facts --------------------------------
+
+
+def test_merges_do_not_depend_on_the_shown_speed(tmp_path):
+    """The head-on pass with a file airspeed far above the track speed: the
+    shown speed may be air or ground, the merge is the same."""
+    acmi = write_track_acmi(
+        tmp_path / "h.acmi", {k: (lambda t, k=k: head_on(t)[k]) for k in ("101", "102")}, 20.0
+    )
+    lines = acmi.read_text().splitlines()
+    acmi.write_text("\n".join(x + ",IAS=120" if x[:4] in ("101,", "102,") else x
+                              for x in lines) + "\n")  # fmt: skip
+    merges = {}
+    for speed in ("air", "ground"):
+        scene = tmp_path / f"{speed}.toml"
+        scene.write_text(f'input = "h.acmi"\n[overlay.label]\nspeed = "{speed}"\n')
+        ev = fight_events(from_scene(load_scene(scene), clip=False))
+        assert ev["aircraft"][0]["speed_ms"]["max"]["value"] == pytest.approx(
+            120.0 if speed == "air" else 20.0, rel=0.01
+        )
+        merges[speed] = ev["duel"]["merges"]
+    assert merges["air"] == merges["ground"] and len(merges["air"]) == 1
+
+
+def test_overlay_cones_and_events_share_one_timeline(tmp_path):
+    write_track_acmi(
+        tmp_path / "h.acmi", {k: (lambda t, k=k: head_on(t)[k]) for k in ("101", "102")}, 20.0
+    )
+    scene_file = tmp_path / "s.toml"
+    scene_file.write_text('input = "h.acmi"\n[scoring]\nmax_range = 60\n[overlay.title]\n'
+                          'text = "x"\n[cone]\n')  # fmt: skip
+    scene = load_scene(scene_file)
+    s = scene.scoring()
+    assert s is scene.scoring() and s.rule.max_range_m == 60.0
+    assert from_scene(scene).scoring is s
+    pytest.importorskip("skia")
+    assert scene.overlay(None).measures.timeline is s

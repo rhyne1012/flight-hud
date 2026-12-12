@@ -9,7 +9,10 @@ The rule (the duel referee): an aircraft scores while its opponent is
 So the zone is a cone with its apex at the aircraft, cut by two spheres
 round the apex: its ends are spherical caps, not flat discs. Nearer than
 ``near_m`` does not score and is not drawn. Scoring time adds up while the
-condition holds; one second of it wins.
+condition holds; one second of it wins. The rule and who scores when are
+not decided here: both come from the scene's one scoring timeline
+(``scene/scoring.py``), which the overlay and `scene events` read too; a
+cone only smooths how a change of state looks (``ramp_s``).
 
 The volume is drawn by a small shader of its own: for every pixel it
 follows the view ray through the zone and adds up a density along it, so
@@ -36,6 +39,8 @@ from typing import ClassVar
 import numpy as np
 
 from flight_hud.scene.frames import NED_TO_WORLD, ned_to_world, srgb_to_linear
+from flight_hud.scene.scoring import ScoringRule, ScoringTimeline, resolve_pair
+from flight_hud.scene.scoring import in_zone as rule_in_zone
 
 SEGMENTS = 96  # sides of the enclosing shape
 RING_POINTS = 129
@@ -61,6 +66,14 @@ class ConeGeometry:
             raise ValueError("need 0 < near_m < far_m")
         if self.caps not in ("sphere", "flat"):
             raise ValueError("caps must be 'sphere' or 'flat'")
+
+    @classmethod
+    def from_rule(cls, rule: ScoringRule) -> ConeGeometry:
+        """The zone of a scoring rule, as drawn."""
+        return cls(rule.half_angle_deg, rule.min_range_m, rule.max_range_m, rule.caps)
+
+    def rule(self, win_s: float = 1.0) -> ScoringRule:
+        return ScoringRule(self.half_angle_deg, self.near_m, self.far_m, win_s, self.caps)
 
     @property
     def half_angle(self) -> float:
@@ -95,49 +108,23 @@ def off_angle(apex: np.ndarray, axis: np.ndarray, point: np.ndarray) -> np.ndarr
 def in_zone(
     apex: np.ndarray, axis: np.ndarray, point: np.ndarray, geometry: ConeGeometry | None = None
 ) -> np.ndarray:
-    """Whether the point is in the zone, by the referee's test (any one frame
-    of axes, the same for all three arguments)."""
+    """Whether the point is in the zone, by the scoring rule
+    (``scene/scoring.py``; any one frame of axes, the same for all three
+    arguments)."""
     g = geometry or ConeGeometry()
     los = np.asarray(point, dtype=np.float64) - np.asarray(apex, dtype=np.float64)
-    off = off_angle(apex, axis, point)
-    if g.caps == "flat":
-        ax = np.asarray(axis, dtype=np.float64)
-        ax = ax / np.linalg.norm(ax, axis=-1, keepdims=True)
-        d = np.sum(los * ax, axis=-1)
-    else:
-        d = np.linalg.norm(los, axis=-1)
-    return (off < g.half_angle) & (d >= g.near_m) & (d <= g.far_m)
+    off = np.degrees(off_angle(apex, axis, point))
+    return rule_in_zone(off, np.linalg.norm(los, axis=-1), g.rule())
 
 
-def scoring_level(flight, t: float, ramp_s: float = 0.15) -> float:
-    """How far the scoring state has changed at time ``t``, 0 to 1: the mean
-    of the ``user.Scoring`` channel over the last ``ramp_s`` seconds, so a
-    change takes that long and needs no memory of earlier frames."""
-    if not flight.has("user.Scoring"):
-        return 0.0
+def scoring_level(scoring: ScoringTimeline, i: int, t: float, ramp_s: float = 0.15) -> float:
+    """How far aircraft ``i``'s scoring state has changed at time ``t``, 0 to
+    1: the share of the last ``ramp_s`` seconds in which it scored, so a
+    change takes that long and needs no memory of earlier frames. Only the
+    look is smoothed; whether it scores is the timeline's."""
     times = np.linspace(t - ramp_s, t, 16) if ramp_s > 0 else np.array([t])
-    v = flight.sample_many(times, ("user.Scoring",))["user.Scoring"]
-    v = np.where(np.isfinite(v), v, 0.0)
-    return float(np.clip(np.mean(v > 0.5), 0.0, 1.0))
-
-
-def score_fraction(flight, t: float, win_s: float = 1.0) -> float:
-    """Summed scoring time (``user.ScoreTime``) as a share of the winning
-    time, 0 to 1. The sum never goes down, so neither does the share."""
-    if not flight.has("user.ScoreTime"):
-        return 0.0
-    v = flight.sample_many(np.array([t]), ("user.ScoreTime",))["user.ScoreTime"][0]
-    if not np.isfinite(v):
-        return 0.0
-    return float(np.clip(v / win_s, 0.0, 1.0))
-
-
-def has_won(flight, t: float, win_s: float = 1.0) -> bool:
-    """Whether the summed scoring time (``user.ScoreTime``) has reached a win."""
-    if not flight.has("user.ScoreTime"):
-        return False
-    v = flight.sample_many(np.array([t]), ("user.ScoreTime",))["user.ScoreTime"][0]
-    return bool(np.isfinite(v) and v >= win_s - 0.05)
+    flags = scoring.scoring_at(i, times) & (times >= scoring.t[0] - 1e-9)
+    return float(np.mean(flags))
 
 
 # --- looks -------------------------------------------------------------------
@@ -791,16 +778,29 @@ def attach_cones(
     ramp_s: float | None = None,
     state: str | ConeState = "green",
     win_s: float = 1.0,
+    scoring: ScoringTimeline | None = None,
 ) -> list[ScoringCone]:
     """A cone for every aircraft of a ``SceneRenderer``, kept up to date at
-    every frame (the renderer's ``updaters``). The state comes from the
-    aircraft's ``user.Scoring`` and ``user.ScoreTime`` channels, if any;
-    ``win_s`` is the summed scoring time that wins, ``ramp_s`` the time a
-    change of state takes (default: the state treatment's). The target of
-    each aircraft is the nearest other aircraft. The ground is the
-    renderer's world height zero."""
+    every frame (the renderer's ``updaters``). The state comes from
+    ``scoring``, the scene's scoring timeline (who scores, the summed time,
+    the win, the pair); without one, one is made for the renderer's first
+    two aircraft from ``geometry`` and ``win_s`` (the file's scoring channels
+    when both have them). ``ramp_s`` is the time a change of state takes on
+    the look (default: the state treatment's). The target of each aircraft
+    of the pair is the other one; the others' cones stay idle. The ground is
+    the renderer's world height zero."""
     st = _state(state)
     ramp = st.ramp_s if ramp_s is None else ramp_s
+    if scoring is None:
+        acs = renderer.aircraft
+        keys = [ac.key or str(i) for i, ac in enumerate(acs)]
+        scoring = ScoringTimeline(
+            keys, [ac.flight for ac in acs],
+            [lambda times, ac=ac: ac.poses(times, renderer.origin) for ac in acs],
+            max(ac.flight.duration for ac in acs), resolve_pair(keys, None),
+            (geometry or ConeGeometry()).rule(win_s),
+        )  # fmt: skip
+    win = scoring.rule.win_s
     cones = []
     for i, ac in enumerate(renderer.aircraft):
         cone = ScoringCone(colors[i] if colors else ac.color, look, geometry, 0.0, st)
@@ -810,24 +810,23 @@ def attach_cones(
     def update(t: float) -> None:
         eye = np.asarray(renderer.camera.local.position, dtype=np.float64)
         poses = [ac.poses(np.array([t]), renderer.origin) for ac in renderer.aircraft]
-        for i, (ac, cone) in enumerate(zip(renderer.aircraft, cones, strict=True)):
+        for i, cone in enumerate(cones):
             ned, rot = poses[i]
             ok = bool(np.isfinite(ned).all())
             cone.group.visible = ok
             if not ok:
                 continue
-            ranges = [
-                float(np.linalg.norm(p[0][0] - ned[0]))
-                for j, p in enumerate(poses)
-                if j != i and np.isfinite(p[0]).all()
-            ]
-            won = has_won(ac.flight, t, win_s)
+            o = scoring.opponent(i)
+            target = None
+            if o is not None and np.isfinite(poses[o][0]).all():
+                target = float(np.linalg.norm(poses[o][0][0] - ned[0]))
+            won = scoring.won(i, t)
             cone.set_pose(ned_to_world(ned[0]), NED_TO_WORLD @ nose_axis(rot[0]))
             cone.set_state(
-                scoring_level(ac.flight, t, ramp),
+                scoring_level(scoring, i, t, ramp),
                 won,
-                1.0 if won else score_fraction(ac.flight, t, win_s),
-                min(ranges) if ranges else None,
+                1.0 if won else float(np.clip(scoring.score_at(i, t) / win, 0.0, 1.0)),
+                target,
             )
             cone.set_camera(eye)
 
