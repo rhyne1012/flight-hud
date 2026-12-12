@@ -1677,7 +1677,7 @@ def model_convert(
         )
 
 
-# The HUD commands were top-level before 0.1.0 (under the name flight-hud). The old
+# The HUD commands were top-level before 0.4.0 (under the name flight-hud). The old
 # forms still work, hidden from the help, with a note naming the new form; they and
 # the flight-hud command will be removed in a later version.
 HUD_COMMANDS = {

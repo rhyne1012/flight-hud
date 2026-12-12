@@ -36,7 +36,7 @@ What they share:
   can be made again (analysis copies, map tiles, scene textures, overlay
   plans, converted models); without the variable the cache is the user's
   cache folder (`~/.cache/flight-replay`). `FLIGHT_HUD_DATA`, the
-  variable's name before 0.1.0, is still read when the new one is not set.
+  variable's name before 0.4.0, is still read when the new one is not set.
 - **One command**, `flight-replay` (`cli.py`, section 8), and one aircraft
   model converter, `flight-replay model` (`scene/convert.py`, extra
   `flight-replay[cad]`).
@@ -483,9 +483,9 @@ aircraft. `scene events`, `scene check` and
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.
 
-**Former names.** Before 0.1.0 the command was `flight-hud` and the HUD
+**Former names.** Before 0.4.0 the command was `flight-hud` and the HUD
 commands were at the top level (`flight-hud frame`). The old forms still
-work in 0.1.0, hidden from the help: `flight-replay frame ...` runs
+work in 0.4.0, hidden from the help: `flight-replay frame ...` runs
 `flight-replay hud frame ...`, and a `flight-hud` command runs the same
 app; each prints one line to stderr naming the new form. Both, and the
 `FLIGHT_HUD_DATA` fallback, will be removed in a later version.

@@ -14,8 +14,9 @@ PX4 logs, and was tagged as flight-hud 0.1.0 (2026-12-10), 0.2.0 and 0.3.0
 (2026-12-11) in this repository. The 3D replay scene was then built on the
 branch `scene-3d`; the plan was to keep the name until the scene had proven
 itself (after stage S3). With the scene and the fleet views built, the
-project became **flight-replay**, and its version numbering started again:
-flight-replay 0.1.0 is the first release on PyPI. The HUD commands moved
+project became **flight-replay** and kept the version line: flight-replay
+0.4.0 is the first release under the new name and the first on PyPI (the
+tags `v0.1.0` to `v0.3.0` stay on flight-hud's releases). The HUD commands moved
 under `flight-replay hud`; see [CHANGELOG.md](../CHANGELOG.md).
 
 ## The instrument overlay (stages 0 to 6)

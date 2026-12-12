@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.1.0
+## 0.4.0
 
 The first release as **flight-replay**, and the first on PyPI. The project
-was called flight-hud before (tagged 0.1.0 to 0.3.0 in the repository only);
-this release continues it under the new name with the 3D replay scene added.
-Install with `pip install flight-replay`, or `flight-replay[scene]` for the
-3D scene and `flight-replay[cad]` for making aircraft meshes from CAD.
+was called flight-hud before and was tagged 0.1.0 to 0.3.0 in the
+repository only; this release continues that version line under the new
+name, with the 3D replay scene added. Install with
+`pip install flight-replay`, or `flight-replay[scene]` for the 3D scene and
+`flight-replay[cad]` for making aircraft meshes from CAD.
 
 ### Instrument overlay (`flight-replay hud`)
 

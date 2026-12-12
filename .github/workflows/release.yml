@@ -1,6 +1,6 @@
 name: Release
 
-# A pushed tag v* (for example v0.1.0) runs the tests, builds the sdist and
+# A pushed tag v* (for example v0.4.0) runs the tests, builds the sdist and
 # the wheel with uv, and publishes them to PyPI by trusted publishing (OIDC):
 # no token or secret is stored. PyPI must know this repository, this file
 # (release.yml) and the environment `pypi` as the project's trusted publisher.

@@ -8,7 +8,8 @@ already built, with their acceptance results, are in [HISTORY.md](HISTORY.md).
 
 ## Release
 
-- 0.1.0, the first release as flight-replay: a tag `v*` builds the package
+- 0.4.0, the first release as flight-replay (the version line continues
+  flight-hud's 0.1.0 to 0.3.0): a tag `v*` builds the package
   and publishes it to PyPI (`.github/workflows/release.yml`), once PyPI
   knows the repository as a trusted publisher.
 - A later version removes what the rename kept for one release: the

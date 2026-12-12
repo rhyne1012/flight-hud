@@ -1,7 +1,7 @@
 """The working-data folder and where regenerable files go.
 
 The working-data folder is named by ``FLIGHT_REPLAY_DATA``; ``FLIGHT_HUD_DATA``, the
-variable's name before 0.1.0, is still read when the new one is not set (to be removed
+variable's name before 0.4.0, is still read when the new one is not set (to be removed
 in a later version). Regenerable files go to ``<data>/cache``, else to the user's cache
 folder. Everything in the cache can be deleted; it is made again when needed."""
 
