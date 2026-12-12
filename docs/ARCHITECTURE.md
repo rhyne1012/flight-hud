@@ -1,7 +1,45 @@
-# flight-hud architecture
+# flight-replay architecture
 
-Status: stages 0 to 5 built. Read together with [DESIGN.md](DESIGN.md)
-(what the tool does) and [ROADMAP.md](ROADMAP.md) (in which order it is built).
+Read together with [DESIGN.md](DESIGN.md) (what the instrument overlay does),
+[SCENE.md](SCENE.md) (the 3D replay scene) and [ROADMAP.md](ROADMAP.md)
+(what comes next); how it was built is in [HISTORY.md](HISTORY.md).
+
+## Two halves and what they share
+
+flight-replay makes two kinds of picture from flight data:
+
+- **The instrument overlay (HUD)**, `flight-replay hud ...`: aviation
+  instruments drawn from a PX4 log over the onboard footage of the same
+  flight, or over a synthetic sky and ground. Code: `hud/`, `map/`,
+  `video/`, `preview.py`. Sections 2 to 7 below.
+- **The 3D replay scene**, `flight-replay scene ...`: aircraft seen from an
+  outside camera, either a fight between a few aircraft read from an ACMI
+  file or many simulated flights read from track files (a fleet). Code:
+  `scene/`, `source/acmi.py`, `source/tracks.py`; it needs the optional
+  extra `flight-replay[scene]` (a GPU library and a mesh loader). Section 11
+  and [SCENE.md](SCENE.md).
+
+What they share:
+
+- **Channels and `FlightData`** (sections 4 and 5): every source (ULog,
+  ACMI, tracks) is read into the same named channels with fixed units, so
+  the HUD and the scene's readouts measure the same quantities the same way.
+  `flight-replay inspect`, `export` and `channels` work on this layer.
+- **Drawing** (`hud/draw.py`, `hud/style.py`, `hud/typeset.py`, the bundled
+  fonts): every stroke and glyph of the HUD and of the scene's 2D layer goes
+  through the same outlined helpers.
+- **Palettes** (`hud/background.py`): the HUD's synthetic sky and ground
+  are also the scene's sky, ground and haze.
+- **Encoding** (`video/encode.py`): frames piped to ffmpeg, x264 or NVENC.
+- **The working-data folder and cache** (`cache.py`): `FLIGHT_REPLAY_DATA`
+  names the folder for working files, `<data>/cache` holds everything that
+  can be made again (analysis copies, map tiles, scene textures, overlay
+  plans, converted models); without the variable the cache is the user's
+  cache folder (`~/.cache/flight-replay`). `FLIGHT_HUD_DATA`, the
+  variable's name before 0.1.0, is still read when the new one is not set.
+- **One command**, `flight-replay` (`cli.py`, section 8), and one aircraft
+  model converter, `flight-replay model` (`scene/convert.py`, extra
+  `flight-replay[cad]`).
 
 ## 1. Principles
 
@@ -18,7 +56,7 @@ Status: stages 0 to 5 built. Read together with [DESIGN.md](DESIGN.md)
 4. **Operable by an agent.** Every step is a command with text or image
    output that can be checked without a GUI. Errors say what to change.
 5. **No hidden data.** Footage, logs and map tiles stay outside the repository.
-6. **Rendering is offline.** Only `flight-hud tiles` uses the network; every
+6. **Rendering is offline.** Only `flight-replay hud tiles` uses the network; every
    other command works with it switched off.
 
 ## 2. Data flow
@@ -41,9 +79,8 @@ Status: stages 0 to 5 built. Read together with [DESIGN.md](DESIGN.md)
 ## 3. Package layout
 
 ```
-src/flight_hud/
+src/flight_replay/
   cli.py                 command-line entry point
-  config.py              configuration models and loading (one TOML file)
   source/
     ulog.py              read .ulg into raw topics (pyulog)
     px4_topics.txt       topic names of stock PX4 1.14-1.18 (generated)
@@ -59,7 +96,7 @@ src/flight_hud/
     style.py             colours, line widths, outline, font, unit choice
     draw.py              outlined lines, outlined text, clipping helpers, layers
     typeset.py           faces: cap-height sizing, tabular digits, fallback fonts
-    projection.py        angle -> pixel; pinhole now, calibrated lens later
+    projection.py        angle -> pixel: pinhole, or the calibrated lens
     layout.py            layout file -> placed element instances
     elements/            one module per element, registered by name
     renderer.py          draw all elements for one FlightState -> RGBA array
@@ -68,7 +105,7 @@ src/flight_hud/
     geo.py               Web Mercator: lat/lon -> pixels, tile ranges
     tiles.py             tile sources and presets, cache, download, mosaic
   preview.py             single frame, contact sheet, clip
-  cache.py               the cache folder ($FLIGHT_HUD_DATA/cache)
+  cache.py               working-data folder ($FLIGHT_REPLAY_DATA) and cache folder
   video/
     probe.py             ffprobe: size, rate, frames, sound; footage of several files
     decode.py            frames from ffmpeg as arrays, by exact frame time
@@ -103,7 +140,7 @@ The registry is the contract between the log side and the HUD side.
 | Environment | `wind.n`, `wind.e`, derived `wind.speed`, `wind.from` |
 | Time | `utc` (s since 1970) |
 
-`flight-hud channels` prints the full list with units and stock sources.
+`flight-replay channels` prints the full list with units and stock sources.
 Conventions: SI units, angles in radians, body axes forward-right-down, earth
 axes north-east-down, quaternions [w, x, y, z] from body to earth.
 
@@ -157,7 +194,7 @@ kind = "angle"
   value always wins.
 - Unknown keys and channel names are errors that name the problem.
 - The mapping result records, per channel: the source actually used, the
-  sources tried, the sample rate, and time coverage. `flight-hud inspect`
+  sources tried, the sample rate, and time coverage. `flight-replay inspect`
   prints this table.
 
 ### Log flavour
@@ -188,8 +225,8 @@ profile.
   trend arrow) sample the channels they need from `FlightData`, which the
   frame carries; they never read the log source.
 - The mapping from video time to log time is one number (offset) plus an
-  optional rate factor, held in the configuration. Until the sync stage
-  exists it is set by hand or left at zero.
+  optional rate factor (drift), held in the sync file that `flight-replay
+  hud sync` or `calibrate` writes, or given by hand with `--offset`.
 
 ## 6. HUD
 
@@ -217,7 +254,7 @@ Done: `pitch_ladder`, `roll_scale`, `flight_path_marker`,
 `vertical_speed`, `heading_tape`, `mode_annunciator`, `readout` (generic value
 with label, used for g, throttle, battery, wind, log time), `strip_chart`
 (channels against time around the current moment), `map` (see below).
-Later: `aoa_indexer` (reserved). `flight-hud elements [--layout L] [--json]` prints the
+Later: `aoa_indexer` (reserved). `flight-replay hud elements [--layout L] [--json]` prints the
 current list with every option; `hud/catalogue.py` builds it from the
 classes, taking each option's help from the comment after it.
 
@@ -258,7 +295,7 @@ trusted source. An extension cannot reuse the name of an existing element.
 units = ["aviation", "metric"]   # first set large, second small; or one set
 
 [camera]
-hfov = 90.0                      # until the video stage calibrates it
+hfov = 90.0                      # without a camera file from `hud calibrate`
 
 [style]
 command = [40, 215, 255]         # any StyleConfig field
@@ -302,7 +339,7 @@ and drawn as separate pieces where it leaves the image. Aircraft-fixed
 symbols centre on `Frame.centre`, the nose.
 
 The layout's `[camera]` table sets these values for previews; with video,
-the camera file from `flight-hud calibrate` replaces it.
+the camera file from `flight-replay hud calibrate` replaces it.
 
 ### Map
 
@@ -326,12 +363,12 @@ a tile pixel is about a pixel of a 1080-line frame, capped at the source's
 maximum. The source's attribution is always drawn, wrapped to the map's
 width, and the map is fitted above it.
 
-Tiles live in `$FLIGHT_HUD_DATA/cache/tiles/<source>/<z>/<x>/<y>.tile`
-(else `~/.cache/flight-hud/tiles`). Rendering only reads the cache: a
+Tiles live in `$FLIGHT_REPLAY_DATA/cache/tiles/<source>/<z>/<x>/<y>.tile`
+(else `~/.cache/flight-replay/tiles`). Rendering only reads the cache: a
 missing tile stops the render with the command that downloads it.
-`flight-hud tiles LOG -l LAYOUT` works out the tiles each map of the layout
+`flight-replay hud tiles LOG -l LAYOUT` works out the tiles each map of the layout
 needs for that flight (the same calculation the renderer makes), downloads
-the missing ones one request at a time with a `flight-hud/<version>`
+the missing ones one request at a time with a `flight-replay/<version>`
 User-Agent, and refuses more than `--max-tiles` (300) at once.
 
 ### Preview background
@@ -353,7 +390,7 @@ frame after the previous part's last one. Decoding goes by frame number, so
 chunks read across a join lose or repeat none.
 
 **Analysis copy.** Every frame of each file is copied once at 320 pixels
-wide (`$FLIGHT_HUD_DATA/cache/proxy/`, keyed by path, size and modification
+wide (`$FLIGHT_REPLAY_DATA/cache/proxy/`, keyed by path, size and modification
 time). The horizon search reads only these copies, so a full flight is
 analysed in minutes; the horizon found is cached too (`cache/horizon/`).
 `--hwaccel cuda` (calibrate, sync) decodes on the GPU for the copy: the
@@ -407,28 +444,30 @@ copy" for why not on the GPU).
 
 ## 8. Commands
 
-| Command | Stage | Output |
-|---|---|---|
-| `flight-hud inspect LOG [--json]` | 1 | channel table: source, rate, coverage; flavour; warnings |
-| `flight-hud export LOG --channels ... ` | 1 | CSV of sampled channels, for checking against other tools |
-| `flight-hud channels` | 1 | every channel with unit, kind and stock source |
-| `flight-hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | 2 | one PNG |
-| `flight-hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | 2 | contact sheet PNG across times and backgrounds |
-| `flight-hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--encoder E] [--preset P]` | 2 | short H.264 video over the synthetic background |
-| `flight-hud elements [--layout L] [--json]` | 3 | every element type with its options |
-| `flight-hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | 4 | downloads the map tiles the layout needs; `--sources` lists the presets |
-| `flight-hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | 5 | camera file, mask PNG, sync file, check frames |
-| `flight-hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | 5 | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
-| `flight-hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | 5 | HUD over real frames, to confirm lens and timing |
-| `flight-hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | 5 | finished MP4 with sound |
-| `flight-hud scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E] [--no-overlay]` | S1-S3 | one PNG of the 3D scene: the shot active at T, with the overlay |
-| `flight-hud scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay] [--jobs N]` | S1-S3 | H.264 video of the 3D scene with the overlay |
-| `flight-hud scene check SCENE [--input ACMI] [--max-eye-rate R] [--max-turn-rate D] [--min-pixels P]` | S2 | checks a scene file against its ACMI file; prints aircraft, models and shots; warns about fast blends and aircraft a shot loses (no GPU) |
-| `flight-hud scene events FILE_OR_SCENE [--json] [--pair A,B]` | S3 | facts of the fight for planning shots: scoring, closest approach, zone limits, merges, who is behind whom, turns, extent (no GPU) |
-| `flight-hud scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | S3 | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |
-| `flight-hud scene cameras [--json]` | S2 | every camera mode with its options |
-| `flight-hud scene overlay [--json]` | S3 | every table and option of the scene file's `[overlay]` |
-| `flight-hud scene fleet [--json]` | S6 | every table and option of a fleet scene file (`[tracks]`, `[fleet]`, `[annotations]`, `[[panel]]`, ...) |
+| Command | Output |
+|---|---|
+| `flight-replay inspect LOG [--json]` | channel table: source, rate, coverage; flavour; warnings |
+| `flight-replay export LOG --channels ... ` | CSV of sampled channels, for checking against other tools |
+| `flight-replay channels` | every channel with unit, kind and stock source |
+| `flight-replay hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | one PNG |
+| `flight-replay hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | contact sheet PNG across times and backgrounds |
+| `flight-replay hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--encoder E] [--preset P]` | short H.264 video over the synthetic background |
+| `flight-replay hud elements [--layout L] [--json]` | every element type with its options |
+| `flight-replay hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | downloads the map tiles the layout needs; `--sources` lists the presets |
+| `flight-replay hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | camera file, mask PNG, sync file, check frames |
+| `flight-replay hud sync LOG VIDEO... -o SYNC.toml [-c CAMERA \| --lens L]` | sync file; prints offset, drift and how sure it is (without a camera file: a guessed lens, the same first alignment as `calibrate`) |
+| `flight-replay hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | HUD over real frames, to confirm lens and timing |
+| `flight-replay hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | finished MP4 with sound |
+| `flight-replay scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E] [--no-overlay]` | one PNG of the 3D scene: the shot active at T, with the overlay |
+| `flight-replay scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay] [--jobs N]` | H.264 video of the 3D scene with the overlay |
+| `flight-replay scene check SCENE [--input ACMI] [--max-eye-rate R] [--max-turn-rate D] [--min-pixels P]` | checks a scene file against its ACMI file; prints aircraft, models and shots; warns about fast blends and aircraft a shot loses (no GPU) |
+| `flight-replay scene events FILE_OR_SCENE [--json] [--pair A,B]` | facts of the fight for planning shots: scoring, closest approach, zone limits, merges, who is behind whom, turns, extent (no GPU) |
+| `flight-replay scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |
+| `flight-replay scene cameras [--json]` | every camera mode with its options |
+| `flight-replay scene overlay [--json]` | every table and option of the scene file's `[overlay]` |
+| `flight-replay scene fleet [--json]` | every table and option of a fleet scene file (`[tracks]`, `[fleet]`, `[annotations]`, `[[panel]]`, ...) |
+| `flight-replay model parts STEP` | the solids of a STEP file, to choose what to leave out (extra `[cad]`) |
+| `flight-replay model convert STEP [-o F.glb] [-x PART ...] [--max-triangles N] [--unit-m U]` | a mesh in metres with the CAD axes, made once and reused; prints a guess of the axes (extra `[cad]`) |
 
 The scene commands take a scene file (`--scene`, see [SCENE.md](SCENE.md),
 "Scene file"); an option given on the command line overrides the file,
@@ -444,10 +483,17 @@ aircraft. `scene events`, `scene check` and
 `inspect` and `sheet` are the two commands an agent uses to decide what to do
 next, so their output must be complete and stable.
 
+**Former names.** Before 0.1.0 the command was `flight-hud` and the HUD
+commands were at the top level (`flight-hud frame`). The old forms still
+work in 0.1.0, hidden from the help: `flight-replay frame ...` runs
+`flight-replay hud frame ...`, and a `flight-hud` command runs the same
+app; each prints one line to stderr naming the new form. Both, and the
+`FLIGHT_HUD_DATA` fallback, will be removed in a later version.
+
 ## 9. Technology
 
 | Need | Choice | Reason |
-|---|---|---|
+|---|---|
 | Language | Python 3.11+ | pyulog, fast to change, easy for agents |
 | Environment | `uv`, `pyproject.toml`, `src/` layout | reproducible, one command |
 | Log parsing | `pyulog` | reference parser from the PX4 project |
@@ -468,7 +514,7 @@ needed, but no general abstraction layer is built up front.
 - The log reader is tested with a tiny `.ulg` written by a test helper
   (`tests/ulogwriter.py`, following the ULog file format), so the test suite
   carries no flight data.
-- A local development log can be pointed to with `FLIGHT_HUD_DEV_ULOG`;
+- A local development log can be pointed to with `FLIGHT_REPLAY_DEV_ULOG`;
   tests that need it are skipped when it is unset.
 - NVENC: the encoder options and the message when NVENC cannot work are
   tested everywhere; the real NVENC encodes (colours against x264, a clip)
@@ -480,7 +526,7 @@ needed, but no general abstraction layer is built up front.
   channel differs by more than 40; up to 0.01 % changed pixels are tolerated
   for anti-aliasing. A mismatch writes expected | actual | changed pixels to
   `build/reference-diff/` (uploaded by CI). After a deliberate change to the
-  look, regenerate with `FLIGHT_HUD_UPDATE_REFERENCE=1 uv run pytest
+  look, regenerate with `FLIGHT_REPLAY_UPDATE_REFERENCE=1 uv run pytest
   tests/test_reference.py` and review the new images. A few scenes rather
   than one per element, because the look is still changing.
 - Map tiles in tests come from a local HTTP server started by the test
@@ -494,22 +540,24 @@ needed, but no general abstraction layer is built up front.
   and masks the aircraft, and that `check` and `render` write what they
   should. Development footage is never used in tests.
 - Anchors (`tests/test_anchor.py`, `tests/anchors/`): short pieces of real
-  flight, cut with `scripts/make_anchor.py` so that only the fields flight-hud
+  flight, cut with `scripts/make_anchor.py` so that only the fields flight-replay
   reads remain and nothing gives a position. Every version is compared with
   each anchor's expected inspect report, channel values and HUD frames, so a
   change in behaviour on real data shows up in CI. Regenerate after a
-  deliberate change with `FLIGHT_HUD_UPDATE_ANCHOR=1`. An anchor can be
+  deliberate change with `FLIGHT_REPLAY_UPDATE_ANCHOR=1`. An anchor can be
   replaced by another, later one with footage.
 
 ## 11. 3D replay scene
 
 A second kind of picture: one or more aircraft seen from an outside camera,
 read from Tacview ACMI files (`source/acmi.py`) and rendered on the GPU
-(`scene/`). It reuses channels, `FlightData`, the palettes of the preview
-background and the encoder, and needs the optional extra `flight-hud[scene]`.
-Its plan, parts and stages (S1 to S5) are in [SCENE.md](SCENE.md).
+(`scene/`), or many simulated flights read from track files
+(`source/tracks.py`, `scene/fleet/`). It reuses channels, `FlightData`, the
+palettes of the preview background and the encoder, and needs the optional
+extra `flight-replay[scene]`. Its parts, scene file and options are in
+[SCENE.md](SCENE.md).
 
-Its 2D layer (`scene/overlay/`, S3) draws over the rendered frame through
+Its 2D layer (`scene/overlay/`) draws over the rendered frame through
 `hud/draw.py`, like the HUD: `draw.py` gained text with fallback faces
 (`hud/typeset.py`), soft shadows, rectangles, filled shapes and a `Layer`
 that can be cut by a coverage mask. The HUD's own output is unchanged. The

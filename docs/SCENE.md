@@ -1,11 +1,14 @@
-# 3D replay scene: plan
+# 3D replay scene
 
-Status: on the branch `scene-3d`, stages S1, S2 and S3 are built (the scene
-file, camera shots, several models, ground shadows, the 2D layer and the
-scoring cone in 3D) and S6 in a first version; S4 and S5 are not built.
-Read together with
-[ARCHITECTURE.md](ARCHITECTURE.md). The project keeps its name for now; a
-rename is decided once the scene has proven itself.
+The scene renders recorded flights as a video seen from an outside camera:
+a fight between a few aircraft from an ACMI file, or many simulated flights
+from track files (a fleet). Built: the scene file, camera shots, several
+models, ground shadows, the 2D layer, the scoring cone in 3D, and the fleet
+and comparison views. Not built yet: a cockpit view in a corner, map tiles
+and terrain on the ground, moving control surfaces (see
+[ROADMAP.md](ROADMAP.md)). Read together with
+[ARCHITECTURE.md](ARCHITECTURE.md); how the scene was built, and the
+decisions taken on the way, are in [HISTORY.md](HISTORY.md).
 
 ## 1. Goal
 
@@ -32,7 +35,8 @@ What it must do:
    real time, and timings are reported as measured (section "Speed of a
    clip").
 5. **Picture in picture.** A corner of the frame can show one aircraft's
-   cockpit view with the HUD, drawn by the existing renderer.
+   cockpit view with the HUD, drawn by the existing renderer. Not built
+   yet.
 
 ## 2. How it fits the existing design
 
@@ -68,15 +72,15 @@ and a new kind of camera, one that is not fixed to the aircraft.
   reports where each aircraft is on screen; the 2D layer draws next to it, so
   text keeps its size and sharpness at any camera distance.
 - **Optional.** The scene needs a GPU library and a mesh loader. They are an
-  optional extra (`flight-hud[scene]`); the HUD commands and their tests work
+  optional extra (`flight-replay[scene]`); the HUD commands and their tests work
   without it.
 
 ## 3. Parts
 
 ```
-src/flight_hud/
+src/flight_replay/
   source/acmi.py         ACMI 2.2 text -> FlightData per object
-  source/tracks.py       many flights in local metres (NPZ, CSV, folder)   [S6]
+  source/tracks.py       many flights in local metres (NPZ, CSV, folder)
   scene/
     frames.py            NED <-> world axes, local tangent plane, body axes of a model
     model.py             load a mesh, apply its axes and scale; built-in placeholder
@@ -92,14 +96,14 @@ src/flight_hud/
                          timeline (pair, source, time on target, win), read by
                          the overlay, the cones and `scene events`
     cone.py              scoring cone: the duel rule's zone as a translucent
-                         volume, nine looks (default rim)               [S3]
+                         volume, nine looks (default rim)
     renderer.py          builds the scene, renders one frame for a time
     clip.py              frame loop and encoder
     tempo.py             slow motion and holds: video time to flight time
-    convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]
-    config.py            the scene file: check, resolve against the ACMI [S2]
-    screen.py            aircraft on screen: projected points, size; coverage mask [S3]
-    overlay/             2D layer: labels, line of sight, title, clock [S3]
+    convert.py           STEP -> mesh (optional, needs a CAD kernel)
+    config.py            the scene file: check, resolve against the ACMI
+    screen.py            aircraft on screen: projected points, size; coverage mask
+    overlay/             2D layer: labels, line of sight, title, clock
       measure.py         every quantity shown, measured once over the file
       hold.py            digits held against flicker, at most 4 changes a second
       state.py           readouts and scoring states as shown
@@ -109,7 +113,7 @@ src/flight_hud/
       config.py          the scene file's [overlay] table
       tempo.py           the tempo cue: rate readout, picture treatments, tape, captions
       layer.py           Overlay: all of it over one rendered frame
-    fleet/               many flights sharing one model                [S6]
+    fleet/               many flights sharing one model
       config.py          the fleet scene file: [tracks], [fleet], [annotations], [[panel]]
       style.py           colour (group, channel, colormap) and opacity over time
       renderer.py        one picture: instanced aircraft, batched trails, shadows
@@ -128,30 +132,21 @@ default), with its origin at the scene's reference point on the ground. A
 model file keeps its CAD axes; the model entry names which CAD axis points to
 the nose and which points up.
 
-## 4. Stages
+## 4. Models, shots and shadows
 
-### S1: minimum scene (built)
-
-One aircraft from an ACMI file, its trail, ground, sky and haze, an orbit
-camera; a PNG and an MP4; rendering speed measured.
-
-Check: the frame shows the aircraft with the attitude the data says, over a
-horizon that is level when the camera is level; the clip plays smoothly.
-
-### S2: models and scene file
-
-STEP conversion as a command (`flight-hud model`, built): made once and
+A model is made once from CAD (STEP) with `flight-replay model convert` and
 reused while the file, the options and the converter stay the same. The
-scene file (TOML, built, see below): aircraft, models, colours, display
-scale, environment, camera shots over time, playback speed. Several aircraft
-and several models (built). Ground shadows (built, see "Shadows" below).
+scene file (below) names the aircraft, their models, colours and display
+scale, the environment, the camera shots over time and the playback speed;
+a scene can hold several aircraft and several models. Each aircraft casts a
+shadow on the ground ("Shadows" below).
 
 ## Scene file
 
 One TOML file describes a scene. Everything is optional except what the
-ACMI file cannot supply; `flight-hud scene check FILE` checks it against its
+ACMI file cannot supply; `flight-replay scene check FILE` checks it against its
 ACMI file and prints what will be rendered (no GPU needed), and
-`flight-hud scene frame --scene FILE --at T -o F.png` renders the shot active
+`flight-replay scene frame --scene FILE --at T -o F.png` renders the shot active
 at T. Paths are relative to the scene file. What the scene reads from the
 ACMI file, and what a simulator should write for it, is in
 [ACMI.md](ACMI.md) (a draft proposal).
@@ -235,7 +230,7 @@ the data does not bridge; bridged gaps and holds are straight.
 Without shots the camera is one `orbit` shot; the first shot also covers any
 time before its `from`.
 
-**Cameras.** `flight-hud scene cameras` lists the modes and every option
+**Cameras.** `flight-replay scene cameras` lists the modes and every option
 with its help: `orbit` (fixed bearing, height angle and distance about one
 aircraft, optional circling), `fit` (keeps chosen aircraft in frame from a
 bearing and height angle, distance chosen for the frame's shape and field of
@@ -294,7 +289,7 @@ view widens only where the ground stops the eye). The blend still starts
 and ends exactly on the two shots' views, without a pop. Keeping can make a
 blend move faster; `scene check` reports it.
 
-**Checking the shots.** `flight-hud scene check` warns, without failing,
+**Checking the shots.** `flight-replay scene check` warns, without failing,
 about:
 
 - blends that move the camera fast: the peak speed of the eye, in viewing
@@ -400,7 +395,7 @@ replaces the shots with one shot of that mode. The camera options
 (`--target`, `--range`, `--bearing`, `--elevation`, `--fov`, `--turn-rate`)
 are set in every shot whose mode has them; one that no shot has is an error.
 
-Shadows (built): each aircraft's meshes are drawn again, flattened onto the
+**Shadows.** Each aircraft's meshes are drawn again, flattened onto the
 ground along the sun direction by a matrix applied after the aircraft's own,
 in a dark translucent material, after the ground and before the haze, so a
 shadow fades with the fields and never covers an aircraft or the sky. It is
@@ -417,99 +412,17 @@ radius; 0 = hard edge). Library shadow maps were not used: the ground is
 unlit, and one shadow camera would have to cover metres of aircraft in a
 scene kilometres wide.
 
-### S3: 2D layer (built)
-
-The 2D information layer over the rendered frame, from the look the owner
-chose among three studied directions (mock-ups in the working files):
-direction B, "ATC data block", with the title of direction C. Details in
-"Overlay" below. The scoring cone in 3D (`scene/cone.py`) is built too and
-shares the overlay's scoring (`scene/scoring.py`, "Scoring" below). Not
-built yet: user channels in labels and the head-to-head strip
-(`[overlay.strip]` is listed but refuses `show = true`).
-
-### S4: picture in picture
-
-A cockpit view of a chosen aircraft in a corner: the same 3D scene from the
-pilot's eye, with the existing HUD layout over it.
-
-### S5: environment options
-
-Map tiles on the ground (the tile cache already exists), terrain height,
-markers for a runway or an arena. Each is a variant of the environment that
-can be chosen in the scene file.
-
-### S6: fleet and comparison views (first version built)
-
-Built (details in "Fleet" below): track files in local metres
-([TRACKS.md](TRACKS.md)); many aircraft sharing one model, instanced;
-colour from a group or a channel through a colormap; opacity, highlight and
-fades from data; line or ribbon trails; a grid ground; group framing by
-percentile and a follow camera that can follow a reference path; title,
-clock, legend, counters and labels of highlighted flights; panels side by
-side with captions. Not built yet: a "ghost" run drawn half transparent
-next to a solid one in the same picture (possible today only as two groups
-with their own opacity in one track file), values that belong to the whole
-scene rather than to a flight, labels for every flight, moving control
-surfaces.
-
-The plan, as asked for:
-
-A second use of the scene (asked for by the user on 2026-12-11): the
-animations of training and hardware-in-the-loop results that were made with
-Blender scripts. Three kinds of picture:
-
-- **Fleet.** A hundred aircraft at once, each on its own place of a grid or
-  in its own lane, each showing its deviation from its own trim; the camera
-  follows the middle of the fleet; an aircraft that is lost disappears.
-- **Comparison.** Two or more runs from the same start in one picture, one
-  solid and the others half transparent.
-- **Captions and counters.** A title, lines of explanation, a bar that fills
-  ("7 / 100 near trim"), one bar per lane.
-
-What the scene needs for them, beyond S1 to S3:
-
-- **Tracks in local metres.** A neutral input next to ACMI: time, position
-  north-east-down in metres, attitude, and any further channels, one table
-  per aircraft (NPZ or CSV). Where each aircraft stands on the grid, and what
-  its deviation from trim is, is worked out by the task that makes the file,
-  not by flight-hud.
-- **Colour from a channel.** The colour of an aircraft and of its trail
-  follows a channel through a colour scale (green near trim, red far from it).
-- **Opacity** per aircraft, and visibility from a channel.
-- **Trails as ribbons** with a width in metres, as well as lines with a width
-  in pixels.
-- **A grid ground** as an environment variant: dark, with lines every few
-  metres, fading into the horizon.
-- **A camera that follows a group**: the median or the bounding box of chosen
-  aircraft.
-- **Scene-level overlays** in the 2D layer: text, counter and bar elements
-  that read scene channels (values that belong to the whole scene, not to one
-  aircraft).
-- **Many copies of one model** drawn efficiently.
-
-The moving control surfaces below are part of the same family: one of the
-Blender animations shows the ailerons moving, a failed one in red.
-
-### Pending: moving control surfaces
-
-Ailerons, elevator, rudder and flaps that move with the data (asked for by
-the user on 2026-12-11; not yet placed in a stage). It needs three things:
-
-- the model's surfaces as separate parts, each with a hinge line (two points
-  in model axes). A CAD model often has only the cut lines of the surfaces, not
-  the surfaces as separate solids; they must then be split off in CAD or cut
-  from the mesh along those lines;
-- deflection channels. A ULog has actuator outputs; an ACMI file needs the
-  simulator to write them as extra properties;
-- in the model entry of the scene file: which part turns about which hinge,
-  driven by which channel, with sign and gain.
-
-Until then a model is one rigid body.
-
 ## Overlay
 
+The 2D information layer over the rendered frame: labels pinned to the
+aircraft (an "ATC data block"), the line of sight, the title and the clock.
+The scoring cone in 3D (`scene/cone.py`) shares its scoring
+(`scene/scoring.py`, "Scoring" below). Not built yet: user channels in
+labels and the head-to-head strip (`[overlay.strip]` is listed but refuses
+`show = true`).
+
 Drawn when the scene file has an `[overlay]` table (`--no-overlay` leaves it
-out); `flight-hud scene overlay` lists every option with its help. All
+out); `flight-replay scene overlay` lists every option with its help. All
 sizes are pixels of a frame 1080 lines high and scale with the frame.
 
 ```toml
@@ -554,7 +467,7 @@ style = "dots"                 # dots (chosen) | line | ribbon | 3d | none
 dwell = 0.5                    # a label stays at least this long in a place
 ease = 0.3                     # and eases (at least this long) to a new one
 safe_area = 0.05               # margin kept free at each edge, share of the frame
-cache = true                   # keep plans in $FLIGHT_HUD_DATA/cache/overlay
+cache = true                   # keep plans in $FLIGHT_REPLAY_DATA/cache/overlay
 ```
 
 The duel's pair and scoring rule are the scene's `[scoring]` table ("Scoring"
@@ -644,7 +557,7 @@ the frame's edge. `offscreen = "hide"` leaves the label out instead. An
 aircraft behind the camera never has a label.
 
 **Plan cache.** With `cache = true` the plan is kept in
-`$FLIGHT_HUD_DATA/cache/overlay` (else the user's cache folder), keyed by a
+`$FLIGHT_REPLAY_DATA/cache/overlay` (else the user's cache folder), keyed by a
 hash of everything it depends on: the projected geometry on the planning
 grid, the label sizes, the placement options and the planner's own source.
 A `scene frame`, `scene preview` or `scene clip` of the same scene after
@@ -706,12 +619,17 @@ characters, for Chinese titles; 1.9 MB, made by
 A scene file with a `[tracks]` table is a fleet scene: many flights from a
 track file in local metres ([TRACKS.md](TRACKS.md)) instead of an ACMI
 duel. `scene frame`, `clip`, `preview` and `check` take it as they take a
-duel scene (`preview` without the duel's event marks); `flight-hud scene
+duel scene (`preview` without the duel's event marks); `flight-replay scene
 fleet` lists every table and option. The duel's tables that a fleet uses
 are the same: `[output]`, `[environment]`, `[models.NAME]` and `[[shot]]`.
 The code is `scene/fleet/` (`config.py` the file, `style.py` colours and
 opacity, `renderer.py` one picture, `annotate.py` the 2D layer,
 `compose.py` panels and frame) and `source/tracks.py`.
+
+Not built yet: a "ghost" run drawn half transparent next to a solid one in
+the same picture (possible today only as two groups with their own opacity
+in one track file), values that belong to the whole scene rather than to a
+flight, and labels for every flight.
 
 An annotated example (the synthetic fleet of `scripts/make_fleet.py`):
 
@@ -947,13 +865,12 @@ The zone and the state come from `[scoring]` ("Scoring" above).
 
 - No real positions in the repository. Tests and documentation images use
   synthetic tracks and the built-in placeholder model. Aircraft models made
-  from proprietary CAD stay in `$FLIGHT_HUD_DATA/models/`.
+  from proprietary CAD stay in `$FLIGHT_REPLAY_DATA/models/`.
 - Everything the 2D layer draws goes through `hud/draw.py`.
 - Every overlay and environment variant is optional and selectable.
 
 ## 6. Open points
 
-- The project name, after S3.
 - Whether the encoder should read frames straight from the GPU. Only worth
   doing if the copy to memory turns out to limit speed.
 
@@ -978,7 +895,7 @@ from near the ground, two aircraft with trails, and a portrait frame.
 4. Only when the change is understood and wanted, regenerate the references
    on the NVIDIA GPU, look at every new image, and commit them together with
    the new bounds and lock file:
-   `FLIGHT_HUD_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA uv run pytest tests/test_scene_reference.py`.
+   `FLIGHT_REPLAY_UPDATE_REFERENCE=1 WGPUPY_WGPU_ADAPTER_NAME=NVIDIA uv run pytest tests/test_scene_reference.py`.
    A change that is not wanted is fixed in the scene code, or the old
    bounds stay.
 
