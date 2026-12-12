@@ -118,7 +118,7 @@ answer.
 | Speed | speed over the ground (horizontal: north and east only) | equals true airspeed only without wind; indicated airspeed is lower than true by about 2 % per 300 m of height |
 | Height above ground | altitude minus the scene's ground level (`[environment] ground`) | right over flat ground only |
 | Load factor | local quadratic fit to the positions over 0.8 s, along the body's vertical axis | steady 2 G turn at 10 Hz: within 0.002 G (0.007 G with positions rounded to 1 cm); pull-up: 0.005 G (0.011 G); a change from 1 to 2 G within one second: up to 0.19 G off at any sample rate (the fit's window smooths it); no value within 0.4 s of the ends of the data or across a gap |
-| Scoring and time on target | the scoring rule of the scene file (`[scoring]`) on a 0.05 s grid that ends at the end of the recording | as good as the rule matches the referee's; the start and end of scoring can differ by a grid step, the win is found inside its step |
+| Scoring and time on target | the scoring rule of the scene file (`[scoring]`) on a 0.05 s grid that ends at the end of the recording, with each aircraft's appearance and removal as samples of their own (nothing scores after a removal) | as good as the rule matches the referee's; the start and end of scoring can differ by a grid step, the win is found inside its step |
 | Pose between samples | a cubic curve through the samples (`[output] interpolation = "smooth"`, see SCENE.md) | 10 Hz data: position within 0.012 cm of the truth on a turn and a pull-up (straight lines: 1.4 and 1.9 cm), attitude within 0.03 deg in a roll reversal (slerp: 0.73 deg); no jumps of speed or turn rate at samples |
 | Throttle, control surfaces | nothing | not shown |
 

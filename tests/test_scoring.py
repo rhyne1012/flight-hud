@@ -225,3 +225,75 @@ def test_no_overlay_keeps_the_rule():
     config = parse_scene(apply_overrides(data, Overrides(no_overlay=True)))
     assert config.scoring.max_range == 60.0
     assert config.overlay is not None and not config.overlay.show
+
+
+# --- an aircraft removed during the recording ------------------------------------------
+
+
+def _removal_acmi(path, removed_at: float, score_at_removal: float | None = None):
+    """Two still aircraft 30 m apart, 101 behind 102 and pointing at it (so
+    101 scores from the start), 101 removed at ``removed_at``; the recording
+    goes on to 2 s. With ``score_at_removal``, 101 and 102 carry the file's
+    scoring channels: 101 scores throughout, its ScoreTime the time since 0
+    (written last as ``score_at_removal`` at the removal)."""
+    import math
+
+    from flight_replay.scene.frames import EARTH_RADIUS_M
+
+    lat0, lon0 = 10.0, 20.0
+    lines = ["FileType=text/acmi/tacview", "FileVersion=2.2",
+             "0,ReferenceTime=2026-01-01T00:00:00Z",
+             f"0,ReferenceLongitude={lon0}", f"0,ReferenceLatitude={lat0}"]  # fmt: skip
+    times = sorted({*np.round(np.arange(0, 2.0001, 0.01), 6).tolist(), removed_at})
+    for t in times:
+        lines.append(f"#{t:.4f}")
+        for key, north in (("101", 0.0), ("102", 30.0)):
+            if key == "101" and t > removed_at:
+                continue
+            lat = math.degrees(north / EARTH_RADIUS_M)
+            extra = f",Name={key}" if t == 0 else ""
+            if score_at_removal is not None:
+                s = score_at_removal if (key == "101" and t == removed_at) else t
+                scoring = 1 if key == "101" else 0
+                extra += f",Scoring={scoring},ScoreTime={s if key == '101' else 0.0:.4f}"
+            lines.append(f"{key},T={lon0 * 0:.9f}|{lat:.9f}|100|0|0|0{extra}")
+        if t == removed_at:
+            lines.append("-101")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _removal_timeline(tmp_path, removed_at, source, score_at_removal=None):
+    from flight_replay.scene.config import load_scene
+
+    _removal_acmi(tmp_path / "removed.acmi", removed_at, score_at_removal)
+    (tmp_path / "s.toml").write_text(f'input = "removed.acmi"\n[scoring]\nsource = "{source}"\n')
+    return load_scene(tmp_path / "s.toml").scoring()
+
+
+@pytest.mark.parametrize("removed_at", [0.973, 0.95])  # between grid samples, on one
+@pytest.mark.parametrize("source", ["computed", "file"])
+def test_no_score_after_an_aircraft_is_removed(tmp_path, removed_at, source):
+    """101 is in the zone from 0 until its removal: its summed time is the
+    time it existed, it stops scoring at the removal, and it does not win
+    (1 s) after it is gone."""
+    sc = _removal_timeline(tmp_path, removed_at, source,
+                           removed_at if source == "file" else None)  # fmt: skip
+    assert sc.source == source
+    a = sc.keys.index("101")
+    assert sc.score[a, -1] == pytest.approx(removed_at, abs=1e-6)
+    assert sc.score_at(a, 1.5) == pytest.approx(removed_at, abs=1e-6)
+    assert sc.scoring_at(a, removed_at - 0.005)
+    assert not sc.scoring_at(a, removed_at + 0.0005)
+    assert not sc.scoring_at(a, 1.5)
+    assert sc.winner() is None
+
+
+def test_a_score_written_at_the_removal_counts(tmp_path):
+    """The file's last total for 101, written at its removal between grid
+    samples, is its final score; here it reaches the winning time."""
+    sc = _removal_timeline(tmp_path, 0.9995, "file", 0.9995)
+    a = sc.keys.index("101")
+    assert sc.score[a, -1] == pytest.approx(0.9995)
+    who, when = sc.winner()
+    assert who == a and 0.95 < when <= 0.9995  # within its last step, before the removal
