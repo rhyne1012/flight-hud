@@ -146,7 +146,7 @@ fleet = { show = { groups = ["B"] } }
 ```
 
 ```bash
-flight-replay scene preview --scene fleet.toml -o sheet.png
+flight-replay scene clip --scene fleet.toml -o fleet.mp4
 ```
 
 各場景之飛機模型皆可替換：於 `[models.NAME]` 指定 GLB 或 OBJ 檔，或以

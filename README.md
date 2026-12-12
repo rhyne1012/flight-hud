@@ -162,7 +162,7 @@ fleet = { show = { groups = ["B"] } }
 ```
 
 ```bash
-flight-replay scene preview --scene fleet.toml -o sheet.png
+flight-replay scene clip --scene fleet.toml -o fleet.mp4
 ```
 
 The aircraft model can be swapped in every scene: a GLB or OBJ file under
