@@ -659,7 +659,10 @@ duels and says so; `flight-replay scene fleet` lists every table and
 option. The duel's tables that a fleet uses are the same: `[output]`,
 `[environment]`, `[models.NAME]` and `[[shot]]`. A fleet plays at one
 speed (`[output] speed`): `[[tempo]]` and `[[hold]]` are refused in a fleet
-scene, so its video time is its flight time over the speed.
+scene, so its video time is its flight time over the speed, and a shot's
+`blend_clock = "video"` and `turn_clock = "video"` are kept by telling them
+in flight seconds (two video seconds of blend at speed 2 are four flight
+seconds).
 The code is `scene/fleet/` (`config.py` the file, `style.py` colours and
 opacity, `renderer.py` one picture, `annotate.py` the 2D layer,
 `compose.py` panels and frame) and `source/tracks.py`.

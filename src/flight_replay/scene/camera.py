@@ -869,6 +869,20 @@ class Shot:
     keep: bool = True
     clock: str = "flight"  # what ``blend`` counts: flight seconds, or video seconds ("video")
 
+    def at_one_speed(self, speed: float) -> Shot:
+        """This shot in a scene that plays all of its flight at one ``speed``
+        (no slow motion or holds: a fleet scene), told in flight seconds: a
+        video second is ``speed`` flight seconds there, so a blend counted in
+        video seconds (``clock``) and a circling counted in them
+        (``turn_clock``) become the same counted in flight seconds. The same
+        motion whatever time map the director is given."""
+        cam = self.camera
+        if getattr(cam, "turn_clock", None) == "video" and speed != 1.0:  # (at 1 the same)
+            turn = {"turn_rate": cam.turn_rate / speed, "turn_clock": "flight"}
+            cam = cam.model_copy(update=turn)
+        blend = self.blend * speed if self.clock == "video" else self.blend
+        return Shot(self.start, cam, blend, self.keep, "flight")
+
 
 def ease(s: float) -> float:
     """0 to 1 with zero slope and zero curvature at both ends (smootherstep),

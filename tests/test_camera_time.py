@@ -207,5 +207,45 @@ def test_digits_and_label_moves_count_video_seconds_at_any_speed(speed):
     assert ov.plan_key(g) != _overlay(TimeMap(speed=1.0)).plan_key(g)
 
 
+# --- fleet scenes and blend_clock --------------------------------------------------------
+
+
+@pytest.mark.parametrize("speed", [0.5, 2.0])
+def test_a_shot_at_one_speed_is_the_same_motion_in_flight_seconds(speed):
+    """A fleet scene plays at one speed: its shots are told in flight
+    seconds, and move as the same shots would on a director that knows the
+    speed."""
+    tracks = _tracks()
+    video = [Shot(0.0, Fit(smooth=0.3)),
+             Shot(1.0, Follow(turn_rate=20.0, smooth=0.3), blend=2.0, clock="video")]  # fmt: skip
+    knows = Director(video, TimeMap(speed=speed))
+    told = [s.at_one_speed(speed) for s in video]
+    assert told[1].clock == "flight" and told[1].blend == pytest.approx(2.0 * speed)
+    for director in (Director(told), Director(told, TimeMap(speed=speed))):
+        assert director.blend_end(1) == pytest.approx(knows.blend_end(1))
+        for t in (0.5, 1.0 + 0.3 * speed, 1.0 + 1.7 * speed, 6.0):
+            a, b = knows.view(t, tracks), director.view(t, tracks)
+            assert np.allclose(a.eye, b.eye, atol=1e-6) and np.allclose(a.up, b.up, atol=1e-9)
+
+
+def test_fleet_scene_keeps_blend_clock(tmp_path):
+    import runpy
+    from pathlib import Path
+
+    from flight_replay.scene.fleet.config import load_fleet_scene
+
+    make = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "make_fleet.py"))
+    np.savez(tmp_path / "fleet.npz", **make["simulate"](4, 0))
+    data = {
+        "tracks": {"file": str(tmp_path / "fleet.npz")},
+        "output": {"size": "320x180", "speed": 2.0},
+        "shot": [{"camera": "follow"},
+                 {"from": 1.0, "camera": "follow", "bearing": 90, "blend": 2.0,
+                  "blend_clock": "video"}],
+    }  # fmt: skip
+    s = load_fleet_scene(tmp_path / "s.toml", data)
+    assert s.director().blend_end(1) == pytest.approx(5.0)  # two video seconds at speed 2
+
+
 def test_every_pair_is_listed():
     assert len(list(itertools.permutations(MODES, 2))) == len(MODES) * (len(MODES) - 1)
