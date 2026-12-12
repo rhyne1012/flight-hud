@@ -4,8 +4,9 @@ For a scene file (with an [overlay]) and a frame rate it places the blocks
 at every frame of the clip, as ``scene clip`` draws them, and reports per
 block, in reference pixels of a frame 1080 lines high:
 
-- the block's offset from its aircraft (the centre of the box minus the
-  point its leader starts from) at every frame (``--csv``);
+- the block's offset from its aircraft (the box's top-left corner minus
+  the point its leader starts from; a block grows downwards when a row is
+  added, so that corner stays put) at every frame (``--csv``);
 - the largest change of that offset and of the box's screen position from
   one frame to the next, outside cuts and, separately, at cuts;
 - moves per minute of video and the shortest dwell between two moves (a
@@ -121,12 +122,12 @@ def report(fr: Frames, fps: float) -> dict:
     out = {}
     minutes = max(fr.video[-1] - fr.video[0] + 1 / fps, 1e-9) / 60.0
     for i, boxes in fr.boxes.items():
-        centre = np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, (boxes[:, 1] + boxes[:, 3]) / 2], -1)
-        offset = centre - fr.anchors[i]
+        corner = boxes[:, :2]
+        offset = corner - fr.anchors[i]
         d_off = np.full(len(offset), np.nan)
         d_pos = np.full(len(offset), np.nan)
         d_off[1:] = np.hypot(*(offset[1:] - offset[:-1]).T)
-        d_pos[1:] = np.hypot(*(centre[1:] - centre[:-1]).T)
+        d_pos[1:] = np.hypot(*(corner[1:] - corner[:-1]).T)
         steady = ~fr.cut
         cut = fr.cut
 
@@ -154,6 +155,8 @@ def report(fr: Frames, fps: float) -> dict:
             if not (np.isfinite(a).all() and np.hypot(*a) >= flip_px):
                 continue
             for j in range(k + 1, min(k + FLIP_FRAMES + 1, len(step))):
+                if cut[j]:
+                    break  # the next shot's moves are its own
                 b = step[j]
                 if np.isfinite(b).all() and np.hypot(*b) >= flip_px and a @ b < 0:
                     flips.append(round(float(fr.video[k]), 3))
@@ -180,8 +183,7 @@ def offsets_csv(fr: Frames, path: Path) -> None:
     for k in range(len(fr.video)):
         cells = [f"{fr.video[k]:.4f}", f"{fr.paces[k]:.4f}", str(int(fr.cut[k]))]
         for i, boxes in fr.boxes.items():
-            c = np.array([(boxes[k, 0] + boxes[k, 2]) / 2, (boxes[k, 1] + boxes[k, 3]) / 2])
-            d = c - fr.anchors[i][k]
+            d = boxes[k, :2] - fr.anchors[i][k]
             cells += ["" if not math.isfinite(v) else f"{v:.2f}" for v in d]
         rows.append(",".join(cells))
     path.write_text("\n".join(rows) + "\n")
