@@ -185,3 +185,27 @@ def test_a_command_that_draws_text_prints_no_fontconfig_warning(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "Fontconfig warning" not in r.stderr
+
+
+def test_cpu_count_is_the_cpus_this_process_may_use(monkeypatch):
+    import os
+
+    from flight_replay import machine
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 14, raising=False)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(14)), raising=False)
+    assert machine.usable_cpus() == 14
+    assert "14 CPUs usable" in machine.jobs_note(2)
+
+
+def test_hud_clip_prints_the_jobs_note(tmp_path):
+    from pathlib import Path
+
+    log = Path(__file__).parent / "anchors" / "stab-30s" / "flight.ulg"
+    out = tmp_path / "c.mp4"
+    r = runner.invoke(app, ["hud", "clip", str(log), "--from", "1", "--to", "1.1", "--size",
+                            "160x90", "--jobs", "1", "-o", str(out)])  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "1 job: " in r.output and "CPUs usable, load average" in r.output
+    assert out.stat().st_size > 0
