@@ -14,6 +14,9 @@ Three kinds, all warnings (the scene still renders):
   ratio.
 - **Changes at the decisive moments.** A cut inside a scoring interval, a
   blend that overlaps one, or a change within half a second of the win.
+- **Slow motion in a blend.** A blend counted in flight seconds that runs
+  through a ``[[tempo]]`` range or a ``[[hold]]`` changes its pace on the
+  way (it slows with the flight, stops in a hold).
 - **Lost aircraft.** In every shot each aircraft the shot frames (the one
   it looks at, or the group it keeps in frame; during a blend those the
   blend keeps in view) is checked every ``SAMPLE_S`` seconds: its position
@@ -80,18 +83,30 @@ def blend_rates(
     eye_limit: float = EYE_RATE_LIMIT,
     turn_limit: float = TURN_RATE_LIMIT,
 ) -> list[BlendRate]:
-    """The peak rates of every blend; ``speed`` is flight seconds per video second."""
+    """The peak rates of every blend; ``speed`` is flight seconds per video
+    second. With slow motion (``director.tempo``) a blend counted in flight
+    seconds moves the camera more slowly where the flight is slowed; one
+    counted in video seconds (``blend_clock``) keeps its pace."""
     out = []
+    tm = director.tempo
     for i, shot in enumerate(director.shots):
         if i == 0 or shot.blend <= 0:
             continue
         L = shot.blend
+        video = shot.clock == "video"
+        p0 = tm.pace(shot.start, "left")
         eye, eye_ms, eye_at, turn, turn_at = 0.0, 0.0, shot.start, 0.0, shot.start
         for s in np.linspace(0.0, 1.0 - DS, BLEND_SAMPLES):
-            t = shot.start + s * L
-            v0 = director.blend_view(i, t, float(s), tracks)
-            v1 = director.blend_view(i, t, float(s) + DS, tracks)
-            per_s = speed / (DS * L)  # share step -> per video second
+            if video:
+                p = p0 + s * L * speed
+                t = float(tm.flight(p))
+                per_s = 1.0 / (DS * L)  # share step -> per video second
+            else:
+                t = shot.start + s * L
+                p = tm.pace(t)
+                per_s = speed * tm.base_rate(t) / (DS * L)
+            v0 = director.blend_view(i, t, float(s), tracks, p)
+            v1 = director.blend_view(i, t, float(s) + DS, tracks, p)
             moved = float(np.linalg.norm(v1.eye - v0.eye))
             dist = max(float(np.linalg.norm(v0.target - v0.eye)), 1e-6)
             if moved / dist * per_s > eye:
@@ -190,7 +205,7 @@ def changes_in_scoring(director: Director, ev: dict) -> list[str]:
     for i, shot in enumerate(director.shots):
         if i == 0:
             continue
-        a, b = shot.start, shot.start + shot.blend
+        a, b = shot.start, director.blend_end(i)
         kind = f"blend {a:.2f}-{b:.2f} s" if shot.blend > 0 else f"cut at {a:.2f} s"
         what = f"shot {i + 1} ({shot.camera.name}): {kind}"
         for sc in d["scoring"]:
@@ -204,6 +219,33 @@ def changes_in_scoring(director: Director, ev: dict) -> list[str]:
         w = d.get("winner")
         if w and a - 0.5 <= w["t"] <= b + 0.5:
             lines.append(f"{what} at the win of {who(w['aircraft'])}, {w['t']:.2f} s")
+    return lines
+
+
+def tempo_in_blends(director: Director) -> list[str]:
+    """Blends counted in flight seconds that run through slow motion or a
+    hold: the camera's move slows with the flight, or stops in mid-blend."""
+    tm = director.tempo
+    lines = []
+    for i, shot in enumerate(director.shots):
+        if i == 0 or shot.blend <= 0 or shot.clock == "video":
+            continue
+        a, b = shot.start, shot.start + shot.blend
+        what = f"shot {i + 1} ({shot.camera.name}): blend {a:.2f}-{b:.2f} s"
+        for tp in tm.tempos:
+            lo, hi = tp.start - tp.ease, tp.end + tp.ease
+            if lo < b and hi > a:
+                lines.append(
+                    f"{what} runs through the tempo {tp.start:g}-{tp.end:g} s (with its eases "
+                    f"{lo:.2f}-{hi:.2f} s): its pace changes on the way; move it, or set "
+                    'blend_clock = "video" to keep its pace'
+                )
+        for h in tm.holds:
+            if a < h.at < b:
+                lines.append(
+                    f"{what} contains the hold at {h.at:g} s: the camera stops in mid-blend; "
+                    'move it, or set blend_clock = "video" to let it run on through the hold'
+                )
     return lines
 
 

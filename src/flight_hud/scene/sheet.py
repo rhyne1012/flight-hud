@@ -17,6 +17,12 @@ smaller.
   seconds of flight; under it, the fight's facts (``scene events``): each
   scoring interval as a bar in the scoring aircraft's colour, each merge
   and the win as a tick.
+- With slow motion or holds (``scene/tempo.py``) panels are chosen by pace
+  (video time), so a slowed stretch gets more of them, as it gets more of
+  the video. Each panel's caption names its rate (``1/4\u00d7``) or ``HOLD`` with
+  the seconds held so far; a lane of the timeline shows each slowed range
+  (its eases shaded) with its rate, and each hold as a diamond with its
+  length.
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ class PanelInfo:
     shot: int  # index
     blend: float | None  # share of the blend into ``shot`` done, or None
     mark: str  # "", "CUT" or "NEW"
+    tempo: str = ""  # the rate at the panel (rate_text, "HOLD 0.4 s"), "" at the normal rate
 
 
 @dataclass(frozen=True)
@@ -119,16 +126,30 @@ def strip_times(around: float, step: float, count: int, low: float, high: float)
 
 
 def panel_infos(director, times: Sequence[float]) -> list[PanelInfo]:
+    """Caption facts of panels at ``times`` (paces, ``scene/tempo.py``)."""
+    from flight_hud.scene.tempo import rate_text
+
+    tm = director.tempo
     out = []
     prev = None
-    for t in times:
+    for p in times:
+        t = float(tm.flight(p))
         i = director.active(t)
-        share = director.blending(t)
+        share = director.blending(t, p)
+        tempo = ""
+        if not tm.identity:
+            k = tm.held(p)
+            if k is not None:
+                tempo = f"HOLD {(p - tm.hold_span(k)[0]) / tm.speed:.1f} s"
+            else:
+                r = tm.rate(p)
+                if abs(r - 1.0) > 0.005:
+                    tempo = rate_text(round(r, 3), "fraction")
         mark = ""
         if prev is not None and i != prev:
             changed = director.shots[prev + 1 : i + 1]
             mark = "NEW" if all(s.blend > 0 for s in changed) else "CUT"
-        out.append(PanelInfo(float(t), i, share, mark))
+        out.append(PanelInfo(t, i, share, mark, tempo))
         prev = i
     return out
 
@@ -150,16 +171,19 @@ def compose(
     columns: int,
     title: str = "",
     marks: Sequence[Mark] = (),
+    tempo=None,
 ) -> np.ndarray:
     """Lay the panels out in rows under a title and a timeline. ``shots`` are
     (start, blend, end, camera name) of every shot; ``span`` is the time the
-    timeline covers; ``marks``, if any, get a lane under the timeline."""
+    timeline covers; ``marks``, if any, get a lane under the timeline;
+    ``tempo`` (a ``TimeMap`` with ranges or holds) gets a lane of its own."""
+    lanes = bool(tempo is not None and not tempo.identity)
     ph, pw = frames[0].shape[:2]
     cols = max(1, min(columns, len(frames)))
     rows = -(-len(frames) // cols)
     cap = max(16, round(pw / 22))
     width = cols * pw + (cols + 1) * GAP
-    head = header_height(cap, bool(marks))
+    head = header_height(cap, bool(marks)) + (cap if lanes else 0)
     height = head + rows * (ph + cap) + (rows + 1) * GAP
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
@@ -226,6 +250,9 @@ def compose(
             tx = a + 3 if a + 3 + tw <= bar_x + bar_w else a - 3 - tw  # keep it on the sheet
             canvas.drawString(m.text, tx, lane + cap * 0.95, small, paint)  # under the bars
 
+    if lanes:
+        _tempo_lane(canvas, tempo, x_of, lane + (cap * 1.15 if marks else 0.0), cap, small, t0, t1)
+
     sampling = skia.SamplingOptions(skia.FilterMode.kLinear)
     for k, (frame, info) in enumerate(zip(frames, infos, strict=True)):
         r, c = divmod(k, cols)
@@ -247,13 +274,56 @@ def compose(
         camera = shots[info.shot][3]
         left = f"{k + 1}  {info.t:.2f} s  shot {info.shot + 1} {camera}"
         canvas.drawString(left, text_x, y + cap * 0.75, font, dark)
+        right = ""
         if info.blend is not None:
             right = f"blend {info.shot}>{info.shot + 1} {info.blend:.0%}"
+        if info.tempo:
+            right = f"{info.tempo}  {right}" if right else info.tempo
+        if right:
             canvas.drawString(
                 right, x + pw - font.measureText(right) - 4, y + cap * 0.75, font, dark
             )
         canvas.drawImageRect(to_image(frame), skia.Rect.MakeXYWH(x, y + cap, pw, ph), sampling)
     return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType)
+
+
+def _tempo_lane(canvas, tempo, x_of, y: float, cap: int, font, t0: float, t1: float) -> None:
+    """Slowed ranges as bars (eases shaded) with their rate; holds as diamonds
+    with their length in video seconds."""
+    from flight_hud.scene.tempo import rate_text
+
+    teal = skia.ColorSetRGB(120, 200, 215)
+    light = skia.ColorSetARGB(110, 120, 200, 215)
+    paint = skia.Paint(Color=teal, AntiAlias=True)
+    for tp in tempo.tempos:
+        if tp.end + tp.ease < t0 or tp.start - tp.ease > t1:
+            continue
+        a, b = x_of(tp.start - tp.ease), x_of(tp.start)
+        c, d = x_of(tp.end), x_of(tp.end + tp.ease)
+        h = cap * 0.35
+        canvas.drawRect(skia.Rect.MakeLTRB(a, y + cap * 0.1, b, y + cap * 0.1 + h),
+                        skia.Paint(Color=light))  # fmt: skip
+        canvas.drawRect(skia.Rect.MakeLTRB(c, y + cap * 0.1, d, y + cap * 0.1 + h),
+                        skia.Paint(Color=light))  # fmt: skip
+        canvas.drawRect(skia.Rect.MakeLTRB(b, y + cap * 0.1, max(c, b + 2), y + cap * 0.1 + h),
+                        skia.Paint(Color=teal))  # fmt: skip
+        canvas.drawString(rate_text(tp.rate), b + 2, y + cap * 0.95, font, paint)
+    for h in tempo.holds:
+        if not t0 <= h.at <= t1:
+            continue
+        x = x_of(h.at)
+        r = cap * 0.28
+        path = skia.Path()
+        path.moveTo(x, y + cap * 0.27 - r)
+        path.lineTo(x + r, y + cap * 0.27)
+        path.lineTo(x, y + cap * 0.27 + r)
+        path.lineTo(x - r, y + cap * 0.27)
+        path.close()
+        canvas.drawPath(path, paint)
+        text = f"hold {h.length:g} s"
+        tw = font.measureText(text)
+        tx = x + r + 2 if x + r + 2 + tw <= x_of(t1) else x - r - 2 - tw
+        canvas.drawString(text, tx, y + cap * 0.95, font, paint)
 
 
 def header_height(cap: int, marks: bool) -> int:
@@ -271,7 +341,7 @@ def _nice_step(span: float) -> float:
 
 def render_sheet(
     scene,
-    times: Sequence[float],
+    times: Sequence[float],  # paces (flight times without tempo or holds)
     panel_width: int = 480,
     columns: int = 4,
     overlay: bool = True,
@@ -314,5 +384,6 @@ def render_sheet(
 
         ev = fight_events(from_scene(scene))
         marks = event_marks(ev, {a.key: a.color for a in scene.aircraft})
-    rgba = compose(frames, infos, shots, span or (scene.start, scene.end), columns, title, marks)
+    rgba = compose(frames, infos, shots, span or (scene.start, scene.end), columns, title, marks,
+                   getattr(scene, "tempo", None))  # fmt: skip
     return rgba, SheetTimes(setup, plan_s, first_s, render_s, len(frames))

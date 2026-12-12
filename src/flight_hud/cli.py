@@ -908,9 +908,21 @@ def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_
 def scene_frame(
     acmi: AcmiArg = None,
     at: Annotated[
-        float, typer.Option("--at", help="Flight time, seconds from the file's start.")
-    ] = ...,
+        float | None,
+        typer.Option(
+            "--at",
+            help="Flight time, seconds from the file's start (at a hold: its first frame).",
+        ),
+    ] = None,
     out: Annotated[Path, typer.Option("--out", "-o", help="PNG file to write.")] = ...,
+    video: Annotated[
+        float | None,
+        typer.Option(
+            "--video",
+            help="Video time instead of --at: seconds from the clip's first frame, with its "
+            "slow motion and holds ([[tempo]], [[hold]]); reaches the frames inside a hold.",
+        ),
+    ] = None,
     scene: SceneOpt = None,
     camera: SceneCameraOpt = None,
     target: TargetOpt = None,
@@ -934,7 +946,7 @@ def scene_frame(
 
     The frame shows the shot that is active at --at (blended, if it is
     within a shot's blend) and the overlay, exactly as the clip shows them
-    then.
+    then. --video picks the frame by its time in the clip's video instead.
     """
     from flight_hud.preview import save_png
     from flight_hud.scene.clip import render_frame
@@ -948,17 +960,33 @@ def scene_frame(
                 elevation, fov, turn_rate, ground, background, size, no_overlay,
             ),
         )  # fmt: skip
-        if not 0.0 <= at <= s.file.duration:
-            raise ValueError(f"--at must be within 0 to {s.file.duration:.1f} s (file length)")
+        tm = s.tempo
+        if (at is None) == (video is None):
+            raise ValueError("give the frame's time with either --at (flight) or --video")
+        if at is not None:
+            if not 0.0 <= at <= s.file.duration:
+                raise ValueError(f"--at must be within 0 to {s.file.duration:.1f} s (file length)")
+            pace = tm.pace(at, "left")
+        else:
+            length = s.video_s
+            if not 0.0 <= video <= length:
+                raise ValueError(f"--video must be within 0 to {length:.2f} s (the clip's video)")
+            pace = tm.video_to_pace(video, s.start)
+        t = float(tm.flight(pace))
         renderer = s.renderer()
-        save_png(render_frame(renderer, at, s.overlay(renderer)), out)
+        save_png(render_frame(renderer, pace, s.overlay(renderer)), out)
         director = renderer.director
-        i = director.active(at)
-        share = director.blending(at)
+        i = director.active(t)
+        share = director.blending(t, pace)
         blend = "" if share is None else f", {share:.0%} blended from shot {i}"
-    typer.echo(
-        f"wrote {out} (t = {at:g} s: shot {i + 1}, {s.shots[i].camera.name}{blend})", err=True
-    )
+        when = f"t = {t:g} s"
+        if not tm.identity:
+            from flight_hud.scene.tempo import rate_text
+
+            held = tm.held(pace)
+            rate = "hold" if held is not None else rate_text(tm.rate(pace) or 0.0, "decimal")
+            when += f", video {(pace - tm.clip_span(s.start, s.end)[0]) / s.speed:.3f} s, {rate}"
+    typer.echo(f"wrote {out} ({when}: shot {i + 1}, {s.shots[i].camera.name}{blend})", err=True)
 
 
 @scene_app.command(name="clip")
@@ -1060,8 +1088,9 @@ def scene_preview(
         float | None,
         typer.Option(
             min=0.001,
-            help="Seconds of flight between panels, instead of --count. In a strip: "
-            "the step between frames (default: one video frame).",
+            help="Seconds between panels, instead of --count. In a strip: the step between "
+            "frames (default: one video frame). With slow motion or holds these are video "
+            "seconds times the speed (flight seconds at the normal rate).",
         ),
     ] = None,
     start: Annotated[
@@ -1094,6 +1123,14 @@ def scene_preview(
             help="Mark the fight's scoring intervals, merges and win under the timeline.",
         ),
     ] = True,
+    video: Annotated[
+        bool,
+        typer.Option(
+            "--video",
+            help="--at and --strip are video seconds from the clip's first frame (with its "
+            "slow motion and holds), not flight seconds: to see frames inside a hold.",
+        ),
+    ] = False,
     panel_width: Annotated[
         int, typer.Option(min=64, max=1920, help="Width of each panel, pixels.")
     ] = 480,
@@ -1111,7 +1148,9 @@ def scene_preview(
     captioned with its number, flight time, shot number and camera, and
     during a blend the share done; a panel whose shot changed is marked CUT
     or NEW (through a blend). A timeline of the shots runs across the top
-    with a tick for each panel.
+    with a tick for each panel. With slow motion or holds, evenly spread
+    panels are spread over the video, each caption names its rate or hold,
+    and the timeline shows the ranges and holds.
     """
     from flight_hud.preview import save_png
     from flight_hud.scene.config import Overrides
@@ -1126,30 +1165,47 @@ def scene_preview(
             raise ValueError(
                 f"--from and --to must lie within 0 to {s.file.duration:.2f} s, from before to"
             )
+        # Panels are chosen by pace (video time at the normal rate; the flight time
+        # unless the scene has slow motion or holds, scene/tempo.py).
+        tm = getattr(s, "tempo", None)
+        if tm is None or tm.identity:
+            from flight_hud.scene.tempo import TimeMap
+
+            tm = TimeMap(speed=s.speed)
+        p_lo, p_hi = tm.pace(lo, "left"), tm.pace(hi, "right")
+        clip0 = tm.pace(s.start, "left")
+        length = tm.video_length(s.start, s.end)
+
+        def pace_of(x: float, what: str) -> float:
+            if video:
+                if not 0.0 <= x <= length + 1e-9:
+                    raise ValueError(f"{what} needs video times within 0 to {length:.2f} s")
+                return clip0 + x * s.speed
+            if not 0.0 <= x <= s.file.duration:
+                raise ValueError(f"{what} needs times within 0 to {s.file.duration:.2f} s")
+            return tm.pace(x, "left")
+
+        name = scene.name if scene else s.file.path.name
+        unit = "s of video" if video else "s"
         if at is not None:
-            times = sorted(float(x) for x in at.split(",") if x.strip())
-            if not times or not all(0.0 <= x <= s.file.duration for x in times):
-                raise ValueError(f"--at needs times within 0 to {s.file.duration:.2f} s")
-            title = (
-                f"{scene.name if scene else s.file.path.name}: {len(times)} panels at chosen times"
-            )
-            span = (min(lo, times[0]), max(hi, times[-1]))
+            given = sorted(float(x) for x in at.split(",") if x.strip())
+            if not given:
+                raise ValueError("--at needs at least one time")
+            times = [pace_of(x, "--at") for x in given]
+            title = f"{name}: {len(times)} panels at chosen times"
+            span = (min(lo, float(tm.flight(times[0]))), max(hi, float(tm.flight(times[-1]))))
         elif strip is not None:
-            if not 0.0 <= strip <= s.file.duration:
-                raise ValueError(f"--strip must be within 0 to {s.file.duration:.2f} s")
             step = every or s.speed / s.fps
-            times = strip_times(strip, step, count or 12, lo, hi)
-            title = (
-                f"{scene.name if scene else s.file.path.name}: strip around {strip:g} s, "
-                f"every {step:.3g} s"
-            )
-            span = (times[0], times[-1])
+            times = strip_times(pace_of(strip, "--strip"), step, count or 12, p_lo, p_hi)
+            title = f"{name}: strip around {strip:g} {unit}, every {step:.3g} s"
+            span = (float(tm.flight(times[0])), float(tm.flight(times[-1])))
+            if span[1] - span[0] < 0.2:  # a strip inside a hold: show where it is
+                span = (max(0.0, span[0] - 0.5), min(s.file.duration, span[1] + 0.5))
         else:
-            times = sheet_times(lo, hi, count, every)
-            title = (
-                f"{scene.name if scene else s.file.path.name}: {len(times)} panels, "
-                f"{lo:.2f} - {hi:.2f} s"
-            )
+            times = sheet_times(p_lo, p_hi, count, every)
+            title = f"{name}: {len(times)} panels, {lo:.2f} - {hi:.2f} s"
+            if not tm.identity:
+                title += f" ({(p_hi - p_lo) / s.speed:.2f} s of video)"
             span = (lo, hi)
         fleet = getattr(s, "is_fleet", False)
         rgba, took = render_sheet(
@@ -1245,6 +1301,7 @@ def scene_check(
             max_eye_rate, max_turn_rate,
         )  # fmt: skip
         warnings += shotcheck.changes_in_scoring(director, fight_events(from_scene(s)))
+        warnings += shotcheck.tempo_in_blends(director)
         for w in warnings:
             typer.echo(f"warning   {w}")
     typer.echo(f"ok, {len(warnings)} warnings" if warnings else "ok", err=True)
