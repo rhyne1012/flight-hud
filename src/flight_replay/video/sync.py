@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import math
 import multiprocessing as mp
 import os
@@ -149,8 +150,12 @@ def scan(
     t = np.array([r[0] for r in rows])
     up = np.array([r[1] for r in rows]).reshape(-1, 3)
     score = np.array([r[2] for r in rows])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, t=t, up=up, score=score)
+    from flight_replay.outputs import write_atomic
+
+    buf = io.BytesIO()
+    np.savez(buf, t=t, up=up, score=score)
+    with contextlib.suppress(OSError):  # a cache that cannot be written only costs time
+        write_atomic(path, buf.getvalue())  # whole or not at all: workers may scan alike
     return Track(t, up, score)
 
 
@@ -362,8 +367,9 @@ def save_sync(sync: Sync, path: str | Path, log: str = "") -> None:
         *(f"  [{a:.1f}, {b:.1f}, {o:.4f}]," for a, b, o in sync.windows),
         "]",
     ]
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text("\n".join(lines) + "\n")
+    from flight_replay.outputs import write_atomic
+
+    write_atomic(path, ("\n".join(lines) + "\n").encode())  # beside it, then moved into place
 
 
 def load_sync(path: str | Path) -> Sync:

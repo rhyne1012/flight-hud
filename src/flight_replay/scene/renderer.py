@@ -17,7 +17,7 @@ from flight_replay.scene.environment import Environment
 from flight_replay.scene.frames import flight_poses, ned_to_world, object_matrix
 from flight_replay.scene.model import Model, merged
 from flight_replay.scene.readback import Target
-from flight_replay.scene.screen import NEAR_M, CoveragePass, Projector, drawn
+from flight_replay.scene.screen import NEAR_M, CoveragePass, Projector, camera_view
 from flight_replay.scene.shadow import GroundShadows
 from flight_replay.timeline import FlightData
 
@@ -256,7 +256,7 @@ class SceneRenderer:
         last = self._last_view
         if last is not None and last[0] == pace:
             return last[1]
-        v = drawn(self.director.view_pace(pace, self.tracks), self.size[0] / self.size[1])
+        v = camera_view(self.director, pace, self.tracks, self.size)
         self._last_view = (pace, v)
         return v
 

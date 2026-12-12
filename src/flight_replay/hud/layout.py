@@ -163,6 +163,23 @@ def load_layout(path: str | Path | None = None) -> Layout:
     return layout
 
 
+def layout_files(path: str | Path | None) -> list[Path]:
+    """The files of the user's that loading the layout ``path`` reads: the
+    layout file and its extensions (none for a built-in layout), for the
+    output guard."""
+    if path is None:
+        return []
+    path = Path(path)
+    if not path.is_file():
+        return []
+    try:
+        ext = tomllib.loads(path.read_text()).get("extensions")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return [path]
+    names = [str(p) for p in ext] if isinstance(ext, list) else []
+    return [path, *(path.parent / n for n in names)]
+
+
 def _explain(where: str, err: ValidationError) -> str:
     lines = [f"{where}: invalid layout"]
     for e in err.errors():

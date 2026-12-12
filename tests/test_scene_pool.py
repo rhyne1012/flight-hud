@@ -241,3 +241,201 @@ def test_plan_cache_key_tells_apart_inputs_that_plan_differently():
     assert any(not np.array_equal(a.labels[i].states, b.labels[i].states) for i in a.labels)
     assert ov.plan_key(still) != ov.plan_key(creeping)
     assert ov.plan_key(g) == ov.plan_key(replace(g))  # the same inputs: the same key
+
+
+class _Lost(Exception):
+    """The error a test injects, to see that it is the one that surfaces."""
+
+
+def _recording_pool(monkeypatch, starts_fail_at: int | None = None):
+    """The pool module with its shared memory and processes recorded (only
+    what this pool makes counts) and, optionally, the n-th ``Process.start``
+    (1-based) failing with ``_Lost``."""
+    import flight_replay.scene.pool as pool_module
+
+    made: list[str] = []
+    procs: list = []
+
+    class Recorded(pool_module.shared_memory.SharedMemory):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            if k.get("create"):
+                made.append(self.name)
+
+    monkeypatch.setattr(pool_module.shared_memory, "SharedMemory", Recorded)
+    real_context = mp.get_context
+
+    class Context:
+        def __init__(self, ctx):
+            self._ctx = ctx
+
+        def __getattr__(self, name):
+            return getattr(self._ctx, name)
+
+        def Process(self, *a, **k):
+            return Started(self._ctx.Process(*a, **k))
+
+    class Started:
+        """A process whose ``start`` is counted (and may fail); the rest is
+        the real process's."""
+
+        def __init__(self, p):
+            self._p = p
+
+        def __getattr__(self, name):
+            return getattr(self._p, name)
+
+        def start(self):
+            procs.append(self._p)
+            if starts_fail_at is not None and len(procs) == starts_fail_at:
+                raise _Lost(f"start {starts_fail_at} failed")
+            self._p.start()
+
+    monkeypatch.setattr(pool_module.mp, "get_context", lambda m: Context(real_context(m)))
+    return pool_module, made, procs
+
+
+def _nothing_left(made, procs):
+    assert made, "the pool made no shared memory: the test checks nothing"
+    assert sorted(set(made) & _shm()) == []
+    assert [p for p in procs if p._popen is not None and p.is_alive()] == []
+
+
+@pytest.mark.parametrize("fails_at", [1, 2])
+def test_pool_whose_worker_fails_to_start_raises_that_error_and_leaves_nothing(
+    tmp_path, monkeypatch, fails_at
+):
+    s = _scene(tmp_path, FRAME_SCENE)
+    pool_module, made, procs = _recording_pool(monkeypatch, fails_at)
+    with pytest.raises(_Lost, match=f"start {fails_at} failed"):
+        pool_module.FramePool(s, 3)
+    _nothing_left(made, procs)
+
+
+def test_pool_interrupted_while_closing_still_gives_everything_back(tmp_path, monkeypatch):
+    """An interruption in the first join: the other workers are still stopped
+    and the shared memory unlinked, and the interruption goes on."""
+    s = _scene(tmp_path, FRAME_SCENE)
+    pool_module, made, procs = _recording_pool(monkeypatch)
+    pool = pool_module.FramePool(s, 2)
+    first = pool._procs[0]
+
+    def join(timeout=None):
+        del first.join  # the next join is the real one
+        raise KeyboardInterrupt
+
+    first.join = join
+    with pytest.raises(KeyboardInterrupt):
+        pool.close()
+    _nothing_left(made, procs)
+    pool.close()  # again: nothing left to do, no error
+
+
+# --- the placement plan: one plan, whoever makes it -------------------------------------
+
+
+PLAN_SCENE = """
+input = "duel.acmi"
+
+[output]
+size = "180x320"
+fps = 10
+from = 0.5
+to = 8.0
+
+[aircraft_defaults]
+trail = 2.0
+
+[[shot]]
+camera = "fit"
+aircraft = ["101", "102"]
+
+[[shot]]
+from = 2.0
+camera = "orbit"
+target = "101"
+fov = 1
+range = 4000
+bearing = 90
+blend = 0.8
+
+[[shot]]
+from = 3.5
+camera = "top"
+
+[[shot]]
+from = 6.5
+camera = "orbit"
+target = "102"
+range = 80
+bearing = 200
+blend = 0.5
+
+[[tempo]]
+from = 4.0
+to = 5.0
+rate = 0.25
+ease = 0.5
+
+[[hold]]
+at = 6.0
+hold = 1.0
+orbit = 30
+
+[overlay]
+title = { text = "plan" }
+[overlay.placement]
+cache = false
+"""
+
+
+def _plan_scene(tmp_path):
+    from flight_replay.scene.config import load_scene
+    from tests.test_scene_config import write_acmi
+
+    write_acmi(tmp_path / "duel.acmi")
+    (tmp_path / "s.toml").write_text(PLAN_SCENE)
+    return load_scene(tmp_path / "s.toml")
+
+
+def test_the_plan_without_a_renderer_is_the_plan_with_one(gpu, tmp_path):
+    """The pool plans in its own process with no renderer: the same plan,
+    on a portrait frame with a field of view narrower than the graphics
+    library draws."""
+    s = _plan_scene(tmp_path)
+    alone = s.overlay(s.renderer())
+    planned = s.overlay(None)
+    ga, gb = alone.geometry(), planned.geometry()
+    assert alone.plan_key(ga) == planned.plan_key(gb)
+
+
+@pytest.fixture(scope="module")
+def plan_clip(tmp_path_factory):
+    """The plan scene, the times of 16 of its frames and those frames made by
+    one process (renderer and overlay together, as ``render_clip``)."""
+    from flight_replay.scene.clip import render_frame
+
+    s = _plan_scene(tmp_path_factory.mktemp("plan"))
+    paces = s.frame_times()
+    pick = np.unique(np.linspace(0, len(paces) - 1, 16).round().astype(int))
+    times = [float(paces[k]) for k in pick]
+    renderer = s.renderer()
+    overlay = s.overlay(renderer)
+    return s, times, [render_frame(renderer, t, overlay).copy() for t in times]
+
+
+@pytest.mark.parametrize("jobs", [1, 2, 3])
+def test_pooled_frames_are_the_frames_of_one_process(gpu, plan_clip, jobs):
+    """Cuts, blends, a narrow field of view on a portrait frame, slow motion
+    and a hold: every frame the pool makes is bit for bit the one process's
+    frame, for the whole clip and for a later part of it asked alone."""
+    from flight_replay.scene.pool import FramePool
+
+    s, times, alone = plan_clip
+    with FramePool(s, jobs) as pool:
+        made = [f.copy() for f in pool.frames(times)]
+    with FramePool(s, jobs) as pool:  # a later stretch only
+        part = [f.copy() for f in pool.frames(times[8:])]
+    differ = [t for t, a, b in zip(times, alone, made, strict=True) if not np.array_equal(a, b)]
+    assert differ == []
+    assert all(np.array_equal(a, b) for a, b in zip(alone[8:], part, strict=True))

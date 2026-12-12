@@ -50,6 +50,13 @@ def drawn(view: View, aspect: float) -> View:
     return view if fov == view.fov else dataclasses.replace(view, fov=fov)
 
 
+def camera_view(director, pace: float, tracks, size: tuple[int, int]) -> View:
+    """The camera's view for the frame at ``pace`` as the renderer draws it
+    (``drawn``). The renderer and the GPU-free projector both take their view
+    here, so a plan made without a renderer is the plan made with one."""
+    return drawn(director.view_pace(pace, tracks), size[0] / size[1])
+
+
 def model_points(model, outline: int = OUTLINE_DIRECTIONS, interior: int = INTERIOR_POINTS):
     """Model vertices (N, 3), metres from the model's origin, in model axes:
     the farthest vertex in each of ``outline`` directions spread over the

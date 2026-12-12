@@ -101,11 +101,18 @@ def _out(out: Path, kind: str, inputs, flag: str = "--out") -> Path:
 
 
 def _log_inputs(log, profile=None, layout=None, camera=None, videos=(), sync=None) -> list:
-    """What a HUD command reads, as (what, path) pairs for ``_out``."""
+    """What a HUD command reads, as (what, path) pairs for ``_out``: with the
+    files the layout and the camera file name (extensions, the mask)."""
+    from flight_replay.hud.layout import layout_files
+    from flight_replay.video.calibrate import camera_files
+
+    lay = layout_files(layout)
+    cam = camera_files(camera) if camera is not None else []
     return [
         ("the flight log", log), *(("a mapping profile", p) for p in profile or []),
-        ("the layout file", layout), ("the camera file", camera), ("the sync file", sync),
-        *(("the footage", v) for v in videos),
+        ("the layout file", layout), *(("a layout extension", p) for p in lay[1:]),
+        ("the camera file", camera), *(("the camera's mask", p) for p in cam[1:]),
+        ("the sync file", sync), *(("the footage", v) for v in videos),
     ]  # fmt: skip
 
 
@@ -211,27 +218,27 @@ def export(
                 columns.append(v)
 
     label_index = dict(label_columns)
-    if out:
-        from flight_replay.outputs import partial_path
 
-        out.parent.mkdir(parents=True, exist_ok=True)
-        partial = partial_path(out)  # moved over ``out`` once complete
-    stream = partial.open("w", newline="") if out else sys.stdout
-    try:
+    def write(stream) -> None:
         writer = csv.writer(stream)
         writer.writerow(header)
         for row in range(len(times)):
             writer.writerow(_cell(columns[i][row], label_index.get(i)) for i in range(len(columns)))
-    except BaseException:
-        if out:
-            stream.close()
-            partial.unlink(missing_ok=True)
-        raise
-    if out:
-        stream.close()
+
+    if out is None:
+        write(sys.stdout)
+        return
+    from flight_replay.outputs import partial_path
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = partial_path(out)  # moved over ``out`` once complete
+    try:
+        with partial.open("w", newline="") as stream:
+            write(stream)
         partial.replace(out)
-    if out:
-        typer.echo(f"{len(times)} rows, {len(header) - 1} columns written to {out}", err=True)
+    finally:
+        partial.unlink(missing_ok=True)
+    typer.echo(f"{len(times)} rows, {len(header) - 1} columns written to {out}", err=True)
 
 
 def _cell(x: float, labels: dict[int, str] | None) -> str:
@@ -573,7 +580,9 @@ def calibrate(
         sync_path = _out(sync_out or out.parent / "sync.toml", "toml", reads, "--sync")
         sheet_path = _out(out.with_suffix(".check.png"), "picture", reads, "the check sheet")
         _out(out.with_suffix(".mask.png"), "picture", reads, "the mask")
-        if out.resolve() == sync_path.resolve():
+        from flight_replay.outputs import same_file
+
+        if same_file(out, sync_path):
             raise ValueError(f"--out and --sync are both {out}: give them different files")
         try:
             flight = load_flight(log, profile or [])
@@ -1002,7 +1011,15 @@ def _scene_inputs(scene_path: Path | None, s, acmi: Path | None = None, model=No
     else:
         configs = [s.config]
         items.append(("the ACMI file", s.file.path))
-    items += [("a model file", m.file) for c in configs for m in c.models.values() if m.file]
+    from flight_replay.scene.model import model_files
+
+    for c in configs:
+        for m in c.models.values():
+            if m.file:
+                f, *named = model_files(m.file)
+                items += [("a model file", f), *(("a file the model file names", p) for p in named)]
+    if model is not None:
+        items += [("a file the model file names", p) for p in model_files(model)[1:]]
     return items
 
 

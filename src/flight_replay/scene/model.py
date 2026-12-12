@@ -83,6 +83,52 @@ def _finish(parts: list[Part], nose: str, up: str, origin) -> Model:
     return Model(tuple(parts), to_body, origin, span, radius)
 
 
+def model_files(path: str | Path) -> list[Path]:
+    """The files loading the mesh file ``path`` reads: the file itself and
+    what it names, for the output guard: a glTF file's buffers and images
+    (not embedded ones), an OBJ file's material libraries and their texture
+    maps. A file that cannot be read names nothing more."""
+    import json
+    from urllib.parse import unquote
+
+    path = Path(path)
+    out = [path]
+    base = path.parent
+    try:
+        if path.suffix.lower() == ".gltf":
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            for item in [*doc.get("buffers", []), *doc.get("images", [])]:
+                uri = item.get("uri") if isinstance(item, dict) else None
+                if isinstance(uri, str) and uri and not uri.startswith("data:"):
+                    out.append(base / unquote(uri))
+        elif path.suffix.lower() == ".obj":
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                words = line.split()
+                if words[:1] == ["mtllib"]:
+                    for name in words[1:]:
+                        mtl = base / name
+                        out.append(mtl)
+                        out += _mtl_maps(mtl)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def _mtl_maps(mtl: Path) -> list[Path]:
+    """The texture files a material library names (the last word of each
+    ``map_*``, ``bump``, ``disp`` or ``decal`` line, after its options)."""
+    try:
+        text = mtl.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    keys = ("bump", "disp", "decal", "refl")
+    return [
+        mtl.parent / words[-1]
+        for line in text.splitlines()
+        if len(words := line.split()) > 1 and (words[0].startswith("map_") or words[0] in keys)
+    ]
+
+
 def load_model(
     path: str | Path,
     nose: str = "+x",

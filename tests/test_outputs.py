@@ -114,3 +114,106 @@ def test_model_convert_refuses_to_write_over_its_source(tmp_path):
     step.write_text("ISO-10303-21;\n")
     _unchanged(step, step.read_bytes(), runner.invoke(app, ["model", "convert", str(step), "-o",
                                                            str(step)]))  # fmt: skip
+
+
+# --- files an input names: masks, extensions, model resources -------------------------
+
+
+def _camera_with_mask(folder: Path) -> tuple[Path, Path]:
+    from flight_replay.preview import save_png
+
+    folder.mkdir(parents=True, exist_ok=True)
+    mask = save_png(np.full((8, 8, 4), 255, np.uint8), folder / "camera.mask.png")
+    camera = folder / "camera.toml"
+    camera.write_text('lens = "fisheye"\nhfov = 120\nmask = "camera.mask.png"\n')
+    return camera, mask
+
+
+def test_hud_commands_refuse_to_write_over_a_camera_mask(tmp_path, monkeypatch):
+    """The mask a camera file names is read with it: `hud check -o` that mask
+    (by its own name, relative, or through a linked folder) is refused."""
+    camera, mask = _camera_with_mask(tmp_path / "cal")
+    os.symlink(tmp_path / "cal", tmp_path / "alias")
+    log, video = tmp_path / "f.ulg", tmp_path / "a.mp4"
+    log.write_bytes(b"log")
+    video.write_bytes(b"video")
+    before = mask.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    for target in (mask, Path("cal/camera.mask.png"), tmp_path / "alias" / "camera.mask.png"):
+        r = runner.invoke(app, ["hud", "check", str(log), str(video), "-c", str(camera),
+                                "--offset", "0", "-o", str(target)])  # fmt: skip
+        _unchanged(mask, before, r)
+        assert "mask" in r.output
+
+
+def test_calibrate_refuses_two_outputs_that_are_one_file(tmp_path):
+    """--out and --sync as two names of one file (a hard link) are refused
+    before any work, as two equal names are."""
+    log, video = tmp_path / "f.ulg", tmp_path / "a.mp4"
+    log.write_bytes(b"log")
+    video.write_bytes(b"video")
+    out = tmp_path / "camera.toml"
+    out.write_text("# an earlier camera\n")
+    os.link(out, tmp_path / "sync.toml")
+    r = runner.invoke(app, ["hud", "calibrate", str(log), str(video), "-o", str(out),
+                            "--sync", str(tmp_path / "sync.toml")])  # fmt: skip
+    assert r.exit_code == 2 and "different files" in r.output, r.output
+
+
+def test_layout_extensions_are_inputs(tmp_path):
+    from flight_replay.hud.layout import layout_files
+
+    ext = tmp_path / "ext" / "mine.py"
+    ext.parent.mkdir()
+    ext.write_text("")
+    layout = tmp_path / "l.toml"
+    layout.write_text('extensions = ["ext/mine.py"]\n')
+    assert [p.resolve() for p in layout_files(layout)] == [layout.resolve(), ext.resolve()]
+    assert layout_files(Path("default")) == []  # a built-in layout: no file of the user's
+
+
+def _gltf_with_texture(folder: Path) -> tuple[Path, Path]:
+    import json
+
+    import trimesh
+
+    from flight_replay.preview import save_png
+
+    folder.mkdir(parents=True, exist_ok=True)
+    files = trimesh.creation.box().export(file_type="gltf")
+    doc = json.loads(files.pop("model.gltf"))
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    doc["images"] = [{"uri": "skin%20a.png"}]
+    (folder / "plane.gltf").write_text(json.dumps(doc))
+    skin = save_png(np.full((4, 4, 4), 200, np.uint8), folder / "skin a.png")
+    return folder / "plane.gltf", skin
+
+
+def test_scene_commands_refuse_to_write_over_a_model_texture(tmp_path):
+    pytest.importorskip("pygfx")
+    _, skin = _gltf_with_texture(tmp_path / "models")
+    write_acmi(tmp_path / "duel.acmi")
+    scene = tmp_path / "duel.toml"
+    scene.write_text('input = "duel.acmi"\n[output]\nsize = "320x180"\n'
+                     '[models.jet]\nfile = "models/plane.gltf"\n'
+                     '[aircraft_defaults]\nmodel = "jet"\n')  # fmt: skip
+    r = runner.invoke(app, ["scene", "frame", "--scene", str(scene), "--at", "1", "-o", str(skin)])
+    _unchanged(skin, skin.read_bytes(), r)
+
+
+def test_model_files_name_what_a_mesh_file_reads(tmp_path):
+    from flight_replay.scene.model import model_files
+
+    model, _ = _gltf_with_texture(tmp_path / "g")
+    got = {p.name for p in model_files(model)}
+    assert {"plane.gltf", "skin a.png"} <= got and any(n.endswith(".bin") for n in got)
+    obj = tmp_path / "o" / "plane.obj"
+    obj.parent.mkdir()
+    obj.write_text("mtllib plane.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    (obj.parent / "plane.mtl").write_text("newmtl a\nmap_Kd -s 1 1 1 tex/skin.png\n")
+    assert {p.relative_to(obj.parent).as_posix() for p in model_files(obj)} == {
+        "plane.obj",
+        "plane.mtl",
+        "tex/skin.png",
+    }

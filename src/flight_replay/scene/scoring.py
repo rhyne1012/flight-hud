@@ -12,7 +12,9 @@ add-on drew them; the referee's are spheres. The game is won at a summed
 time in the zone of ``win_s``.
 
 The timeline (``ScoringTimeline``): for the scene's chosen pair, on one time
-grid over the whole file (``grid``), whether each one scores and its summed
+grid over the whole file (``grid``, with the pair's appearances and
+removals added: both exist from the later appearance until the earlier
+removal, and nothing is measured or summed outside it), whether each one scores and its summed
 time on target, from the file's ``user.Scoring`` and ``user.ScoreTime`` when
 both aircraft have them (unless told to compute), else computed from the
 rule. Resolved once per scene and read by the overlay, the cones and `scene
@@ -88,12 +90,44 @@ def grid(duration: float, grid_s: float = GRID_S) -> np.ndarray:
     return np.append(t, duration)
 
 
+def lifetime(flight) -> tuple[float, float]:
+    """When an aircraft exists: its first and last position sample (an ACMI
+    object ends at its removal, with one sample there); unbounded when the
+    flight does not tell."""
+    try:
+        t = np.asarray(flight["lat"].t, dtype=np.float64)
+        return (float(t[0]), float(t[-1])) if len(t) else (-math.inf, math.inf)
+    except (KeyError, AttributeError, TypeError, IndexError):
+        return (-math.inf, math.inf)
+
+
+def with_boundaries(t: np.ndarray, times, tol: float = 1e-6) -> np.ndarray:
+    """The grid ``t`` with ``times`` inside it added (a grid time within
+    ``tol`` of one is replaced by it): a removal between grid samples is
+    itself a sample, so nothing is measured or summed across it."""
+    t = np.asarray(t, dtype=np.float64)
+    for b in times:
+        if not (math.isfinite(b) and t[0] < b < t[-1] + tol):
+            continue
+        k = int(np.argmin(np.abs(t - b)))
+        if abs(t[k] - b) <= tol:
+            t[k] = b
+        else:
+            t = np.insert(t, int(np.searchsorted(t, b)), b)
+    return t
+
+
 def resolve_pair(keys: Sequence[str], chosen: Sequence[str] | None) -> tuple[int, int] | None:
     """The duel's two aircraft by their place in ``keys``: the chosen ACMI ids,
-    else the first two (None with fewer than two)."""
+    else the first two (None with fewer than two). The scene file, the
+    command line and callers alike: ValueError unless the chosen are two
+    different aircraft of ``keys``."""
     keys = list(keys)
     if chosen is None:
         return (0, 1) if len(keys) >= 2 else None
+    chosen = [str(k) for k in chosen]
+    if len(chosen) != 2 or chosen[0] == chosen[1]:
+        raise ValueError(f"pair: give two different ACMI ids, got {', '.join(chosen) or 'none'}")
     missing = [k for k in chosen if k not in keys]
     if missing:
         raise ValueError(f"pair: no aircraft {', '.join(missing)}; aircraft: {', '.join(keys)}")
@@ -130,6 +164,10 @@ class ScoringTimeline:
         self.pair = pair
         self.grid_s = grid_s
         self.t = grid(duration, grid_s)
+        lives = {}
+        if pair is not None:  # the pair's appearances and removals are samples too
+            lives = {i: lifetime(flights[i]) for i in pair}
+            self.t = with_boundaries(self.t, [b for i in pair for b in lives[i]])
         k, n = len(self.keys), len(self.t)
         self.range = np.full(n, np.nan)
         self.off = np.full((k, n), np.nan)
@@ -140,12 +178,16 @@ class ScoringTimeline:
         if pair is None:
             return
         a, b = pair
+        # Both exist from the later appearance until (not at) the earlier removal.
+        both = np.ones(n, bool)
+        for lo, hi in lives.values():
+            both &= (self.t >= lo - 1e-9) & ((self.t < hi - 1e-9) | (hi >= duration - 1e-9))
         ned = {i: poses[i](self.t) for i in pair}
         line = ned[b][0] - ned[a][0]
         self.range = np.linalg.norm(line, axis=-1)
         for me, other in ((a, b), (b, a)):
             self.off[me] = off_angle(ned[me][1][:, :, 0], ned[other][0] - ned[me][0])
-            self.zone[me] = in_zone(self.off[me], self.range, self.rule)
+            self.zone[me] = in_zone(self.off[me], self.range, self.rule) & both
         have = all(_has_file_scoring(flights[i]) for i in pair)
         if source == "file" and not have:
             missing = [self.keys[i] for i in pair if not _has_file_scoring(flights[i])]
@@ -157,7 +199,7 @@ class ScoringTimeline:
             self.source = "file"
             for i in pair:
                 s = flights[i].sample_many(self.t, ("user.Scoring", "user.ScoreTime"))
-                self.scoring[i] = np.nan_to_num(s["user.Scoring"]) > 0.5
+                self.scoring[i] = (np.nan_to_num(s["user.Scoring"]) > 0.5) & both
                 self.score[i] = np.maximum.accumulate(np.nan_to_num(s["user.ScoreTime"]))
         else:
             self.source = "computed"
