@@ -63,8 +63,6 @@ Changelog = "https://github.com/rhyne1012/flight-replay/blob/main/CHANGELOG.md"
 
 [project.scripts]
 flight-replay = "flight_replay.cli:main"
-# The former name, kept for one release: prints a note and runs the same app.
-flight-hud = "flight_replay.cli:main_old_name"
 
 [build-system]
 requires = ["hatchling>=1.26"]

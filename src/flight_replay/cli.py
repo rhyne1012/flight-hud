@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import functools
 import json
 import sys
 from pathlib import Path
@@ -1729,31 +1728,28 @@ def model_convert(
         )
 
 
-# The HUD commands were top-level before 0.4.0 (under the name flight-hud). The old
-# forms still work, hidden from the help, with a note naming the new form; they and
-# the flight-hud command will be removed in a later version.
-HUD_COMMANDS = {
-    "frame": frame, "sheet": sheet, "clip": clip, "sync": sync, "calibrate": calibrate,
-    "check": check, "render": render, "tiles": get_tiles, "elements": list_elements,
-}  # fmt: skip
-_prog = "flight-replay"  # the name the command was run as, for the notes
+# The HUD commands were top-level before 0.4.0 (when the command was flight-hud). The
+# old forms are gone; a hidden stub for each takes any arguments and names the new form.
+OLD_TOP_LEVEL = (
+    "frame", "sheet", "clip", "sync", "calibrate", "check", "render", "tiles", "elements",
+)  # fmt: skip
 
 
-def _old_form(name: str, command):
-    @functools.wraps(command)
-    def alias(*args, **kwargs):
-        typer.echo(
-            f"note: `{_prog} {name}` is now `flight-replay hud {name}`; "
-            "the old form will be removed in a later version",
-            err=True,
-        )
-        return command(*args, **kwargs)
+def _moved(name: str):
+    def stub() -> None:
+        typer.echo(f"error: {name} moved to `flight-replay hud {name}` in 0.4.0", err=True)
+        raise typer.Exit(2)
 
-    return alias
+    return stub
 
 
-for _name, _command in HUD_COMMANDS.items():
-    app.command(name=_name, hidden=True)(_old_form(_name, _command))
+for _name in OLD_TOP_LEVEL:
+    app.command(
+        name=_name,
+        hidden=True,
+        add_help_option=False,
+        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    )(_moved(_name))
 
 
 class _errors:
@@ -1781,18 +1777,4 @@ class _errors:
 
 
 def main() -> None:
-    app(prog_name="flight-replay")
-
-
-def main_old_name() -> None:
-    """The ``flight-hud`` command: the former name, kept for one release."""
-    global _prog
-    _prog = "flight-hud"
-    args = sys.argv[1:]
-    if not (args and args[0] in HUD_COMMANDS):  # those print their own note
-        typer.echo(
-            "note: `flight-hud` is now `flight-replay`; "
-            "the old name will be removed in a later version",
-            err=True,
-        )
     app(prog_name="flight-replay")
