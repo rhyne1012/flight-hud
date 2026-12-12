@@ -1,17 +1,19 @@
 """Facts of a fight, for planning its shots: `flight-hud scene events`.
 
-Everything is measured with the overlay's own code (``overlay/measure.py``
-and ``overlay/rules.py``) on its time grid, so the times here are the times
-at which the overlay shows the same things. Facts only: no shot is
-suggested.
+Everything is measured with the overlay's own code (``overlay/measure.py``)
+on its time grid, and scoring is the scene's one scoring timeline
+(``scoring.py``, [scoring]), so the times here are the times at which the
+overlay and the cones show the same things. Facts only: no shot is
+suggested. Detection does not depend on how the overlay shows a quantity:
+merges use the length of the velocity, whatever [overlay.label] speed says.
 
 Per aircraft: data span, height above the scene's ground and altitude,
 speed, peak load factor, the turns (left, right, straight) and their
 reversals. For the duel's two aircraft: range (closest approach, crossings
 of the zone's limits), scoring intervals, time on target and the winner,
-merges, and who is behind whom. For more than two aircraft the duel is the
-chosen pair (``[overlay] pair``, ``--pair`` or the first two) and the
-closest approach of every pair is listed too. The extent of the fight is
+merges, and who is behind whom. For more than two aircraft
+the duel is the chosen pair (``[scoring] pair``, ``--pair`` or the first
+two) and the closest approach of every pair is listed too. The extent of the fight is
 the bounding box of all positions, metres from the scene's origin.
 """
 
@@ -23,8 +25,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from flight_hud.scene.frames import flight_poses
-from flight_hud.scene.overlay.measure import KT_MS, WON_TOLERANCE_S, Craft, Measures
-from flight_hud.scene.overlay.rules import ScoringRule
+from flight_hud.scene.overlay.measure import KT_MS, Craft, Measures
+from flight_hud.scene.scoring import ScoringTimeline
 
 TURN_RATE_DEG_S = 5.0  # slower turns count as straight
 TURN_SMOOTH_S = 1.0  # turn rate smoothed over this window
@@ -45,9 +47,7 @@ class FightInput:
     flights: list
     origin: tuple[float, float, float]
     duration: float
-    rule: ScoringRule
-    source: str
-    pair: tuple[int, int] | None
+    scoring: ScoringTimeline  # the rule, the pair and who scores when
     path: str
     clip: tuple[float, float] | None = None
     interpolation: str = "smooth"  # poses between samples (scene/poses.py)
@@ -56,30 +56,16 @@ class FightInput:
 
 def from_scene(scene, pair: tuple[str, str] | None = None, clip: bool = True) -> FightInput:
     """The fight of a resolved ``Scene``: its shown aircraft, its origin and
-    ground, the scoring rule of its [overlay] (else its [cone], else the
-    default)."""
+    ground, and its scoring timeline ([scoring]; ``pair`` asks for another
+    pair)."""
     keys = [a.key for a in scene.aircraft]
-    cfg = scene.config
-    if cfg.overlay is not None:
-        rule, source = cfg.overlay.scoring.rule(), cfg.overlay.scoring.source
-    elif cfg.cone is not None:
-        c = cfg.cone
-        rule, source = ScoringRule(c.half_angle, c.min_range, c.max_range), "auto"
-    else:
-        rule, source = ScoringRule(), "auto"
-    chosen = pair or (cfg.overlay.pair if cfg.overlay is not None else None)
-    if chosen is not None:
-        missing = [k for k in chosen if k not in keys]
-        if missing:
-            raise ValueError(f"pair: no aircraft {', '.join(missing)}; aircraft: {', '.join(keys)}")
-        idx = (keys.index(chosen[0]), keys.index(chosen[1]))
-    else:
-        idx = (0, 1) if len(keys) >= 2 else None
+    scoring = scene.scoring(pair)
+    ov = scene.overlay_config
     return FightInput(
         keys, [a.name for a in scene.aircraft], [a.object.flight for a in scene.aircraft],
-        scene.origin, scene.file.duration, rule, source, idx, str(scene.file.path),
-        (scene.start, scene.end) if clip else None, cfg.output.interpolation,
-        cfg.overlay.label.speed if cfg.overlay is not None else "auto",
+        scene.origin, scene.file.duration, scoring, str(scene.file.path),
+        (scene.start, scene.end) if clip else None, scene.config.output.interpolation,
+        ov.label.speed if ov is not None else "auto",
     )  # fmt: skip
 
 
@@ -229,7 +215,6 @@ def _duel(m: Measures, keys: list[str]) -> dict:
     t = m.t
     rng = m.range
     rule = m.rule
-    k = int(np.nanargmin(rng))
     out: dict = {
         "aircraft": [keys[a], keys[b]],
         "rule": {
@@ -237,8 +222,13 @@ def _duel(m: Measures, keys: list[str]) -> dict:
             "min_range_m": rule.min_range_m,
             "max_range_m": rule.max_range_m,
             "win_s": rule.win_s,
+            "caps": rule.caps,
         },
         "score_source": m.score_source,
+    }
+    tot = {keys[i]: _r(m.score[i][-1]) for i in (a, b)}
+    k = int(np.nanargmin(rng))
+    out |= {
         "closest": {"t": _r(t[k]), "range_m": _r(rng[k], 1)},
         "range_m": {
             "start": _r(rng[np.isfinite(rng)][0], 1),
@@ -256,20 +246,7 @@ def _duel(m: Measures, keys: list[str]) -> dict:
         ],
     }
     out["zone_limits"].sort(key=lambda x: x["t"])
-    scoring = []
-    for i in (a, b):
-        for t0, t1 in runs(m.scoring[i], t):
-            scoring.append({"aircraft": keys[i], "start": _r(t0), "end": _r(t1),
-                            "seconds": _r(t1 - t0)})  # fmt: skip
-    out["scoring"] = sorted(scoring, key=lambda x: x["start"])
-    tot = {keys[i]: _r(m.score[i][-1]) for i in (a, b)}
-    out["time_on_target_s"] = tot
-    won = []
-    for i in (a, b):
-        reached = np.nonzero(m.score[i] >= rule.win_s - WON_TOLERANCE_S)[0]
-        if len(reached):
-            won.append((float(t[reached[0]]), keys[i]))
-    out["winner"] = {"aircraft": min(won)[1], "t": _r(min(won)[0])} if won else None
+    _scoring(out, m, keys, tot)
     out["merges"] = _merges(m)
     behind = []
     for me, other in ((a, b), (b, a)):
@@ -282,11 +259,25 @@ def _duel(m: Measures, keys: list[str]) -> dict:
     return out
 
 
+def _scoring(out: dict, m: Measures, keys: list[str], tot: dict) -> None:
+    """Scoring intervals, time on target and the winner, from the timeline."""
+    scoring = []
+    for i in m.pair:
+        for t0, t1 in runs(m.scoring[i], m.t):
+            scoring.append({"aircraft": keys[i], "start": _r(t0), "end": _r(t1),
+                            "seconds": _r(t1 - t0)})  # fmt: skip
+    out["scoring"] = sorted(scoring, key=lambda x: x["start"])
+    out["time_on_target_s"] = tot
+    w = m.timeline.winner()
+    out["winner"] = {"aircraft": keys[w[0]], "t": _r(w[1])} if w else None
+
+
 def _merges(m: Measures) -> list[dict]:
     """Range minima where the two closed on each other fast: each a least
     range within ``MERGE_WINDOW_S`` either side, with a closure peak in the
     ``MERGE_LOOKBACK_S`` before it of at least ``MERGE_CLOSURE_SHARE`` of the
-    two speeds added (head on: closure = both speeds)."""
+    two speeds added (head on: closure = both speeds). The speeds are the
+    lengths of the velocities, as the closure is, whatever speed is shown."""
     a, b = m.pair
     t, rng = m.t, m.range
     dt = m.grid_s
@@ -305,7 +296,7 @@ def _merges(m: Measures) -> list[dict]:
         if not np.isfinite(window).any():
             continue
         j = j0 + int(np.nanargmax(window))
-        speeds = m.speed[a][j] + m.speed[b][j]
+        speeds = m.space_speed[a][j] + m.space_speed[b][j]
         if not speeds > 0 or m.closure[j] < MERGE_CLOSURE_SHARE * speeds:
             continue
         out.append(
@@ -328,7 +319,7 @@ def fight_events(f: FightInput) -> dict:
         Craft(k, fl, lambda times, fl=fl: flight_poses(fl, times, f.origin, f.interpolation))
         for k, fl in zip(f.keys, f.flights, strict=True)
     ]
-    m = Measures(crafts, f.duration, f.pair, f.rule, f.source, speed=f.speed)
+    m = Measures(crafts, f.duration, speed=f.speed, scoring=f.scoring)
     ground = f.origin[2]
     out: dict = {
         "file": f.path,
@@ -350,7 +341,7 @@ def fight_events(f: FightInput) -> dict:
             "size": [_r(hi[0] - lo[0], 1), _r(hi[1] - lo[1], 1), _r(hi[2] - lo[2], 1)],
             "diagonal": _r(float(np.linalg.norm(hi - lo)), 1),
         }
-    out["duel"] = _duel(m, f.keys) if f.pair is not None else None
+    out["duel"] = _duel(m, f.keys) if m.pair is not None else None
     if len(f.keys) > 2:
         pairs = []
         for i, j in itertools.combinations(range(len(f.keys)), 2):
@@ -433,8 +424,8 @@ def events_text(ev: dict) -> str:
         )
         mx, c = d["range_m"]["max"], d["closest"]
         lines.append(
-            f"  range     starts {d['range_m']['start']:.0f} m, closest {c['range_m']:.1f} m at "
-            f"{c['t']:.2f} s, largest {_at(mx, ' m', 0)}"
+            f"  range     starts {d['range_m']['start']:.0f} m, closest {c['range_m']:.1f} m "
+            f"at {c['t']:.2f} s, largest {_at(mx, ' m', 0)}"
         )
         for z in d["zone_limits"]:
             lines.append(f"  limit     {z['t']:6.2f} s  range {z['range']} {z['range_m']:g} m")

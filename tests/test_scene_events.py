@@ -233,3 +233,42 @@ def test_worked_example_of_directing(tmp_path):
     assert [s.camera for s in first.shot] == ["fit", "chase"]
     second = parse_scene({"shot": [{"camera": "fit"}, *tomllib.loads(blocks[1])["shot"]]})
     assert second.shot[1].blend == 4.6 and second.shot[1].mode.bearing == -30
+
+
+# --- what the overlay shows does not change the facts --------------------------------
+
+
+def test_merges_do_not_depend_on_the_shown_speed(tmp_path):
+    """The head-on pass with a file airspeed far above the track speed: the
+    shown speed may be air or ground, the merge is the same."""
+    acmi = write_track_acmi(
+        tmp_path / "h.acmi", {k: (lambda t, k=k: head_on(t)[k]) for k in ("101", "102")}, 20.0
+    )
+    lines = acmi.read_text().splitlines()
+    acmi.write_text("\n".join(x + ",IAS=120" if x[:4] in ("101,", "102,") else x
+                              for x in lines) + "\n")  # fmt: skip
+    merges = {}
+    for speed in ("air", "ground"):
+        scene = tmp_path / f"{speed}.toml"
+        scene.write_text(f'input = "h.acmi"\n[overlay.label]\nspeed = "{speed}"\n')
+        ev = fight_events(from_scene(load_scene(scene), clip=False))
+        assert ev["aircraft"][0]["speed_ms"]["max"]["value"] == pytest.approx(
+            120.0 if speed == "air" else 20.0, rel=0.01
+        )
+        merges[speed] = ev["duel"]["merges"]
+    assert merges["air"] == merges["ground"] and len(merges["air"]) == 1
+
+
+def test_overlay_cones_and_events_share_one_timeline(tmp_path):
+    write_track_acmi(
+        tmp_path / "h.acmi", {k: (lambda t, k=k: head_on(t)[k]) for k in ("101", "102")}, 20.0
+    )
+    scene_file = tmp_path / "s.toml"
+    scene_file.write_text('input = "h.acmi"\n[scoring]\nmax_range = 60\n[overlay.title]\n'
+                          'text = "x"\n[cone]\n')  # fmt: skip
+    scene = load_scene(scene_file)
+    s = scene.scoring()
+    assert s is scene.scoring() and s.rule.max_range_m == 60.0
+    assert from_scene(scene).scoring is s
+    pytest.importorskip("skia")
+    assert scene.overlay(None).measures.timeline is s

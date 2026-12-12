@@ -13,16 +13,15 @@ from flight_hud.scene.cone import (
     STATES,
     ConeGeometry,
     deep_color,
-    has_won,
     in_zone,
     look_colors,
     nose_axis,
-    score_fraction,
     scoring_level,
     state_colors,
     with_look,
 )
-from flight_hud.scene.frames import EARTH_RADIUS_M
+from flight_hud.scene.frames import EARTH_RADIUS_M, flight_poses
+from flight_hud.scene.scoring import ScoringRule, ScoringTimeline
 from flight_hud.source.acmi import load_acmi
 
 ALPHA = np.radians(10.0)
@@ -158,20 +157,27 @@ def write_duel(path, ahead_m=30.0, duration=4.0, score_from=2.0, step=0.1):
     return path
 
 
+def _timeline(f, win_s=1.0):
+    """The scoring timeline of a written duel (the file's scoring channels)."""
+    flights = [o.flight for o in f.objects.values()]
+    poses = [lambda times, fl=fl: flight_poses(fl, times, (0.0, 0.0, 0.0)) for fl in flights]
+    return ScoringTimeline([o.id_text for o in f.objects.values()], flights, poses, f.duration,
+                           (0, 1), ScoringRule(win_s=win_s))  # fmt: skip
+
+
 def test_scoring_level_ramps_over_150_ms(tmp_path):
-    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
-    a = f.object("101").flight
-    assert scoring_level(a, 1.9) == 0.0
-    assert scoring_level(a, 2.2) == 1.0
-    assert 0.3 < scoring_level(a, 2.07) < 0.7
-    assert scoring_level(f.object("102").flight, 3.0) == 0.0
+    s = _timeline(load_acmi(write_duel(tmp_path / "duel.acmi")))
+    assert s.source == "file"
+    assert scoring_level(s, 0, 1.9) == 0.0
+    assert scoring_level(s, 0, 2.2) == 1.0
+    assert 0.3 < scoring_level(s, 0, 2.07) < 0.7
+    assert scoring_level(s, 1, 3.0) == 0.0
 
 
 def test_win_after_one_second(tmp_path):
-    f = load_acmi(write_duel(tmp_path / "duel.acmi"))
-    a = f.object("101").flight
-    assert not has_won(a, 2.5)
-    assert has_won(a, 3.1)
+    s = _timeline(load_acmi(write_duel(tmp_path / "duel.acmi")))
+    assert not s.won(0, 2.5)
+    assert s.won(0, 3.1)
 
 
 def test_look_colours_turn_green_while_scoring():
@@ -284,13 +290,12 @@ def test_fill_keeps_the_filled_part_when_not_scoring():
 
 def test_score_fraction(tmp_path):
     f = load_acmi(write_duel(tmp_path / "duel.acmi"))
-    a = f.object("101").flight
-    assert score_fraction(a, 1.0) == 0.0
+    s = _timeline(f)
+    assert s.score_at(0, 1.0) == 0.0
     # ScoreTime counts from the 2.0 s sample on: 0.6 s at 2.5 s.
-    assert score_fraction(a, 2.5) == pytest.approx(0.6, abs=0.02)
-    assert score_fraction(a, 2.5, win_s=2.0) == pytest.approx(0.3, abs=0.01)
-    assert score_fraction(a, 3.8) == 1.0  # past the win: full, not more
-    assert score_fraction(f.object("102").flight, 3.0) == 0.0
+    assert s.score_at(0, 2.5) == pytest.approx(0.6, abs=0.02)
+    assert _timeline(f, win_s=2.0).won(0, 2.5) is False
+    assert s.score_at(1, 3.0) == 0.0
 
 
 def test_unknown_look():

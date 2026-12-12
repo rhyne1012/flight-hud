@@ -6,9 +6,10 @@ read the same numbers. Positions and attitudes are the scene's own (the
 aircraft's ``poses``: metres from the scene's origin on the ground, so height
 is height above the scene's ground).
 
-- speed: length of the velocity, m/s (the file's ``vel.n/e/d`` when it has
-  them, else differences of position), or the file's airspeed (``speed``:
-  ground, air, or auto = air when the file has it);
+- speed: ground speed, the horizontal length of the velocity, m/s (the
+  file's ``vel.n/e/d`` when it has them, else differences of position), or
+  the file's airspeed (``speed``: ground, air, or auto = air when the file
+  has it);
 - height above the scene's ground, m, or the file's height above ground;
 - load factor from the trajectory (``load_factor``), NaN near the ends of
   the data and across gaps, where it cannot be measured, or the file's;
@@ -20,32 +21,35 @@ then custom ones; docs/ACMI.md), and ``sources`` says what each aircraft's
 quantities come from.
 - for the two aircraft of the duel: range, closure rate (positive while the
   range shrinks), each one's off-nose angle to the other and whether the
-  other is in its zone (``rules.py``), whether it scores and its summed time
-  on target: from the file's ``user.Scoring`` and ``user.ScoreTime`` when
-  both aircraft have them (unless told to compute), else computed from the
-  rule.
+  other is in its zone, whether it scores and its summed time on target:
+  all read from the scene's one ``ScoringTimeline`` (``scene/scoring.py``),
+  which the cones and `scene events` read too; its grid is this grid.
+
+Ground speed is the horizontal speed (north and east); ``space_speed`` is
+the length of the whole velocity, which the events use for merges whatever
+the shown speed is.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 
-from flight_hud.scene.overlay.rules import ScoringRule, in_zone, off_angle
+from flight_hud.scene.scoring import (
+    GRID_S,
+    ScoreSource,
+    ScoringRule,
+    ScoringTimeline,
+)
 
 G0 = 9.80665
-GRID_S = 0.05
 KT_MS = 1852.0 / 3600.0
 FT_M = 0.3048
 KMH_MS = 1.0 / 3.6
-WON_TOLERANCE_S = 1e-3  # a summed time written as 0.9999 has won
-
 Poses = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
-ScoreSource = Literal["auto", "file", "computed"]
 SpeedSource = Literal["ground", "air", "auto"]
 
 # Quantity -> channels that carry it in a file, in order of preference, with
@@ -156,8 +160,9 @@ class Craft:
 class Measures:
     """Every quantity of every aircraft on one time grid over the file.
 
-    ``pair`` names the two aircraft of the duel by their place in ``crafts``
-    (None: no duel quantities). ``source`` chooses where scoring comes from.
+    ``scoring`` is the scene's resolved scoring timeline; without one, one
+    is made here from ``pair`` (the two aircraft by their place in
+    ``crafts``; None: no duel quantities), ``rule`` and ``source``.
     """
 
     def __init__(
@@ -169,14 +174,23 @@ class Measures:
         source: ScoreSource = "auto",
         grid_s: float = GRID_S,
         speed: SpeedSource = "auto",
+        scoring: ScoringTimeline | None = None,
     ) -> None:
         self.crafts = list(crafts)
         self.keys = [c.key for c in self.crafts]
-        self.rule = rule or ScoringRule()
-        self.pair = pair
-        self.grid_s = grid_s
-        n = max(2, math.ceil(duration / grid_s - 1e-9) + 1)
-        self.t = np.arange(n) * grid_s
+        if scoring is None:
+            scoring = ScoringTimeline(
+                self.keys, [c.flight for c in self.crafts], [c.poses for c in self.crafts],
+                duration, pair, rule, source, grid_s,
+            )  # fmt: skip
+        elif scoring.keys != self.keys:
+            raise ValueError(f"scoring timeline of {scoring.keys}, not {self.keys}")
+        self.timeline = scoring
+        self.rule = scoring.rule
+        self.pair = scoring.pair
+        self.grid_s = scoring.grid_s
+        self.t = scoring.t
+        n = len(self.t)
         k = len(self.crafts)
         self.ned = np.full((k, n, 3), np.nan)
         self.nose = np.full((k, n, 3), np.nan)
@@ -188,22 +202,26 @@ class Measures:
             self.nose[i] = rot[:, :, 0]  # body x: depends on pitch and heading only
             self.vel[i] = self._velocity(c, ned)
             self.g[i] = self._load_factor(c)
-        self.ground_speed = np.linalg.norm(self.vel, axis=-1)
+        self.ground_speed = np.hypot(self.vel[..., 0], self.vel[..., 1])
+        self.space_speed = np.linalg.norm(self.vel, axis=-1)
         self.speed = self.ground_speed.copy()
         self.height = -self.ned[:, :, 2]
         self.sources = [sources(c.flight, speed) for c in self.crafts]
         self.controls: list[dict[str, np.ndarray]] = [{} for _ in self.crafts]
         for i, c in enumerate(self.crafts):
             self._from_file(i, c, speed)
-        self.range = np.full(n, np.nan)
+        self.range = scoring.range
+        self.off = scoring.off
+        self.zone = scoring.zone
+        self.scoring = scoring.scoring
+        self.score = scoring.score
+        self.score_source = scoring.source
         self.closure = np.full(n, np.nan)
-        self.off = np.full((k, n), np.nan)
-        self.zone = np.zeros((k, n), bool)
-        self.scoring = np.zeros((k, n), bool)
-        self.score = np.zeros((k, n))
-        self.score_source = "none"
-        if pair is not None:
-            self._duel(pair, source)
+        if self.pair is not None:
+            a, b = self.pair
+            line = self.ned[b] - self.ned[a]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                self.closure = -np.sum(line * (self.vel[b] - self.vel[a]), axis=-1) / self.range
 
     # --- per aircraft --------------------------------------------------------
 
@@ -243,50 +261,14 @@ class Measures:
         g = load_factor(times, ned, rot)
         return _interp(self.t, times, g)
 
-    # --- the duel ---------------------------------------------------------------
-
-    def _duel(self, pair: tuple[int, int], source: ScoreSource) -> None:
-        a, b = pair
-        line = self.ned[b] - self.ned[a]
-        self.range = np.linalg.norm(line, axis=-1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            self.closure = -np.sum(line * (self.vel[b] - self.vel[a]), axis=-1) / self.range
-        for me, other in ((a, b), (b, a)):
-            to_other = self.ned[other] - self.ned[me]
-            self.off[me] = off_angle(self.nose[me], to_other)
-            self.zone[me] = in_zone(self.off[me], self.range, self.rule)
-        have = all(
-            self.crafts[i].flight.has(c) for i in pair for c in ("user.Scoring", "user.ScoreTime")
-        )
-        if source == "file" and not have:
-            missing = [self.keys[i] for i in pair if not self.crafts[i].flight.has("user.Scoring")
-                       or not self.crafts[i].flight.has("user.ScoreTime")]  # fmt: skip
-            raise ValueError(
-                f"scoring source 'file': aircraft {', '.join(missing)} have no user.Scoring and "
-                'user.ScoreTime channels; use source = "computed" or "auto"'
-            )
-        if have and source != "computed":
-            self.score_source = "file"
-            for i in pair:
-                s = self.crafts[i].flight.sample_many(self.t, ("user.Scoring", "user.ScoreTime"))
-                self.scoring[i] = np.nan_to_num(s["user.Scoring"]) > 0.5
-                self.score[i] = np.maximum.accumulate(np.nan_to_num(s["user.ScoreTime"]))
-        else:
-            self.score_source = "computed"
-            for i in pair:
-                self.scoring[i] = self.zone[i]
-                self.score[i] = np.concatenate([[0.0], np.cumsum(self.zone[i][:-1]) * self.grid_s])
-
     def opponent(self, i: int) -> int | None:
-        if self.pair is None or i not in self.pair:
-            return None
-        return self.pair[1] if self.pair[0] == i else self.pair[0]
+        return self.timeline.opponent(i)
 
     # --- reading ----------------------------------------------------------------
 
     def index(self, t: float) -> int:
         """Grid sample at or before ``t``."""
-        return int(np.clip(math.floor(t / self.grid_s + 1e-9), 0, len(self.t) - 1))
+        return self.timeline.index(t)
 
     def at(self, series: np.ndarray, t: float) -> float:
         """A continuous quantity (N,) at time ``t`` (linear between samples)."""
@@ -296,7 +278,7 @@ class Measures:
         return bool(series[self.index(t)])
 
     def won(self, i: int, t: float) -> bool:
-        return self.at(self.score[i], t) >= self.rule.win_s - WON_TOLERANCE_S
+        return self.timeline.won(i, t)
 
 
 def _interp(x: np.ndarray, xp: np.ndarray, fp: np.ndarray) -> np.ndarray:

@@ -86,6 +86,9 @@ src/flight_hud/
     shotcheck.py         `scene check` warnings: fast blends, aircraft a shot loses
     events.py            `scene events`: facts of the fight for planning shots
     sheet.py             `scene preview`: contact sheet of the clip
+    scoring.py           the duel's scoring rule and the scene's one scoring
+                         timeline (pair, source, time on target, win), read by
+                         the overlay, the cones and `scene events`
     cone.py              scoring cone: the duel rule's zone as a translucent
                          volume, nine looks (default rim)               [S3]
     renderer.py          builds the scene, renders one frame for a time
@@ -94,7 +97,6 @@ src/flight_hud/
     config.py            the scene file: check, resolve against the ACMI [S2]
     screen.py            aircraft on screen: projected points, size; coverage mask [S3]
     overlay/             2D layer: labels, line of sight, title, clock [S3]
-      rules.py           the duel's scoring rule: off-nose angle, zone
       measure.py         every quantity shown, measured once over the file
       hold.py            digits held against flicker, at most 4 changes a second
       state.py           readouts and scoring states as shown
@@ -322,9 +324,9 @@ scene kilometres wide.
 The 2D information layer over the rendered frame, from the look the owner
 chose among three studied directions (mock-ups in the working files):
 direction B, "ATC data block", with the title of direction C. Details in
-"Overlay" below. Not built yet: the scoring cone in 3D (a separate branch,
-`scene/cone.py`; the rule functions of `overlay/rules.py` are kept small to
-merge with it), user channels in labels.
+"Overlay" below. The scoring cone in 3D (`scene/cone.py`) is built too and
+shares the overlay's scoring (`scene/scoring.py`, "Scoring" below). Not
+built yet: user channels in labels.
 
 ### S4: picture in picture
 
@@ -415,7 +417,6 @@ sizes are pixels of a frame 1080 lines high and scale with the frame.
 [overlay]
 units = "aviation"             # aviation: KT, FT; metric: KM/H, M
 range_unit = "m"               # range on the line of sight: m or ft
-# pair = ["101", "102"]        # the duel's two aircraft (default: the first two shown)
 digit_rate = 4.0               # digits change at most this often a second
 
 [overlay.title]
@@ -445,18 +446,18 @@ show = true                    # square round the aircraft being scored on
 [overlay.trail]
 style = "dots"                 # dots (chosen) | line | ribbon | 3d | none
 
-[overlay.scoring]              # the referee's rule; the file's user.Scoring and
-half_angle = 10.0              # user.ScoreTime are used when both aircraft have them
-min_range = 20.0               # (source = "auto"), else computed from this rule
-max_range = 40.0
-win_time = 1.0
-
 [overlay.placement]
 dwell = 0.5                    # a label stays at least this long in a place
 ease = 0.3                     # and eases (at least this long) to a new one
 safe_area = 0.05               # margin kept free at each edge, share of the frame
 cache = true                   # keep plans in $FLIGHT_HUD_DATA/cache/overlay
 ```
+
+The duel's pair and scoring rule are the scene's `[scoring]` table ("Scoring"
+below), shared with the cones and `scene events`. `[overlay] pair` and
+`[overlay.scoring]` (`half_angle`, `min_range`, `max_range`, `win_time`,
+`source`) are deprecated aliases of `[scoring]`'s keys: they still work, and
+must agree with `[scoring]` and `[cone]` where both are set.
 
 **Data block.** Callsign and role; speed and height, load factor and
 off-nose angle ("ATA": antenna train angle, 0 = dead ahead); then a state
@@ -740,6 +741,45 @@ layer. A model with more triangles than `[fleet] triangles` is simplified by
 vertex clustering. `scripts/bench_fleet.py` measures frame time against the
 number of aircraft.
 
+## Scoring
+
+One table of the scene file sets the duel's scoring for everything that
+shows it: the overlay (AIM, HIT, the bar colours, the designator), the
+cones and `scene events` (and `scene check`, which prints it).
+
+```toml
+[scoring]
+half_angle = 10.0      # the zone: within this of the nose, degrees (strictly less)
+min_range = 20.0       # and from this range, m (inclusive)
+max_range = 40.0       # to this one, m (inclusive)
+win_time = 1.0         # summed time on target that wins, s
+caps = "sphere"        # ends of the zone: sphere (straight-line range, the referee's)
+                       # or flat (distance along the nose axis, end discs)
+source = "auto"        # auto: the file's user.Scoring and user.ScoreTime when both
+                       # aircraft have them, else computed; file; computed
+# pair = ["101", "102"]  # the duel's two aircraft (default: the first two shown)
+```
+
+The scene resolves this once into one scoring timeline
+(`scene/scoring.py`): the pair, where scoring comes from, whether each one
+scores and its summed time on target on a 0.05 s grid that ends exactly at
+the end of the recording, and when each one wins (found inside a grid step;
+a summed time within 1 ms of `win_time` has won). The overlay, the cones
+and `scene events` all read that timeline, so they cannot disagree; a cone
+only smooths how a change of state looks. Computed scoring counts each grid
+step that starts in the zone for its own length, so the time on target
+never runs past the end of the recording. Aircraft outside the pair never
+score; their cones stay idle.
+
+Deprecated: the same keys in `[cone]` (`half_angle`, `min_range`,
+`max_range`, `win_time`, `caps`) and in `[overlay]` (`pair`) and
+`[overlay.scoring]` (the rule and `source`) still work as aliases. A key
+set in more than one place must have the same value everywhere, else the
+scene file is refused with both places named. `scene check` lists the
+deprecated keys a file uses. `--no-overlay` hides the overlay but keeps its
+scoring keys. With cones the half angle must be under 60 degrees and
+`min_range` above 0.
+
 ## Scoring cone and sun
 
 Two more tables of the scene file:
@@ -749,11 +789,6 @@ Two more tables of the scene file:
 look = "rim"           # how the zone is drawn: veil, tinted, mist, outline, rim,
                        # haze, capped, contour, sheath (scene/cone.py LOOKS)
 state = "deepen"       # how scoring shows: green, deepen, fill, lock (STATES)
-win_time = 1.0         # summed time on target that wins, s (the fill gauge)
-half_angle = 10.0      # degrees off the nose
-min_range = 20.0       # m
-max_range = 40.0       # m
-caps = "sphere"        # the rule's range limits; "flat" draws end discs
 
 [environment]
 sun_azimuth = 222.0    # degrees from north
@@ -762,8 +797,9 @@ shadow = 0.65          # light a ground shadow takes away; 0 switches shadows of
 shadow_softness = 0.25 # the sun's angular radius, degrees; 0 gives a hard edge
 ```
 
-Each aircraft gets one cone: the zone in front of its nose where its opponent
-must be for it to score. How the scoring state shows on the look is the
+Each aircraft gets one cone: the zone of `[scoring]` in front of its nose
+where its opponent (the other aircraft of `[scoring] pair`) must be for it to
+score. How the scoring state shows on the look is the
 `state`; in every state the far ring stays steady white after a win, and
 nothing flashes:
 
@@ -788,8 +824,7 @@ half. An aircraft inside is seen through that near half only, so it keeps
 most of its own colour (a vermillion aircraft inside a blue zone stays
 vermillion), while the far wall still shows the zone's shape.
 
-The rule's numbers are also in `[overlay.scoring]`; keep the two the same
-(to be made one setting).
+The zone and the state come from `[scoring]` ("Scoring" above).
 
 ## 5. Rules carried over
 

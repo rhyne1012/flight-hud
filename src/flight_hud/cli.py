@@ -1292,7 +1292,7 @@ def scene_events(
         str | None,
         typer.Option(
             help="The duel's two aircraft, ACMI ids separated by a comma (default: the scene "
-            "file's [overlay] pair, else the first two shown)."
+            "file's [scoring] pair, else the first two shown)."
         ),
     ] = None,
 ) -> None:

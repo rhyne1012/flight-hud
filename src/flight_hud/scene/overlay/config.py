@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from flight_hud.scene.overlay.rules import ScoringRule
+from flight_hud.scene.scoring import ScoringRule
 
 LABEL_ROWS = ("speed", "height", "g", "off_angle")
 
@@ -177,23 +177,22 @@ class StripOptions(_Opts):
 
 
 class ScoringOptions(_Opts):
-    """The duel's scoring rule, for the off-nose angle, the zone and time on target."""
+    """Deprecated: the scene file's top-level [scoring] table. These keys still
+    work there as aliases (they must agree with [scoring] and [cone]); an
+    overlay made without a scene uses them as its rule."""
 
-    half_angle: float = Field(10.0, gt=0, lt=90)  # cone half angle, degrees off the nose
-    min_range: float = Field(20.0, ge=0)  # nearest range that scores, m
-    max_range: float = Field(40.0, gt=0)  # farthest range that scores, m
-    win_time: float = Field(1.0, gt=0)  # summed time on target that wins, s
+    half_angle: float = Field(10.0, gt=0, lt=90)  # deprecated: [scoring] half_angle
+    min_range: float = Field(20.0, ge=0)  # deprecated: [scoring] min_range
+    max_range: float = Field(40.0, gt=0)  # deprecated: [scoring] max_range
+    win_time: float = Field(1.0, gt=0)  # deprecated: [scoring] win_time
     source: Literal["auto", "file", "computed"] = Field(
-        "auto",
-        description=(
-            "auto: the file's user.Scoring and user.ScoreTime when both aircraft have them, else "
-            "computed; file: only those; computed: always from the rule"
-        ),
+        "auto", description="deprecated: [scoring] source"
     )
 
     @model_validator(mode="after")
     def _ranges(self):
-        if self.max_range <= self.min_range:
+        both = {"min_range", "max_range"} <= self.model_fields_set
+        if both and self.max_range <= self.min_range:
             raise ValueError(
                 f"max_range ({self.max_range:g}) must be larger than min_range ({self.min_range:g})"
             )
@@ -232,7 +231,7 @@ class OverlayConfig(_Opts):
     range_unit: Literal["m", "ft"] = "m"  # unit of the range (the scoring rule is in metres)
     pair: list[str] | None = Field(
         None,
-        description="ACMI ids of the two aircraft of the duel (default: the first two shown)",
+        description="deprecated: [scoring] pair, the ACMI ids of the duel's two aircraft",
     )
     digit_rate: float = Field(4.0, gt=0, le=30)  # most changes of a readout's digits per second
     title: TitleOptions = Field(default_factory=TitleOptions)  # [overlay.title]
@@ -245,7 +244,7 @@ class OverlayConfig(_Opts):
     designator: DesignatorOptions = Field(default_factory=DesignatorOptions)  # [overlay.designator]
     trail: TrailOptions = Field(default_factory=TrailOptions)  # [overlay.trail]
     strip: StripOptions = Field(default_factory=StripOptions)  # [overlay.strip]
-    scoring: ScoringOptions = Field(default_factory=ScoringOptions)  # [overlay.scoring]
+    scoring: ScoringOptions = Field(default_factory=ScoringOptions)  # deprecated: [scoring]
     placement: PlacementOptions = Field(default_factory=PlacementOptions)  # [overlay.placement]
 
     @field_validator("pair", mode="before")
