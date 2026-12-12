@@ -50,6 +50,11 @@ can be chosen in the scene file.
   does not cross the aircraft, and across a cut or a fast blend a cross-fade
   (or holding the block's screen position) instead of a jump. Measure it:
   moves per minute and the largest per-frame displacement, before and after.
+  Known cause of the worst jumps (300 px and more in one frame): the plan
+  still routes a moving block across an aircraft, and the draw-time
+  correction pushes it off by the shortest way, which flips from one frame
+  to the next. Either the plan must not make such moves or a block in
+  motion may pass over things.
 - Camera work for fleet scenes: several shots, blends and holds as in the
   duel, plus ways to travel with the group.
 - In the duel overlay: user channels in labels and the head-to-head strip.
