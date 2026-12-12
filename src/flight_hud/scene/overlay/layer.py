@@ -3,8 +3,15 @@
 ``Overlay`` is built once per scene: it measures the whole flight, holds the
 readouts and plans the labels over the whole file (not only the clip), so
 every frame depends on its time alone and ``scene frame --at T`` equals the
-clip's frame at T. ``draw(frame, t, coverage)`` then draws over a rendered
-RGBA frame in place:
+clip's frame at T. ``draw(frame, p, coverage)`` then draws over a rendered
+RGBA frame in place.
+
+Frames are addressed by pace (``scene/tempo.py``: video time in flight
+seconds at the normal rate), which is the flight time unless the scene has
+slow motion or holds. What shows the flight (positions, scoring states,
+trails, the clock) is taken at the frame's flight time; what animates for
+the viewer (label and readout moves, digit changes, the tempo cue) runs on
+pace, so it keeps its pace in slow motion and through a hold. The order:
 
 1. under the aircraft (a layer cut by the aircraft coverage and by the
    plates): the 2D trails;
@@ -67,6 +74,7 @@ from flight_hud.scene.overlay.placement import (
     unit_vector,
 )
 from flight_hud.scene.overlay.state import Readouts, shooters, units
+from flight_hud.scene.overlay.tempo import TempoCue
 from flight_hud.scene.screen import OnScreen, Projector
 
 REFERENCE_HEIGHT = 1080.0
@@ -103,12 +111,18 @@ class Overlay:
         flights: list,
         duration: float,
         cuts: list[float] = (),
+        tempo=None,
     ) -> None:
+        from flight_hud.scene.tempo import TimeMap
+
         self.config = config
         self.members = members
         self.projector = projector
         self.duration = float(duration)
-        self.cuts = [c for c in cuts if 0 < c < duration]
+        self.tempo = tempo if tempo is not None else TimeMap()
+        # planning runs on pace: its span and the cuts (camera cuts at flight times) by pace
+        self.pace_duration = self.tempo.pace(self.duration, "right")
+        self.cuts = [self.tempo.pace(c, "left") for c in cuts if 0 < c < duration]
         w, h = projector.size
         self.size = (w, h)
         self.u = h / REFERENCE_HEIGHT
@@ -136,7 +150,7 @@ class Overlay:
             crafts, duration, self.pair, sc.rule(), sc.source, speed=config.label.speed
         )
         self.units = units(config.units, config.range_unit)
-        self.readouts = Readouts(self.measures, self.units, config.digit_rate)
+        self.readouts = Readouts(self.measures, self.units, config.digit_rate, self.tempo)
         lab = config.label
         if lab.style == "chip":
             self.label = ChipLabel(CHIP)
@@ -161,6 +175,9 @@ class Overlay:
                                 t.subtitle_cap)  # fmt: skip
         c = config.clock
         self.clock = Clock(clock_look(c.style, c.font), c.cap, c.decimals)
+        self.cue = None  # the tempo cue: only in a scene with slow motion or holds
+        if config.tempo.show and not self.tempo.identity:
+            self.cue = TempoCue(config.tempo, self.tempo, self.clock, self.style)
         self.keepouts = []
         x0, y0, x1, _ = self.safe
         if t.show and not self.title.empty:
@@ -174,6 +191,10 @@ class Overlay:
                     - (self.clock.look.pad_y if self.clock.look.plate is not None else 0.0)
                 )
             self.keepouts.append(_grow(self.clock.box(x1, self.clock_y0), SAFE_GAP))
+        if self.cue is not None:
+            ref = (0.0, 0.0, w / self.u, h / self.u)
+            boxes = self.cue.boxes(self.safe, ref, self.clock_y0 if c.show else y0, c.show)
+            self.keepouts += [_grow(b, SAFE_GAP) for b in boxes]
         self._plan: Plan | None = None
         self.plan_seconds = 0.0
         self.plan_cached = False
@@ -189,7 +210,9 @@ class Overlay:
 
     @property
     def needs_coverage(self) -> bool:
-        return self.config.trail.style in ("dots", "line", "ribbon")
+        return self.config.trail.style in ("dots", "line", "ribbon") or (
+            self.cue is not None and self.cue.needs_coverage
+        )
 
     @property
     def draws_trails(self) -> bool:
@@ -199,7 +222,7 @@ class Overlay:
         los = self.config.line_of_sight
         return self.pair is not None and los.show and los.readout
 
-    def content(self, i: int, t: float) -> Content:
+    def content(self, i: int, t: float, pace: float | None = None) -> Content:
         mb = self.members[i]
         role = {"pilot": mb.role, "name": mb.callsign, "none": ""}[self.config.label.role]
         if role == mb.callsign and self.config.label.role != "name":
@@ -208,13 +231,13 @@ class Overlay:
         if isinstance(self.label, BlockLabel):
             for row in self.label.rows:
                 for f in row:
-                    values[f] = self.readouts.field(f, i, t)
+                    values[f] = self.readouts.field(f, i, t if pace is None else pace)
         return Content(mb.callsign, role, rgba(mb.color), values, self.readouts.state(i, t))
 
     # --- planning ----------------------------------------------------------------------
 
     def _view(self, t: float):
-        """The camera's view at ``t``, kept: planning reads each many times."""
+        """The camera's view at pace ``t``, kept: planning reads each many times."""
         v = self._views.get(t)
         if v is None:
             v = self._views[t] = self.projector.view(t)
@@ -245,21 +268,25 @@ class Overlay:
     def geometry(self) -> Geometry:
         """What placement looks at on the planning grid, in reference pixels.
         Worked out with a projector of the reference size (1080 lines, the
-        frame's aspect), so frames of any size share one plan."""
+        frame's aspect), so frames of any size share one plan. The grid is
+        of pace (video time), so label moves keep their pace in slow motion."""
         p = self.plan_projector
-        times = plan_times(self.duration, self.cuts)
+        times = plan_times(self.pace_duration, self.cuts)
+        flight = np.asarray(self.tempo.flight(times), float)
         t_n = len(times)
         views = [self._view(float(t)) for t in times]
-        xy, pts, radius = p.arrays(times, views)
+        xy, pts, radius = p.arrays(flight, views)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)  # steps without the aircraft
             lo, hi = np.nanmin(pts, axis=2), np.nanmax(pts, axis=2)
         size = np.hypot(hi[..., 0] - lo[..., 0], hi[..., 1] - lo[..., 1])
         dt = 0.1
         tb = np.maximum(times - dt, 0.0)
-        ta = np.minimum(times + dt, self.duration)
-        before = p.reference_points(tb, [self._view(float(t)) for t in tb])
-        after = p.reference_points(ta, [self._view(float(t)) for t in ta])
+        ta = np.minimum(times + dt, self.pace_duration)
+        fb = np.asarray(self.tempo.flight(tb), float)
+        fa = np.asarray(self.tempo.flight(ta), float)
+        before = p.reference_points(fb, [self._view(float(t)) for t in tb])
+        after = p.reference_points(fa, [self._view(float(t)) for t in ta])
         velocity = np.nan_to_num((after - before) / np.maximum(ta - tb, 1e-6)[None, :, None])
         a_n = len(self.members)
         anchors = np.full((a_n, t_n, 2), np.nan)
@@ -273,7 +300,7 @@ class Overlay:
             if self.config.label.show:
                 spec = np.full((t_n, 3), np.nan)
                 for k in np.nonzero(shown)[0]:
-                    s = self.label.spec(self._label_content(i, float(times[k])))
+                    s = self.label.spec(self._label_content(i, float(flight[k])))
                     spec[k] = (s.width, s.height, s.anchor_y)
                 specs[i] = spec
         los = np.full((t_n, 2, 2), np.nan)
@@ -296,7 +323,7 @@ class Overlay:
             if self.config.designator.show:
                 pad = self.config.designator.pad
                 for k in range(t_n):
-                    for n, i in enumerate(shooters(self.readouts.states(float(times[k])))):
+                    for n, i in enumerate(shooters(self.readouts.states(float(flight[k])))):
                         o = self.measures.opponent(i)
                         if o is not None and np.isfinite(xy[o, k]).all():
                             half = radius[o, k] + pad
@@ -304,7 +331,7 @@ class Overlay:
                             designators[k, n % 2] = (x - half, y - half, x + half, y + half)
         avoid = np.zeros((t_n, 0, 2))
         if self.draws_trails and self.config.trail.style != "none":
-            avoid = self._avoid(times, views)
+            avoid = self._avoid(flight, views)
         return Geometry(
             times, free_steps(times, self.cuts), xy, pts, size, velocity, anchors, specs, los,
             line, self.readout.size if self._has_readout() else None, self.pair,
@@ -313,8 +340,9 @@ class Overlay:
         )  # fmt: skip
 
     def _avoid(self, times: np.ndarray, views) -> np.ndarray:
-        """The last ``AVOID_S`` of each trail at each step, every 0.25 s, as
-        seen at that step: (T, M, 2), NaN padded."""
+        """The last ``AVOID_S`` of each trail at each step (``times``: flight
+        times of the steps), every 0.25 s, as seen at that step: (T, M, 2),
+        NaN padded."""
         p = self.plan_projector
         rel = np.arange(0.0, AVOID_S, 0.25)
         m = len(rel)
@@ -382,16 +410,18 @@ class Overlay:
             self.plan_seconds = time.perf_counter() - t0
         return self._plan
 
-    def placed(self, t: float, on: list[OnScreen]):
-        """Label boxes, leaders and the readout box at ``t`` (ref px), settled
-        inside the safe area, off the title and clock and off each other."""
+    def placed(self, t: float, on: list[OnScreen], pace: float | None = None):
+        """Label boxes, leaders and the readout box at flight time ``t`` and
+        pace ``pace`` (default ``t``) (ref px), settled inside the safe area,
+        off the title and clock and off each other."""
+        pace = t if pace is None else pace
         pl = self.plan()
         labels = {}
         gap = self.config.label.gap
         for i, track in pl.labels.items():
             if i >= len(on) or not on[i].visible or not self._labelled(on[i].xy):
                 continue
-            angle, length = track.at(t)
+            angle, length = track.at(pace)
             anchor = self._anchor(on[i].xy)
             u = unit_vector(angle)
             spec = self.label.spec(self._label_content(i, t))
@@ -404,7 +434,7 @@ class Overlay:
             if a.visible and b.visible:
                 line = clip_line(a.xy, b.xy, self.safe)
                 if line is not None:
-                    along, level = pl.readout.at(t)
+                    along, level = pl.readout.at(pace)
                     rbox = readout_box(line[0], line[1], along, level, self.readout.size)
         boxes = {i: np.array(v[0]) for i, v in labels.items()}
         if rbox is not None:
@@ -412,7 +442,7 @@ class Overlay:
         seg = None
         if self.pair is not None and self.config.line_of_sight.show:
             seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
-        resting = [i for i in labels if not pl.labels[i].evaluate([t])[1][0]]
+        resting = [i for i in labels if not pl.labels[i].evaluate([pace])[1][0]]
         settled = settle(boxes, self.safe, self.keepouts, squares=self.squares(t, on),
                          aircraft=[o.points for o in on if o.visible], line=seg,
                          off_line=resting)  # fmt: skip
@@ -437,17 +467,21 @@ class Overlay:
 
     # --- drawing ---------------------------------------------------------------------
 
-    def draw(self, frame: np.ndarray, t: float, coverage: np.ndarray | None = None) -> np.ndarray:
-        """Draw the overlay over ``frame`` (H, W, 4) uint8 RGBA at flight time ``t``."""
+    def draw(self, frame: np.ndarray, p: float, coverage: np.ndarray | None = None) -> np.ndarray:
+        """Draw the overlay over ``frame`` (H, W, 4) uint8 RGBA for the frame
+        at pace ``p`` (the flight time unless the scene has tempo or holds)."""
         if not frame.flags.writeable or not frame.flags.c_contiguous:
             frame = np.ascontiguousarray(frame).copy()
         u = self.u
         cfg = self.config
-        view = self.projector.view(t)
+        t = float(self.tempo.flight(p))
+        view = self.projector.view(p)
         on_px = self.projector.at(t, view)
         on = [scaled(o, 1.0 / u) for o in on_px]
-        labels, rbox = self.placed(t, on)
+        labels, rbox = self.placed(t, on, p)
         states = self.readouts.states(t)
+        if self.cue is not None:
+            self.cue.picture(frame, p, coverage)
         surface = skia.Surface(frame)
         canvas = surface.getCanvas()
         plates = [scale_rect(b, u) for b, *_ in labels.values()]
@@ -468,18 +502,21 @@ class Overlay:
                                     cfg.designator.pad)  # fmt: skip
         pen.flush()
         if rbox is not None:
-            self.readout.draw(pen, u, rbox, self.readouts.range_text(t),
-                              self.readouts.closure_text(t))  # fmt: skip
+            self.readout.draw(pen, u, rbox, self.readouts.range_text(p),
+                              self.readouts.closure_text(p))  # fmt: skip
             pen.flush()
         if cfg.label.show:
             for i, (box, start, end, bar_left) in labels.items():
-                self.label.draw(pen, u, box, bar_left, start, end, self.content(i, t))
+                self.label.draw(pen, u, box, bar_left, start, end, self.content(i, t, p))
                 pen.flush()
         x0, y0, x1, _ = self.safe
         if cfg.title.show and not self.title.empty:
             self.title.draw(pen, u, x0, y0)
         if cfg.clock.show:
             self.clock.draw(pen, u, x1, self.clock_y0, t)
+        if self.cue is not None:
+            self.cue.draw(pen, u, p, self.safe, x1, self.clock_y0 if cfg.clock.show else y0,
+                          cfg.clock.show)  # fmt: skip
         pen.flush()
         return frame
 

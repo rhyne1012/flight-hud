@@ -46,6 +46,7 @@ if typing.TYPE_CHECKING:
     from flight_hud.scene.overlay import Overlay
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
     from flight_hud.scene.screen import Projector
+    from flight_hud.scene.tempo import TimeMap
     from flight_hud.source.acmi import AcmiFile, AcmiObject
 
 # ACMI colour names as the scene draws them.
@@ -301,6 +302,12 @@ class ShotConfig(BaseModel):
     camera: str = "orbit"  # camera mode: `flight-hud scene cameras` lists them with their options
     blend: float = Field(0.0, ge=0)  # seconds of smooth change from the previous shot (0: cut)
     keep: bool = Field(True, alias="blend_keep")  # blend: keep both shots' aircraft in view
+    clock: Literal["flight", "video"] = Field(
+        "flight",
+        alias="blend_clock",
+        description="what blend counts: flight seconds (a blend in slow motion lasts longer) or "
+        "video seconds (it lasts as long whatever the tempo, and runs on through a hold)",
+    )
 
     _mode: CameraMode = PrivateAttr()
 
@@ -320,7 +327,7 @@ class ShotConfig(BaseModel):
         try:
             self._mode = cls.model_validate(self.model_extra or {})
         except ValidationError as err:
-            allowed = ["from", "camera", "blend", "blend_keep", *_keys(cls)]
+            allowed = ["from", "camera", "blend", "blend_keep", "blend_clock", *_keys(cls)]
             lines = [_explain_error(e, allowed) for e in err.errors()]
             raise ValueError(f"camera {self.camera!r}: " + "; ".join(lines)) from None
         return self
@@ -328,6 +335,49 @@ class ShotConfig(BaseModel):
     @property
     def mode(self) -> CameraMode:
         return self._mode
+
+
+class TempoConfig(_Table):
+    """[[tempo]]: a stretch of flight played slower (or faster)."""
+
+    start: float = Field(alias="from")  # flight seconds where the rate is reached
+    end: float = Field(alias="to")  # flight seconds where it starts to return to normal
+    rate: float = Field(gt=0)  # flight seconds per video second relative to [output] speed
+    ease: float = Field(
+        0.5,
+        ge=0,
+        description="flight seconds over which the rate changes before from and after to "
+        "(smootherstep, no jump in rate)",
+    )
+    caption: str = ""  # a line the overlay may show while the range plays ([overlay.tempo])
+
+    def as_tempo(self):
+        from flight_hud.scene.tempo import Tempo
+
+        return Tempo(self.start, self.end, self.rate, self.ease, self.caption)
+
+
+class HoldConfig(_Table):
+    """[[hold]]: the flight frozen at one moment for some seconds of video."""
+
+    at: float = Field(ge=0)  # flight seconds of the frozen moment
+    hold: float = Field(gt=0)  # video seconds it stays frozen
+    ease: float = Field(
+        0.0,
+        ge=0,
+        description="video seconds of slowing to the stop before it and of starting again "
+        "after it (0: a plain freeze)",
+    )
+    orbit: float = 0.0  # camera turns this many degrees about the point looked at (+: clockwise)
+    push: float = Field(1.0, gt=0, le=4)  # camera distance at the hold's end, share of the shot's
+    release: float = Field(1.0, ge=0)  # video seconds a camera move takes to return after it
+    caption: str = ""  # a line the overlay shows during the hold (the decisive fact)
+
+    def as_hold(self):
+        from flight_hud.scene.tempo import Hold
+
+        return Hold(self.at, self.hold, self.ease, self.orbit, self.push, self.release,
+                    self.caption)  # fmt: skip
 
 
 class SceneConfig(_Table):
@@ -342,6 +392,8 @@ class SceneConfig(_Table):
     shot: list[ShotConfig] = Field(default_factory=list)  # [[shot]] (none: one orbit shot)
     overlay: OverlayConfig | None = None  # [overlay]: the 2D layer (none: no overlay)
     cone: ConeConfig | None = None  # [cone]: the scoring zones in 3D (none: no cones)
+    tempo: list[TempoConfig] = Field(default_factory=list)  # [[tempo]]: slow motion (none: off)
+    hold: list[HoldConfig] = Field(default_factory=list)  # [[hold]]: freezes (none: no freeze)
 
     @model_validator(mode="after")
     def _references(self):
@@ -372,6 +424,20 @@ class SceneConfig(_Table):
                 )
         if self.shot and self.shot[0].blend > 0:
             problems.append("shot[0].blend: the first shot has nothing to blend from; remove it")
+        if self.tempo or self.hold:
+            from flight_hud.scene.tempo import TimeMap
+
+            for i, tp in enumerate(self.tempo):
+                if tp.end <= tp.start:
+                    problems.append(
+                        f"tempo[{i}].to: {tp.end:g} must be later than from ({tp.start:g})"
+                    )
+            if not problems:
+                try:
+                    TimeMap([tp.as_tempo() for tp in self.tempo], [h.as_hold() for h in self.hold],
+                            self.output.speed)  # fmt: skip
+                except ValueError as e:
+                    problems += [f"tempo and holds: {line}" for line in str(e).splitlines()]
         if problems:
             raise ValueError("\n".join(problems))
         return self
@@ -647,11 +713,30 @@ class Scene:
         return self.config.environment.palette
 
     @property
+    def tempo(self) -> TimeMap:
+        """The clip's time map: slow motion and holds (``scene/tempo.py``)."""
+        from flight_hud.scene.tempo import TimeMap
+
+        c = self.config
+        return TimeMap([tp.as_tempo() for tp in c.tempo], [h.as_hold() for h in c.hold],
+                       self.speed)  # fmt: skip
+
+    @property
     def frames(self) -> int:
-        return max(1, round((self.end - self.start) / self.speed * self.fps))
+        return len(self.frame_times())
+
+    @property
+    def video_s(self) -> float:
+        """Length of the clip's video, seconds (holds and slow motion included)."""
+        return self.tempo.video_length(self.start, self.end)
+
+    def frame_times(self) -> np.ndarray:
+        """The clip's frames by pace (``scene/tempo.py``); without tempo or
+        holds the flight times ``start + k * speed / fps``."""
+        return self.tempo.frame_paces(self.start, self.end, self.fps)
 
     def director(self) -> Director:
-        return Director(self.shots)
+        return Director(self.shots, self.tempo)
 
     def shot_end(self, i: int) -> float:
         return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
@@ -749,8 +834,8 @@ class Scene:
         tracks = Tracks([ac.subject(self.origin, str(i)) for i, ac in enumerate(aircraft)],
                         self.size[0] / self.size[1])  # fmt: skip
         director = self.director()
-        return Projector(aircraft, self.origin, self.size, lambda t: director.view(t, tracks),
-                         tracks.keys)  # fmt: skip
+        return Projector(aircraft, self.origin, self.size,
+                         lambda p: director.view_pace(p, tracks), tracks.keys)  # fmt: skip
 
     def overlay(self, renderer: SceneRenderer | None) -> Overlay | None:
         """The 2D layer for this scene and renderer, or None without [overlay].
@@ -765,7 +850,8 @@ class Scene:
         flights = [a.object.flight for a in self.aircraft]
         cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
         try:
-            return Overlay(ov, members, projector, flights, self.file.duration, cuts)
+            return Overlay(ov, members, projector, flights, self.file.duration, cuts,
+                           self.tempo)  # fmt: skip
         except ValueError as e:
             raise SceneError(str(e)) from None
 
@@ -775,6 +861,8 @@ class Scene:
         opts = mode.model_dump(by_alias=True, include=mode.model_fields_set)
         text = ", ".join(f"{k} {_value(v)}" for k, v in opts.items()) or "defaults"
         blend = f", blend {shot.blend:g} s" if shot.blend > 0 else ""
+        if shot.blend > 0 and shot.clock == "video":
+            blend += " of video"
         if shot.blend > 0 and not shot.keep:
             blend += " (blend_keep off)"
         return (
@@ -793,7 +881,12 @@ class Scene:
             f"ground {self.origin[2]:.1f} m above sea level",
             f"output    {w}x{h}, {self.fps:g} fps, speed {self.speed:g}: flight "
             f"{self.start:.2f} to {self.end:.2f} s -> {self.frames} frames, "
-            f"{self.frames / self.fps:.1f} s of video",
+            f"{self.video_s:.2f} s of video"
+            + (
+                f" ({(self.end - self.start) / self.speed:.2f} s without tempo and holds)"
+                if not self.tempo.identity
+                else ""
+            ),
             f"motion    {self.config.output.interpolation} between samples ("
             + ", ".join(_rates(a.object.flight) for a in self.aircraft)
             + ")",
@@ -828,6 +921,7 @@ class Scene:
                     raise SceneError(f"overlay.label.{e}") from None
                 text = "; ".join(f"{k}: {v}" for k, v in src.items())
                 lines.append(f"  {a.key:<6} {text}")
+        lines += self.tempo.describe(self.start, self.end)
         lines.append("shots     (number, from - to, camera, options set in the file)")
         lines += [f"  {self.describe_shot(i)}" for i in range(len(self.shots))]
         return "\n".join(lines)
@@ -915,14 +1009,24 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
         problems.append(f"output.to: {end:g} s is after the end of the file ({dur:.2f} s)")
     shown_keys = [a.key for a in shown]
     hidden_keys = {o.id_text for o in hidden}
-    shots = [Shot(s.start, s.mode, s.blend, s.keep) for s in config.shot] or [Shot(0.0, Orbit())]
+    shots = [Shot(s.start, s.mode, s.blend, s.keep, s.clock) for s in config.shot] or [
+        Shot(0.0, Orbit())
+    ]
+    for i, tp in enumerate(config.tempo):
+        if tp.start >= dur or tp.end <= 0:
+            problems.append(
+                f"tempo[{i}]: {tp.start:g} - {tp.end:g} s is outside the file (0 to {dur:.2f} s)"
+            )
+    for i, h in enumerate(config.hold):
+        if h.at > dur + 1e-9:
+            problems.append(f"hold[{i}].at: {h.at:g} s is after the end of the file ({dur:.2f} s)")
     for i, s in enumerate(shots):
         if s.start >= dur:
             problems.append(
                 f"shot[{i}].from: {s.start:g} s is not before the end of the file ({dur:.2f} s)"
             )
         length = (shots[i + 1].start if i + 1 < len(shots) else dur) - s.start
-        if s.blend > length + 1e-9:
+        if s.blend > length + 1e-9 and s.clock == "flight":
             problems.append(
                 f"shot[{i}].blend: {s.blend:g} s is longer than the shot ({length:.2f} s); "
                 "make it shorter or the shot longer"

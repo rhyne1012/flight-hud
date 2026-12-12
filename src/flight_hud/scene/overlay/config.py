@@ -66,6 +66,32 @@ class ClockOptions(_Opts):
     cap: float = Field(30.0, gt=4, le=200)  # cap height, px at 1080 lines
 
 
+class TempoOptions(_Opts):
+    """How slow motion ([[tempo]]) and holds ([[hold]]) show; nothing is
+    drawn in a scene without them. Every cue eases in and out with the
+    rate; nothing flashes."""
+
+    show: bool = True  # show the tempo cue and captions
+    style: Literal["readout", "boxed", "bars", "desaturate", "vignette", "tape", "none"] = Field(
+        "readout",
+        description=(
+            "readout: the rate next to the clock only; boxed: and a box round the clock "
+            "while slowed (a changed value); bars: and thin dark bars easing in at the top and "
+            "bottom of the picture; desaturate: and the ground and sky lose some colour (the "
+            "aircraft keep theirs); vignette: and the corners darken a little; tape: and a "
+            "time tape at the bottom whose ticks (flight seconds) spread apart as the flight "
+            "slows and stand still in a hold; none: no cue (captions only)"
+        ),
+    )
+    readout: bool = True  # the rate next to the clock (all styles but none)
+    format: Literal["fraction", "decimal"] = "fraction"  # rate as 1/4 or as 0.25, with a times sign
+    hold_text: str = "FREEZE"  # the readout during a hold
+    cap: float = Field(24.0, gt=4, le=200)  # cap height of the readout, px at 1080 lines
+    amount: float = Field(1.0, ge=0, le=2)  # picture treatment's strength at full cue (1: as made)
+    captions: bool = True  # show the caption lines of [[tempo]] and [[hold]] tables
+    caption_cap: float = Field(26.0, gt=4, le=200)  # cap height of a caption, px at 1080 lines
+
+
 class LabelOptions(_Opts):
     """A data block next to each aircraft, joined to it by a leader."""
 
@@ -237,6 +263,7 @@ class OverlayConfig(_Opts):
     digit_rate: float = Field(4.0, gt=0, le=30)  # most changes of a readout's digits per second
     title: TitleOptions = Field(default_factory=TitleOptions)  # [overlay.title]
     clock: ClockOptions = Field(default_factory=ClockOptions)  # [overlay.clock]
+    tempo: TempoOptions = Field(default_factory=TempoOptions)  # [overlay.tempo]
     label: LabelOptions = Field(default_factory=LabelOptions)  # [overlay.label]
     line_of_sight: LineOfSightOptions = Field(
         default_factory=LineOfSightOptions,

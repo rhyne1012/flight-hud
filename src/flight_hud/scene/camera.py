@@ -301,6 +301,13 @@ class CameraMode(BaseModel):
     def view(self, t: float, tracks: Tracks) -> View:
         raise NotImplementedError
 
+    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
+        """The view at flight time ``t`` and pace ``pace`` (``scene/tempo.py``:
+        video time in flight seconds at the normal rate). Only what runs on
+        video time (a circling camera) reads the pace; without tempo the two
+        are equal."""
+        return self.view(t, tracks)
+
     def framed(self, tracks: Tracks) -> list[int]:
         """Indices of the aircraft this shot is meant to show: the one it
         looks at, or the group it keeps in frame. Blends keep these in view
@@ -336,12 +343,21 @@ class Orbit(CameraMode):
     range_m: float = Field(30.0, gt=0, alias="range")  # distance from the aircraft, metres
     bearing: float = 200.0  # where the camera stands, seen from the aircraft: degrees from north
     elevation: float = Field(20.0, ge=-89, le=89.9)  # height angle above the aircraft, degrees
-    turn_rate: float = 0.0  # circling, degrees per second of flight time (+: clockwise from above)
+    turn_rate: float = 0.0  # circling, degrees per second (+: clockwise from above)
+    turn_clock: Literal["video", "flight"] = Field(
+        "video",
+        description="what turn_rate counts seconds of: video (keeps turning at its pace through "
+        "slow motion and holds) or flight (slows and stops with the flight)",
+    )
     fov: float = Field(40.0, ge=1, le=150)  # vertical field of view, degrees
 
     def view(self, t: float, tracks: Tracks) -> View:
+        return self.view_at(t, t, tracks)
+
+    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
         target = tracks.positions([tracks.index(self.target)], np.array([t]))[0, 0]
-        offset = self.range_m * direction(self.bearing + self.turn_rate * t, self.elevation)
+        turned = self.turn_rate * (pace if self.turn_clock == "video" else t)
+        offset = self.range_m * direction(self.bearing + turned, self.elevation)
         return View(above_ground(target + offset), target, UP, self.fov)
 
 
@@ -549,7 +565,12 @@ class Follow(CameraMode):
         description="point looked at relative to the middle: ahead (along its travel), right, "
         "up, metres",
     )
-    turn_rate: float = 0.0  # circling, degrees per second of flight (+: clockwise from above)
+    turn_rate: float = 0.0  # circling, degrees per second (+: clockwise from above)
+    turn_clock: Literal["video", "flight"] = Field(
+        "video",
+        description="what turn_rate counts seconds of: video (keeps turning through slow motion "
+        "and holds) or flight",
+    )
     smooth: float = Field(2.0, ge=0, le=20)  # smoothing window of the middle, seconds
     fov: float = Field(40.0, ge=1, le=150)  # vertical field of view, degrees
 
@@ -557,6 +578,9 @@ class Follow(CameraMode):
         return tracks.select(self.aircraft)
 
     def view(self, t: float, tracks: Tracks) -> View:
+        return self.view_at(t, t, tracks)
+
+    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
         idx = tracks.select(self.aircraft)
         times, n = window(t, self.smooth)
         raw = group_centre(tracks.positions(idx, times), self.centre)
@@ -574,7 +598,7 @@ class Follow(CameraMode):
         psi = math.degrees(math.atan2(ahead[1], ahead[0]))
         right = np.array([-ahead[1], ahead[0], 0.0])
         target = centre + self.offset[0] * ahead + self.offset[1] * right + self.offset[2] * UP
-        bearing = self.bearing + self.turn_rate * t
+        bearing = self.bearing + self.turn_rate * (pace if self.turn_clock == "video" else t)
         if self.bearing_from == "track":
             bearing = psi + 180.0 + bearing
         eye = target + self.range_m * direction(bearing, self.elevation)
@@ -711,6 +735,7 @@ class Shot:
     camera: CameraMode
     blend: float = 0.0
     keep: bool = True
+    clock: str = "flight"  # what ``blend`` counts: flight seconds, or video seconds ("video")
 
 
 def ease(s: float) -> float:
@@ -930,9 +955,18 @@ def keep_in_view(
 
 
 class Director:
-    """Owns the shots and gives the view for any time."""
+    """Owns the shots and gives the view for any time.
 
-    def __init__(self, shots: Sequence[Shot]) -> None:
+    With a ``TimeMap`` (``scene/tempo.py``) the director also knows the
+    clip's slow motion and holds: ``view_pace`` gives the view of a frame
+    by its pace, which adds what runs on video time (a blend counted in
+    video seconds, a circling camera's turn, a hold's camera move) to the
+    shot's view at the frame's flight time. ``view(t)`` keeps meaning the
+    view at flight time ``t`` (at a hold: its first frame)."""
+
+    def __init__(self, shots: Sequence[Shot], tempo=None) -> None:
+        from flight_hud.scene.tempo import TimeMap
+
         if not shots:
             raise ValueError("at least one shot is needed")
         starts = [s.start for s in shots]
@@ -940,6 +974,7 @@ class Director:
             raise ValueError(f"shots must start in order, each later than the last: {starts}")
         self.shots = tuple(shots)
         self._starts = starts
+        self.tempo = tempo if tempo is not None else TimeMap()
 
     @classmethod
     def single(cls, camera: CameraMode) -> Director:
@@ -949,13 +984,31 @@ class Director:
         """Index of the shot at time ``t``; the first also covers earlier times."""
         return max(0, bisect.bisect_right(self._starts, t) - 1)
 
-    def blending(self, t: float) -> float | None:
-        """Share of the active shot's blend done at ``t``, or None when not blending."""
+    def blending(self, t: float, pace: float | None = None) -> float | None:
+        """Share of the active shot's blend done at flight time ``t`` (and
+        pace ``pace``, default the first at ``t``), or None when not blending."""
         i = self.active(t)
         shot = self.shots[i]
-        if i == 0 or shot.blend <= 0 or t >= shot.start + shot.blend:
+        if i == 0 or shot.blend <= 0:
             return None
-        return (t - shot.start) / shot.blend
+        if shot.clock == "video":
+            if pace is None:
+                pace = self.tempo.pace(t)
+            done = pace - self.tempo.pace(shot.start, "left")
+            length = shot.blend * self.tempo.speed
+        else:
+            done, length = t - shot.start, shot.blend
+        if done >= length:
+            return None
+        return done / length
+
+    def blend_end(self, i: int) -> float:
+        """Flight time at which the blend into shot ``i`` ends."""
+        shot = self.shots[i]
+        if shot.clock != "video" or shot.blend <= 0:
+            return shot.start + shot.blend
+        tm = self.tempo
+        return float(tm.flight(tm.pace(shot.start, "left") + shot.blend * tm.speed))
 
     def kept(self, i: int, s: float, tracks: Tracks) -> tuple[list[int], np.ndarray]:
         """Aircraft (indices) a share ``s`` (before easing) through the blend
@@ -966,11 +1019,14 @@ class Director:
         idx = list(dict.fromkeys(fa + fb))
         return idx, keep_weights(ease(s), [k in fa for k in idx], [k in fb for k in idx])
 
-    def blend_view(self, i: int, t: float, s: float, tracks: Tracks) -> View:
+    def blend_view(
+        self, i: int, t: float, s: float, tracks: Tracks, pace: float | None = None
+    ) -> View:
         """The view of the blend into shot ``i`` at flight time ``t``, a
         share ``s`` (0 to 1, before easing) of the way through it."""
-        a = self.shots[i - 1].camera.view(t, tracks)
-        b = self.shots[i].camera.view(t, tracks)
+        pace = t if pace is None else pace
+        a = self.shots[i - 1].camera.view_at(t, pace, tracks)
+        b = self.shots[i].camera.view_at(t, pace, tracks)
         v = blend_views(a, b, ease(s))
         if self.shots[i].keep and 0 < s < 1:
             idx, w = self.kept(i, s, tracks)
@@ -979,11 +1035,47 @@ class Director:
         return v
 
     def view(self, t: float, tracks: Tracks) -> View:
+        """The view at flight time ``t``."""
+        if self.tempo.identity:
+            return self.view_at(t, t, tracks)
+        return self.view_at(t, self.tempo.pace(t), tracks)
+
+    def view_pace(self, pace: float, tracks: Tracks) -> View:
+        """The view of the frame at pace ``pace``."""
+        return self.view_at(float(self.tempo.flight(pace)), pace, tracks)
+
+    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
+        """The view at flight time ``t`` and pace ``pace`` (which must belong
+        together: ``tempo.flight(pace) == t``)."""
         i = self.active(t)
-        share = self.blending(t)
+        share = self.blending(t, pace)
         if share is None:
-            return self.shots[i].camera.view(t, tracks)
-        return self.blend_view(i, t, share, tracks)
+            v = self.shots[i].camera.view_at(t, pace, tracks)
+        else:
+            v = self.blend_view(i, t, share, tracks, pace)
+        if self.tempo.identity:
+            return v
+        return self._hold_move(v, t, pace)
+
+    def _hold_move(self, v: View, t: float, pace: float) -> View:
+        """A hold's camera move about the point looked at: turned by
+        ``orbit`` degrees and brought to ``push`` of the distance, eased over
+        the hold and back over its release. A cut after the hold ends it."""
+        move = self.tempo.camera_move(pace)
+        if move is None:
+            return v
+        hold, amount = move
+        if amount <= 0:
+            return v
+        if any(hold.at < s.start <= t and s.blend <= 0 for s in self.shots):
+            return v
+        angle = math.radians(hold.orbit * amount)
+        c, s = math.cos(angle), math.sin(angle)
+        turn = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])  # about down: clockwise
+        offset = turn @ (v.eye - v.target)
+        offset *= 1.0 + (hold.push - 1.0) * amount
+        up = turn @ v.up if abs(float(v.up[2])) < 0.999 else v.up
+        return View(above_ground(v.target + offset), v.target, up, v.fov)
 
 
 def describe_cameras() -> list[dict]:

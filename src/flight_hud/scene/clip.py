@@ -73,9 +73,12 @@ def render_clip(
     crf: int | None = 18,
     progress: Callable[[int, int], None] | None = None,
     overlay: Overlay | None = None,
+    times: np.ndarray | None = None,
 ) -> ClipStats:
-    """Render flight time ``start`` to ``end`` at ``speed`` times real time."""
-    times = frame_times(start, end, fps, speed)
+    """Render flight time ``start`` to ``end`` at ``speed`` times real time
+    (``times``: the frames by pace instead, ``scene/tempo.py``)."""
+    if times is None:
+        times = frame_times(start, end, fps, speed)
     n = len(times)
     w, h = renderer.size
     t0 = time.perf_counter()
@@ -100,14 +103,17 @@ def render_scene_clip(
 ) -> ClipStats:
     """``render_clip`` of a resolved ``Scene`` from its start to its end, with
     ``jobs`` processes making frames side by side (``FramePool``; 1: this
-    process alone). The frames are the same either way."""
-    times = frame_times(scene.start, scene.end, scene.fps, scene.speed)
+    process alone). The frames are the same either way. Frames are taken
+    by pace from the scene's time map, which plays its slow motion and
+    holds (``scene/tempo.py``); without them, at the flight times
+    ``frame_times`` gives."""
+    times = scene.frame_times()  # the time map: the one place video time becomes flight time
     t0 = time.perf_counter()
     if jobs <= 1:
         renderer = scene.renderer()
         stats = render_clip(
             renderer, scene.start, scene.end, out, scene.fps, scene.speed, encoder, crf, progress,
-            scene.overlay(renderer) if overlay else None,
+            scene.overlay(renderer) if overlay else None, times,
         )  # fmt: skip
         return ClipStats(stats.frames, stats.video_s, stats.flight_s, time.perf_counter() - t0)
     from flight_hud.scene.pool import FramePool

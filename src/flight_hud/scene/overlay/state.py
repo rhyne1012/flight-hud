@@ -100,14 +100,22 @@ def whole(v: float) -> str:
 class Readouts:
     """Held, formatted readouts of every aircraft and of the duel."""
 
-    def __init__(self, m: Measures, u: Units, rate: float = 4.0) -> None:
+    def __init__(self, m: Measures, u: Units, rate: float = 4.0, tempo=None) -> None:
+        """``tempo``: the clip's ``TimeMap``. Digits change on ticks of pace
+        (video time at the normal rate), so they keep their pace in slow
+        motion; each tick reads the flight at its pace. The ``field``,
+        ``range_text`` and ``closure_text`` times are paces; ``state``'s a
+        flight time."""
         self.m = m
         self.u = u
         dur = float(m.t[-1])
+        flight = (lambda p: p) if tempo is None or tempo.identity else tempo.flight
+        if tempo is not None and not tempo.identity:
+            dur = tempo.pace(dur, "right")
 
         def held(series, scale, step, fast=4.0):
-            return Held(lambda ts: _interp(ts, m.t, series) / scale, dur, step, rate=rate,
-                        fast=fast)  # fmt: skip
+            return Held(lambda ps: _interp(flight(ps), m.t, series) / scale, dur, step,
+                        rate=rate, fast=fast)  # fmt: skip
 
         k = len(m.crafts)
         self.speed = [held(m.speed[i], u.speed[0], u.speed_step) for i in range(k)]

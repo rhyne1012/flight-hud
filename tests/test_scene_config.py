@@ -227,7 +227,7 @@ def test_relative_paths_follow_the_scene_file(scene_dir, monkeypatch):
         (
             "[[shot]]\ncamera = 'orbit'\nrnage = 3",
             "shot[0]: camera 'orbit': rnage: unknown key (did you mean 'range'?); "
-            "allowed here: from, camera, blend, blend_keep, target, range",
+            "allowed here: from, camera, blend, blend_keep, blend_clock, target, range",
         ),
         ("[[shot]]\ncamera = 'fit'\nmargin = 1.5", "shot[0]: camera 'fit': margin: Input should"),
         (

@@ -206,7 +206,7 @@ class SceneRenderer:
             )  # fmt: skip
             self.scene.add(ac._trail)
 
-    def _update(self, t: float) -> None:
+    def _update(self, t: float, pace: float | None = None) -> None:
         for ac in self.aircraft:
             ned, rot = ac.poses(np.array([t]), self.origin)
             visible = bool(np.isfinite(ned).all())
@@ -222,18 +222,19 @@ class SceneRenderer:
                 buf = ac._trail.geometry.positions
                 buf.data[:] = ned_to_world(trail)
                 buf.update_full()
-        self._aim(self.view(t))
+        self._aim(self.view(t if pace is None else pace))
         for update in self.updaters:
             update(t)
 
-    def view(self, t: float) -> View:
-        """Where the camera is at flight time ``t`` (the last one is kept: a
-        frame's render and its overlay ask for the same)."""
+    def view(self, pace: float) -> View:
+        """Where the camera is for the frame at ``pace`` (``scene/tempo.py``;
+        the flight time when the scene has no tempo or holds). The last one
+        is kept: a frame's render and its overlay ask for the same."""
         last = self._last_view
-        if last is not None and last[0] == t:
+        if last is not None and last[0] == pace:
             return last[1]
-        v = self.director.view(t, self.tracks)
-        self._last_view = (t, v)
+        v = self.director.view_pace(pace, self.tracks)
+        self._last_view = (pace, v)
         return v
 
     def _aim(self, view: View) -> None:
@@ -246,7 +247,9 @@ class SceneRenderer:
         self.camera.fov = library_fov(view.fov, self.camera.aspect, self.size[0] / self.size[1])
         self.environment.place(eye_w)
 
-    def render(self, t: float) -> np.ndarray:
-        """The frame at flight time ``t`` (seconds), (H, W, 4) uint8 RGBA."""
-        self._update(t)
+    def render(self, pace: float) -> np.ndarray:
+        """The frame at ``pace`` (seconds), (H, W, 4) uint8 RGBA. Frames are
+        addressed by pace (``scene/tempo.py``), which is the flight time
+        unless the scene has slow motion or holds."""
+        self._update(float(self.director.tempo.flight(pace)), pace)
         return np.asarray(self._canvas.draw())
