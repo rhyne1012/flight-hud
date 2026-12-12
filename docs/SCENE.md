@@ -340,7 +340,9 @@ on the same curve. The map is monotonic, exact at the clip's ends, and
 composed with `[output] speed` (a hold's length stays in video seconds).
 `scene check` prints each range and hold with its video length and the
 clip's total. Ranges may not overlap with their eases, nor holds with
-theirs; the messages name the two. A hold at the clip's `from` or `to` is
+theirs; the messages name the two. A hold may lie inside a range (or its
+ease): the flight slows with the range, stops at the hold's `at` and goes
+on at the range's rate. A hold at the clip's `from` or `to` is
 inside the clip. Without `[[tempo]]` and `[[hold]]` the clip is made
 exactly as before.
 
@@ -630,10 +632,14 @@ characters, for Chinese titles; 1.9 MB, made by
 
 A scene file with a `[tracks]` table is a fleet scene: many flights from a
 track file in local metres ([TRACKS.md](TRACKS.md)) instead of an ACMI
-duel. `scene frame`, `clip`, `preview` and `check` take it as they take a
-duel scene (`preview` without the duel's event marks); `flight-replay scene
-fleet` lists every table and option. The duel's tables that a fleet uses
-are the same: `[output]`, `[environment]`, `[models.NAME]` and `[[shot]]`.
+duel. `scene frame` (`--at` and `--video`), `clip`, `preview` (with
+`--at`, `--strip` and `--video`) and `check` take it as they take a duel
+scene (`preview` without the duel's event marks); `scene events` is for
+duels and says so; `flight-replay scene fleet` lists every table and
+option. The duel's tables that a fleet uses are the same: `[output]`,
+`[environment]`, `[models.NAME]` and `[[shot]]`. A fleet plays at one
+speed (`[output] speed`): `[[tempo]]` and `[[hold]]` are refused in a fleet
+scene, so its video time is its flight time over the speed.
 The code is `scene/fleet/` (`config.py` the file, `style.py` colours and
 opacity, `renderer.py` one picture, `annotate.py` the 2D layer,
 `compose.py` panels and frame) and `source/tracks.py`.
@@ -710,6 +716,8 @@ time = "scene"                 # or file: the file's own times, negative before 
 
 [annotations.legend]
 position = "bottom-left"       # the colour scale or the group colours, on a dark plate
+low = "near trim"              # optional words at the scale's ends: which end is good
+high = "diverging"             # (default: the values alone)
 
 [[annotations.counter]]        # "near trim  48 / 60" with a bar, top right
 label = "near trim"

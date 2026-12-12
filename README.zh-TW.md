@@ -33,9 +33,14 @@ flight-replay hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml 
     --from 210 --to 240 -o hud.mp4                                   # 時間為紀錄檔時間
 ```
 
-`calibrate` 輸出相機檔與 `sync.toml`。無影片時，
-`flight-replay hud frame flight.ulg --at 120 -o hud.png` 與
-`hud clip ... --from 100 --to 130` 將儀表繪於合成之天空與地面上。
+`calibrate` 輸出相機檔與 `sync.toml`。無影片時，儀表繪於合成之天空與地面上。
+原始碼庫附有一份 30 秒之範例紀錄檔 `tests/anchors/stab-30s/flight.ulg`（時間 0 至 30 秒），
+可於複製之原始碼庫中試用：
+
+```bash
+uv run flight-replay hud frame tests/anchors/stab-30s/flight.ulg --at 12 -o hud.png
+uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 15 -o hud.mp4
+```
 
 ### 2. 一對一纏鬥之三維重播
 
@@ -185,16 +190,18 @@ flight-replay scene fleet                        # 所有機隊表格及選項
 flight-replay hud elements                       # 所有 HUD 元件及選項
 ```
 
-`scene clip --jobs N` 以 N 個行程並行產生畫格（預設 4）。每個行程約占一個 CPU 核心及 0.5 GB GPU 記憶體；
-請先以 `uptime`、`nproc` 與 `nvidia-smi` 查看機器狀態，若平均負載接近核心數或 GPU 忙碌，
-請改用 1 或 2。`scene clip` 會列出其所觀察到之負載。
+`scene clip --jobs N` 與 `hud clip --jobs N` 以 N 個行程並行產生畫格（`scene clip` 預設 4，
+`hud clip` 約為 CPU 數之四分之三）。每個行程約占一個 CPU 核心，場景之行程另占 0.5 GB GPU 記憶體；
+請先以 `uptime`、`nproc` 與 `nvidia-smi` 查看機器狀態，若平均負載接近本行程可用之 CPU 數
+（即 `nproc` 所列者）或 GPU 忙碌，請減少行程數。兩者皆於開始時列出行程數、可用 CPU 數及負載。
 
 速度：於桌上型 GPU 約與實際時間相當。一段 13 秒之 1080p 纏鬥影片，視機器當時之負載約需 10 至 20 秒；
 預覽總覽僅需數秒。畫質優先於速度。
 
 ## 安裝
 
-尚未發布於 PyPI。請以 [uv](https://docs.astral.sh/uv/) 自原始碼庫安裝：
+尚未發布於 PyPI。需要 Python 3.11 以上版本及 [uv](https://docs.astral.sh/uv/)，
+由 uv 自原始碼庫安裝（系統若無合適之 Python，uv 將自行取得）：
 
 ```bash
 uv tool install "flight-replay[scene] @ git+https://github.com/rhyne1012/flight-replay"
@@ -206,8 +213,9 @@ uv run flight-replay --help
 三維場景（額外套件 `scene`）需要支援 Vulkan 之 GPU，或軟體 Vulkan 驅動程式；
 `scene check`、`scene events` 與 `scene cameras` 則不需要。HUD 之繪圖需要 EGL 與 GL 函式庫
 （Debian 與 Ubuntu 為 `libegl1`、`libgl1`）。輸出影片需要 `PATH` 中有 [ffmpeg](https://ffmpeg.org/)。
-額外套件 `cad`（約 440 MB）僅用於轉換 STEP 模型。工作檔案（快取、轉換後之模型）存放於
-`FLIGHT_REPLAY_DATA` 所指定之目錄。
+額外套件 `cad`（約 440 MB）僅用於轉換 STEP 模型。工作檔案（快取、轉換後之模型）於設定
+`FLIGHT_REPLAY_DATA` 時存放於其所指定之目錄；此變數並非必要，未設定時存放於
+`~/.cache/flight-replay`（或 `$XDG_CACHE_HOME/flight-replay`）。
 
 ## 輸入
 

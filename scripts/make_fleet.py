@@ -36,6 +36,18 @@ OMEGA = 3.0  # rad/s, the controller's design frequency
 CONTROLLERS = {"A": 0.25, "B": 0.6}  # damping ratio of each controller
 LOST_DEG = 60.0
 
+WRITTEN = """\
+what the file holds, per flight and sample (50 Hz, 10 s):
+  north, east, up      position, m, from the release point
+  roll, pitch, yaw     attitude, rad
+  score                deviation from trim, lower is better: 0 is trim, 1 is 5 deg of
+                       pitch error or 5 deg/s of pitch rate (the larger), 9 once lost
+  lost                 0 flying, 1 lost (falling to the ground)
+  pitch_error          deg (NPZ only)
+per flight: group (controller A or B), gain, label, outcome (recovered or lost),
+speed (trim airspeed, m/s)
+"""
+
 
 def _smooth(x: np.ndarray, n: int) -> np.ndarray:
     """Trailing mean over n samples (fewer at the start)."""
@@ -139,12 +151,17 @@ def write_csv(arrays: dict[str, np.ndarray], path: Path) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog=WRITTEN,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("out", type=Path, help="output .npz or .csv")
     ap.add_argument("--n", type=int, default=60, help="number of flights")
     ap.add_argument("--seed", type=int, default=0, help="random seed of the upsets and speeds")
     a = ap.parse_args()
     arrays = simulate(a.n, a.seed)
+    a.out.parent.mkdir(parents=True, exist_ok=True)
     if a.out.suffix.lower() == ".csv":
         write_csv(arrays, a.out)
     else:

@@ -21,6 +21,8 @@ from pathlib import Path
 
 import skia
 
+from flight_replay.hud import fontmgr
+
 FONT_DIR = Path(__file__).parent / "fonts"
 CJK_FALLBACK = "NotoSansTC-Medium-Big5.ttf"
 DIGITS = "0123456789"
@@ -29,6 +31,7 @@ DIGITS = "0123456789"
 @cache
 def typeface(font: str) -> skia.Typeface:
     """A bundled font by file name, or a font file by path."""
+    fontmgr.ready()
     for candidate in (FONT_DIR / font, Path(font)):
         if candidate.suffix.lower() in (".ttf", ".otf") and candidate.is_file():
             tf = skia.Typeface.MakeFromFile(str(candidate))
@@ -78,6 +81,7 @@ def _font(tf: skia.Typeface, size: float) -> skia.Font:
 
 @cache
 def _system_face(char: str) -> skia.Typeface | None:
+    fontmgr.ready()
     style = skia.FontStyle(500, skia.FontStyle.kNormal_Width, skia.FontStyle.kUpright_Slant)
     try:
         return skia.FontMgr().matchFamilyStyleCharacter("", style, ["zh-Hant", "zh"], ord(char))

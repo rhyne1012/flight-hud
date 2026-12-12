@@ -540,11 +540,13 @@ class SceneConfig(_Table):
         for i in range(1, len(starts)):
             if starts[i] <= starts[i - 1]:
                 problems.append(
-                    f"shot[{i}].from: {starts[i]} must be later than shot[{i - 1}].from "
-                    f"({starts[i - 1]}); shots are listed in time order"
+                    f"shot {i + 1} (shot[{i}].from): {starts[i]} must be later than shot {i}'s "
+                    f"from ({starts[i - 1]}); shots are listed in time order"
                 )
         if self.shot and self.shot[0].blend > 0:
-            problems.append("shot[0].blend: the first shot has nothing to blend from; remove it")
+            problems.append(
+                "shot 1 (shot[0].blend): the first shot has nothing to blend from; remove it"
+            )
         if self.tempo or self.hold:
             from flight_replay.scene.tempo import TimeMap
 
@@ -602,12 +604,20 @@ def _explain_error(e: dict, allowed: list[str] | None) -> str:
         given = e.get("input")
         if not isinstance(given, dict | list) and kind != "value_error":
             msg += f" (got {given!r})"
-    return f"{path}: {msg}" if path else msg
+    return f"{_numbered(path)}: {msg}" if path else msg
 
 
-def _model_at(loc) -> type[BaseModel] | None:
-    """The model class whose keys are allowed at ``loc`` in a scene file."""
-    cls: Any = SceneConfig
+def _numbered(path: str) -> str:
+    """A shot's key path with the shot's number first, as every message counts
+    shots: ``shot[2].range`` -> ``shot 3 (shot[2].range)``."""
+    m = re.fullmatch(r"shot\[(\d+)\].*", path)
+    return f"shot {int(m.group(1)) + 1} ({path})" if m else path
+
+
+def _model_at(loc, root: type[BaseModel] | None = None) -> type[BaseModel] | None:
+    """The model class whose keys are allowed at ``loc`` in a scene file
+    (``root``: the whole file's model, default a duel scene's)."""
+    cls: Any = root or SceneConfig
     for part in loc:
         if isinstance(part, int):
             continue
@@ -637,13 +647,13 @@ def _inner(annotation):
     return annotation
 
 
-def _explain(where: str, err: ValidationError) -> str:
+def _explain(where: str, err: ValidationError, root: type[BaseModel] | None = None) -> str:
     lines = [f"{where}: invalid scene"]
     for e in err.errors():
         if e["type"] == "value_error" and "\n" in e["msg"]:
             lines += [f"  {m}" for m in e["msg"].removeprefix("Value error, ").splitlines()]
             continue
-        parent = _model_at(e["loc"][:-1]) if e["type"] == "extra_forbidden" else None
+        parent = _model_at(e["loc"][:-1], root) if e["type"] == "extra_forbidden" else None
         lines.append("  " + _explain_error(e, _keys(parent) if parent else None))
     return "\n".join(lines)
 
@@ -696,6 +706,24 @@ class Overrides:
     no_overlay: bool = False
     # Camera options by their scene-file key: target, range, bearing, ...
     shot: dict[str, Any] = field(default_factory=dict)
+
+
+# Scene file keys a command-line option replaces: (key, Overrides field, option).
+FLAG_KEYS = (
+    ("output.size", "size", "--size"), ("output.fps", "fps", "--fps"),
+    ("output.speed", "speed", "--speed"), ("output.from", "start", "--from"),
+    ("output.to", "end", "--to"), ("environment.palette", "palette", "--background"),
+    ("environment.ground", "ground", "--ground"),
+)  # fmt: skip
+
+
+def name_flags(message: str, o: Overrides) -> str:
+    """``message`` with the scene file keys whose value came from a command-line
+    option named by that option (``output.from`` -> ``--from``)."""
+    for key, attr, flag in FLAG_KEYS:
+        if getattr(o, attr) is not None:
+            message = re.sub(rf"(?m)(^|\s){re.escape(key)}(?=[:\s])", rf"\g<1>{flag}", message)
+    return message
 
 
 def apply_overrides(data: dict[str, Any], o: Overrides) -> dict[str, Any]:
@@ -886,7 +914,8 @@ class Scene:
         return timeline
 
     def shot_end(self, i: int) -> float:
-        return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
+        """Where shot ``i`` ends: the next shot's start, the last at the clip's end."""
+        return self.shots[i + 1].start if i + 1 < len(self.shots) else self.end
 
     def tracks(self, models: dict[str, Model] | None = None) -> Tracks:
         """The aircraft as the cameras see them (no GPU): the same poses and
@@ -1185,25 +1214,29 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
         if h.at > dur + 1e-9:
             problems.append(f"hold[{i}].at: {h.at:g} s is after the end of the file ({dur:.2f} s)")
     for i, s in enumerate(shots):
+        until = shots[i + 1].start if i + 1 < len(shots) else dur
         if s.start >= dur:
             problems.append(
-                f"shot[{i}].from: {s.start:g} s is not before the end of the file ({dur:.2f} s)"
+                f"shot {i + 1} (shot[{i}].from): {s.start:g} s is not before the end of the "
+                f"file ({dur:.2f} s)"
             )
-        length = (shots[i + 1].start if i + 1 < len(shots) else dur) - s.start
-        if s.blend > length + 1e-9 and s.clock == "flight":
+        elif until <= dur and s.blend > until - s.start + 1e-9 and s.clock == "flight":
+            # (a shot whose start or end is wrong is reported above or below)
             problems.append(
-                f"shot[{i}].blend: {s.blend:g} s is longer than the shot ({length:.2f} s); "
-                "make it shorter or the shot longer"
+                f"shot {i + 1} (shot[{i}].blend): {s.blend:g} s is longer than the shot "
+                f"({until - s.start:.2f} s); make it shorter or the shot longer"
             )
         for key in s.camera.aircraft_keys():
             if key in shown_keys:
                 continue
             if key in hidden_keys:
-                problems.append(f"shot[{i}] ({s.camera.name}): aircraft {key!r} has show = false")
+                problems.append(
+                    f"shot {i + 1} ({s.camera.name}; shot[{i}]): aircraft {key!r} has show = false"
+                )
             else:
                 hint = _did_you_mean(key, shown_keys)
                 problems.append(
-                    f"shot[{i}] ({s.camera.name}): no aircraft {key!r}{hint}; "
+                    f"shot {i + 1} ({s.camera.name}; shot[{i}]): no aircraft {key!r}{hint}; "
                     f"aircraft: {', '.join(shown_keys)}"
                 )
     pair = config.scoring.pair
@@ -1230,8 +1263,12 @@ def load_scene(
     path: str | Path | None, overrides: Overrides | None = None, file: AcmiFile | None = None
 ) -> Scene:
     """Read, check and resolve a scene file with command-line options over it."""
-    data = apply_overrides(read_scene_data(path), overrides or Overrides())
-    config = parse_scene(data, str(path) if path else "command line")
-    scene = resolve(config, file)
+    o = overrides or Overrides()
+    data = apply_overrides(read_scene_data(path), o)
+    try:
+        config = parse_scene(data, str(path) if path else "command line")
+        scene = resolve(config, file)
+    except SceneError as e:
+        raise SceneError(name_flags(str(e), o)) from None
     scene.path = Path(path) if path else None
     return scene

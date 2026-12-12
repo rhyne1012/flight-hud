@@ -80,6 +80,7 @@ def write(path: Path) -> Path:
             lines.append(
                 f"{key},T={lon:.9f}|{lat:.9f}|{h:.2f}|{roll:.2f}|{pitch:.2f}|{hdg:.2f}{extra}"
             )
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
     return path
 

@@ -466,3 +466,47 @@ def test_fleet_scene_renders_a_clip(gpu, tmp_path, fleet_file):
         out = tmp_path / f"clip{jobs}.mp4"
         stats = render_scene_clip(s, out, encoder="x264", jobs=jobs)
         assert stats.frames == 3 and out.stat().st_size > 0
+
+
+def test_listing_points_nested_tables_to_their_own_entries():
+    from typer.testing import CliRunner
+
+    from flight_replay.cli import app
+
+    for command in ("fleet", "overlay"):
+        out = CliRunner().invoke(app, ["scene", command]).output
+        assert "see the source" not in out
+        tables = {line.strip() for line in out.splitlines() if line.startswith("[")}
+        for line in out.splitlines():
+            if "(see [" in line:
+                name = line.split("(see ", 1)[1].split(")", 1)[0]
+                assert name in tables, (command, name)
+    assert 'layout = "(see [tracks.layout])"' in CliRunner().invoke(app, ["scene", "fleet"]).output
+
+
+def test_legend_end_labels_say_which_end_is_good(tmp_path):
+    from flight_replay.scene.fleet.annotate import Annotator
+
+    f = tiny_fleet(tmp_path / "f.npz")
+    color = {"by": "channel", "channel": "score", "range": [0.0, 3.0]}
+    base = {"tracks": {"file": str(f)}, "fleet": {"color": color}}
+    plain = load_fleet_scene(tmp_path / "s.toml", base)
+    named = load_fleet_scene(tmp_path / "s.toml", {
+        **base, "annotations": {"legend": {"low": "near trim", "high": "diverging"}}})  # fmt: skip
+    lg = plain.legends()[0]
+    assert Annotator(plain.config.annotations, plain.size, [lg])._ends(lg) == ("0", "3")
+    ann = Annotator(named.config.annotations, named.size, named.legends())
+    assert ann._ends(named.legends()[0]) == ("0 near trim", "diverging 3")
+
+
+def test_legend_end_labels_are_drawn(gpu, tmp_path, fleet_file):
+    def frame(legend):
+        data = scene_data(fleet_file)
+        data["annotations"] = {**data["annotations"], "legend": legend}
+        s = load_fleet_scene(tmp_path / "s.toml", data)
+        return np.array(s.renderer(supersample=1.0).render(2.0))
+
+    plain, named = frame({}), frame({"low": "near trim", "high": "diverging"})
+    diff = np.argwhere((plain != named).any(axis=2))
+    assert len(diff) > 50
+    assert diff[:, 0].min() > plain.shape[0] // 2  # only in the legend, at the bottom

@@ -41,9 +41,15 @@ flight-replay hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml 
     --from 210 --to 240 -o hud.mp4                                   # times are log times
 ```
 
-`calibrate` writes the camera file and `sync.toml`. Without footage,
-`flight-replay hud frame flight.ulg --at 120 -o hud.png` and
-`hud clip ... --from 100 --to 130` draw over a synthetic sky and ground.
+`calibrate` writes the camera file and `sync.toml`. Without footage, the
+HUD draws over a synthetic sky and ground. To try it, the repository
+carries a 30 s sample log, `tests/anchors/stab-30s/flight.ulg` (times 0 to
+30 s); from a clone:
+
+```bash
+uv run flight-replay hud frame tests/anchors/stab-30s/flight.ulg --at 12 -o hud.png
+uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 15 -o hud.mp4
+```
 
 ### 2. A one-on-one fight in 3D
 
@@ -205,10 +211,13 @@ flight-replay scene fleet                        # every fleet table and option
 flight-replay hud elements                       # every HUD element and option
 ```
 
-`scene clip --jobs N` makes frames in N processes (4 by default). Each
-needs about one CPU core and 0.5 GB of GPU memory; check `uptime`, `nproc`
-and `nvidia-smi` first, and use 1 or 2 when the load average is near the
-core count or the GPU is busy. `scene clip` prints the load it saw.
+`scene clip --jobs N` and `hud clip --jobs N` make frames in N processes
+(`scene clip` 4 by default, `hud clip` about 3/4 of the CPUs). Each needs
+about one CPU core, and a scene job also 0.5 GB of GPU memory; check
+`uptime`, `nproc` and `nvidia-smi` first, and use fewer when the load
+average is near the number of CPUs this process may use (what `nproc`
+prints) or the GPU is busy. Both print the jobs, the usable CPUs and the
+load at their start.
 
 Speed: about real time on a desktop GPU. A 13 s 1080p fight clip takes
 roughly 10 to 20 s depending on what else the machine is doing; a preview
@@ -216,8 +225,9 @@ sheet takes a few seconds. Picture quality comes first.
 
 ## Install
 
-Not on PyPI yet. Install from the repository with
-[uv](https://docs.astral.sh/uv/):
+Not on PyPI yet. It needs Python 3.11 or newer and
+[uv](https://docs.astral.sh/uv/), which installs it from the repository
+(and fetches a suitable Python if the system has none):
 
 ```bash
 uv tool install "flight-replay[scene] @ git+https://github.com/rhyne1012/flight-replay"
@@ -232,7 +242,8 @@ HUD's drawing needs the EGL and GL libraries (`libegl1`, `libgl1` on Debian
 and Ubuntu). Video output needs [ffmpeg](https://ffmpeg.org/) on the
 `PATH`. The extra `cad` (about 440 MB) is only for converting STEP models.
 Working files (caches, converted models) go to the directory named by
-`FLIGHT_REPLAY_DATA`.
+`FLIGHT_REPLAY_DATA` when it is set; it is optional, and without it they go
+to `~/.cache/flight-replay` (or `$XDG_CACHE_HOME/flight-replay`).
 
 ## Inputs
 

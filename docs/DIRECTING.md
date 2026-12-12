@@ -42,17 +42,20 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
 ### Know the machine
 
 Before a clip, look at what the machine is already doing: `uptime` and
-`nproc` (load average against the number of cores) and `nvidia-smi` (GPU
-use and free memory). Each job is one process with its own renderer: about
+`nproc` (load average against the number of CPUs this process may use;
+`nproc` counts those, not all of the machine's) and `nvidia-smi` (GPU use
+and free memory). This applies to `scene clip --jobs` and `hud clip
+--jobs` (and `hud render`) alike; a HUD job needs no GPU. Each job is one process with its own renderer: about
 one CPU core while it works, about 0.5 GB of GPU memory, and 2 to 5 s to
 start (imports, GPU device, shader compilation), longer on a busy CPU.
 On an idle machine 4 jobs (the default) or more are fastest. When the load
 average is near the core count, the GPU is busy with other work or its free
 memory is short, use `--jobs 1` or `2`: more processes then only compete
 with each other and start more slowly, and gain little or nothing.
-`scene clip` prints one line at its start with the jobs used, the load and
-the free GPU memory, and a hint when it looks crowded; it does not change
-the number by itself.
+`scene clip`, `hud clip` and `hud render` print one line at their start
+with the jobs used, the usable CPUs and the load (`scene clip` also the
+free GPU memory), and a hint when it looks crowded; they do not change the
+number themselves.
 
 ### Reading the sheet
 
@@ -118,6 +121,9 @@ Options worth knowing:
   come closer, or raise the model's `scale`.
 - `shot N: cut at T during the scoring of ID` / `blend ... during the
   scoring` / `at the win`: move the change before or after the interval.
+  "At the win" means within half a second of video of it, counted with
+  the slow motion and holds between them: a hold on the win before the cut
+  keeps the win on screen.
 - `scene check` only checks the aircraft a shot frames: a `chase` frames
   its target only. Whether the opponent is in the picture you see in the
   preview.
@@ -144,9 +150,12 @@ Options worth knowing:
 `scripts/make_duel_acmi.py` writes a made-up duel: two aircraft pass nose
 to nose, then A chases B round a left turn and wins.
 
+From the repository root (`work/` is ignored by git; any folder will do,
+and the script makes it):
+
 ```
-uv run python scripts/make_duel_acmi.py $FLIGHT_REPLAY_DATA/work/example/duel.acmi
-uv run flight-replay scene events $FLIGHT_REPLAY_DATA/work/example/duel.acmi
+uv run python scripts/make_duel_acmi.py work/example/duel.acmi
+uv run flight-replay scene events work/example/duel.acmi
 ```
 
 The facts that matter (abridged):
@@ -165,7 +174,7 @@ So: the approach and two passes up to about 12 s, then A behind B from
 13.9 s, scoring from 17.95 s and the win at 18.85 s. A side view of both
 for the first part; over A's shoulder for the chase and the win.
 
-First try, `duel.toml` next to the ACMI file:
+First try, `work/example/duel.toml` next to the ACMI file:
 
 ```toml
 input = "duel.acmi"
@@ -233,8 +242,9 @@ aircraft as small marks 240 m apart: acceptable for an approach, or start
 the clip later with `[output] from = 2`. Then:
 
 ```
-uv run flight-replay scene preview --scene duel.toml -o sheet.png
-uv run flight-replay scene clip --scene duel.toml -o duel.mp4
+uv run flight-replay scene check work/example/duel.toml
+uv run flight-replay scene preview --scene work/example/duel.toml -o work/example/sheet.png
+uv run flight-replay scene clip --scene work/example/duel.toml -o work/example/duel.mp4
 ```
 
 ## Tempo: slow motion and holds
@@ -312,9 +322,10 @@ with `scene frame --video V`.
   and cone show the point.
 - **Captions that repeat the overlay** or guess numbers. Say what the
   frame cannot (who wins, why), and copy figures from the frame.
-- **Range and hold too close**: the time map refuses overlaps with the
-  eases; put at least the two eases between them, or let the range end at
-  the hold (`to` = `at`).
+- **Holds too close**: the time map refuses two holds whose eases
+  overlap, and two ranges whose eases overlap; the message names both. A
+  hold inside a slowed range (or its ease) is fine: the flight slows with
+  the range, stops at `at` and goes on at the range's rate.
 
 **Worked example (continued).** In the synthetic duel above, A scores
 from 17.95 s and wins at 18.85 s. Slow that interval to a quarter, freeze

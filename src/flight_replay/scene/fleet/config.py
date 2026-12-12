@@ -319,6 +319,8 @@ class LegendOptions(_Table):
     names: dict[str, str] = Field(
         default_factory=dict, description="text shown for a group (default: its value)"
     )
+    low: str = ""  # a colour scale's low end: a word after its value, e.g. "near trim"
+    high: str = ""  # a colour scale's high end: a word after its value, e.g. "diverging"
 
 
 class CounterEntry(_Table):
@@ -467,16 +469,26 @@ def panel_data(data: dict[str, Any], i: int) -> dict[str, Any]:
     return d
 
 
+# Tables of a duel scene that a fleet scene does not take.
+DUEL_ONLY = ("tempo", "hold")
+
+
 def parse_fleet(data: dict[str, Any], where: str = "scene") -> FleetSceneConfig:
+    duel = [k for k in DUEL_ONLY if k in data]
+    if duel:
+        raise SceneError(
+            f"{where}: {', '.join(f'[[{k}]]' for k in duel)}: slow motion and holds are for "
+            "duel scenes; a fleet scene plays at one speed ([output] speed)"
+        )
     try:
         cfg = FleetSceneConfig.model_validate(data)
     except ValidationError as e:
-        raise SceneError(_explain(where, e)) from None
+        raise SceneError(_explain(where, e, FleetSceneConfig)) from None
     for i in range(len(cfg.panel)):
         try:
             FleetSceneConfig.model_validate(panel_data(data, i))
         except ValidationError as e:
-            raise SceneError(_explain(f"{where}, panel[{i}]", e)) from None
+            raise SceneError(_explain(f"{where}, panel[{i}]", e, FleetSceneConfig)) from None
     return cfg
 
 
@@ -566,8 +578,21 @@ class FleetScene:
     def frames(self) -> int:
         return max(1, round((self.end - self.start) / self.speed * self.fps))
 
+    @property
+    def tempo(self):
+        """The clip's time map: a fleet scene plays at one speed (no [[tempo]]
+        or [[hold]]), so video time is flight time over the speed."""
+        from flight_replay.scene.tempo import TimeMap
+
+        return TimeMap(speed=self.speed)
+
+    @property
+    def video_s(self) -> float:
+        """Length of the clip's video, seconds."""
+        return self.tempo.video_length(self.start, self.end)
+
     def frame_times(self) -> np.ndarray:
-        """Scene times of the clip's frames (a fleet scene has no tempo yet)."""
+        """Scene times of the clip's frames (one speed: no slow motion or holds)."""
         from flight_replay.scene.clip import frame_times
 
         return frame_times(self.start, self.end, self.fps, self.speed)
@@ -577,8 +602,9 @@ class FleetScene:
         return self.panels[0].shots
 
     def shot_end(self, i: int) -> float:
+        """Where shot ``i`` ends: the next shot's start, the last at the clip's end."""
         shots = self.shots
-        return shots[i + 1].start if i + 1 < len(shots) else self.duration
+        return shots[i + 1].start if i + 1 < len(shots) else self.end
 
     def director(self, panel: int = 0):
         from flight_replay.scene.camera import Director
@@ -587,7 +613,7 @@ class FleetScene:
 
     def panel_shot_end(self, panel: int, i: int) -> float:
         shots = self.panels[panel].shots
-        return shots[i + 1].start if i + 1 < len(shots) else self.duration
+        return shots[i + 1].start if i + 1 < len(shots) else self.end
 
     def panel_rects(self) -> list[tuple[int, int, int, int]]:
         """Pixel rectangles (x0, y0, x1, y1) of the panels in the frame."""
@@ -841,7 +867,8 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
             for key in s.camera.aircraft_keys():
                 if key not in keys and key not in p.tracks.ids:
                     problems.append(
-                        f"panel {k + 1} shot[{i}] ({s.camera.name}): no flight or reference {key!r}"
+                        f"panel {k + 1} shot {i + 1} ({s.camera.name}; shot[{i}]): no flight "
+                        f"or reference {key!r}"
                     )
     dur = max(p.tracks.duration for p in panels)
     out = cfg.output

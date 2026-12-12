@@ -165,14 +165,6 @@ def render_clip(
     return ClipStats(n, n / fps, end - start, time.perf_counter() - t0)
 
 
-def check_output(out: str | Path, inputs: list[str | Path | None]) -> None:
-    """ValueError when ``out`` is (or links to) one of the ``inputs``."""
-    target = Path(out).resolve()
-    for p in inputs:
-        if p is not None and Path(p).resolve() == target:
-            raise ValueError(f"the clip would be written over its input {p}: choose another file")
-
-
 def render_scene_clip(
     scene,
     out: str | Path,
@@ -188,7 +180,10 @@ def render_scene_clip(
     by pace from the scene's time map, which plays its slow motion and
     holds (``scene/tempo.py``); without them, at the flight times
     ``frame_times`` gives."""
-    check_output(out, [scene.file.path, getattr(scene, "path", None)])
+    from flight_replay.outputs import check_output
+
+    check_output(out, "video", [("the scene's input", scene.file.path),
+                                ("the scene file", getattr(scene, "path", None))])  # fmt: skip
     times = scene.frame_times()  # the time map: the one place video time becomes flight time
     t0 = time.perf_counter()
     if jobs <= 1:

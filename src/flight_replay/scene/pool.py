@@ -17,7 +17,6 @@ same as one made alone: the same function on the same inputs.
 from __future__ import annotations
 
 import multiprocessing as mp
-import os
 import queue
 import traceback
 from collections.abc import Iterator, Sequence
@@ -35,7 +34,9 @@ LOW_GPU_MB = 2000  # free GPU memory below this after the workers start: a hint 
 
 def default_jobs() -> int:
     """Worker processes when none are asked for: 4, fewer on a small machine."""
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
+    from flight_replay.machine import usable_cpus
+
+    return max(1, min(4, usable_cpus() // 2))
 
 
 def free_gpu_mb() -> float | None:
@@ -57,23 +58,11 @@ def free_gpu_mb() -> float | None:
 
 
 def jobs_note(jobs: int) -> str:
-    """One line on the jobs used and the machine, with a hint to use fewer
-    when the CPU is already busy or GPU memory is short (nothing changes by
-    itself)."""
-    cores = os.cpu_count() or 1
-    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
-    free = free_gpu_mb()
-    text = f"{jobs} job{'s' if jobs != 1 else ''}: {cores} CPUs, load average {load:.1f}"
-    if free is not None:
-        text += f", {free / 1024:.1f} GB GPU memory free"
-    hints = []
-    if jobs > 1 and load > cores:
-        hints.append("the CPU is busy")
-    if free is not None and jobs > 1 and free - jobs * GPU_MB_PER_JOB < LOW_GPU_MB:
-        hints.append(f"GPU memory is short (about {GPU_MB_PER_JOB} MB a job)")
-    if hints:
-        text += f". {' and '.join(hints).capitalize()}: consider a lower --jobs"
-    return text
+    """One line on the jobs used and the machine (``machine.jobs_note``), with
+    the GPU memory free."""
+    from flight_replay.machine import jobs_note as note
+
+    return note(jobs, free_gpu_mb(), GPU_MB_PER_JOB, LOW_GPU_MB)
 
 
 def _worker(scene, overlay: bool, supersample: float, slot_names, shape, tasks, done, plans):

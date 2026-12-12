@@ -54,6 +54,13 @@ Install with `pip install flight-replay`, or `flight-replay[scene]` for the
   channel with its unit and stock PX4 source). Mapping profiles adapt
   custom logs.
 
+### Every command
+
+- A command refuses to write over a file it reads (log, footage, scene
+  file, ACMI or track file, model) and an output whose extension does not
+  fit what it writes, naming both. Pictures, CSV tables and videos are
+  written beside the output and moved into place when complete.
+
 ### Changes from flight-hud 0.3.0
 
 - The command is `flight-replay`; the HUD commands moved under
@@ -67,3 +74,5 @@ Install with `pip install flight-replay`, or `flight-replay[scene]` for the
   folder can be deleted).
 - The import package is `flight_replay` (HUD element extensions import
   from `flight_replay.hud.elements.base`).
+- Help is plain text (no boxes), so names in brackets such as `[tracks]`
+  show as written.

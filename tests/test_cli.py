@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -114,10 +115,10 @@ def test_command_layout():
     help_text = runner.invoke(app, ["--help"]).output
     for name in ("hud", "scene", "model", "inspect", "export", "channels"):
         assert name in help_text
-    assert "│ calibrate " not in help_text  # the old top-level forms are hidden
+    assert "  calibrate " not in help_text  # the old top-level forms are hidden
     hud_help = runner.invoke(app, ["hud", "--help"]).output
     for name in ("frame", "sheet", "clip", "sync", "calibrate", "check", "render", "tiles"):
-        assert f"│ {name} " in hud_help
+        assert f"\n  {name} " in hud_help
 
 
 def test_old_hud_commands_still_work_with_a_note():
@@ -159,3 +160,52 @@ def test_data_folder_variable_and_its_old_name(monkeypatch, tmp_path):
     monkeypatch.delenv("FLIGHT_HUD_DATA")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     assert data_dir() is None and cache_root() == tmp_path / "xdg" / "flight-replay"
+
+
+def test_fontconfig_warnings_about_unknown_elements_are_dropped_only():
+    from flight_replay.hud.fontmgr import passed_on
+
+    noise = (
+        'Fontconfig warning: "/usr/share/fontconfig/conf.avail/05-reset-dirs-sample.conf", '
+        'line 6: unknown element "reset-dirs"'
+    )
+    assert passed_on(f"{noise}\nFontconfig error: cannot load default config file\n") == [
+        "Fontconfig error: cannot load default config file"
+    ]
+
+
+def test_a_command_that_draws_text_prints_no_fontconfig_warning(tmp_path):
+    import subprocess
+
+    code = (
+        "from flight_replay.hud.style import load_typeface; "
+        "from flight_replay.hud.typeset import typeface; "
+        "load_typeface('B612-Bold.ttf'); typeface('B612-Regular.ttf')"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "Fontconfig warning" not in r.stderr
+
+
+def test_cpu_count_is_the_cpus_this_process_may_use(monkeypatch):
+    import os
+
+    from flight_replay import machine
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 14, raising=False)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(14)), raising=False)
+    assert machine.usable_cpus() == 14
+    assert "14 CPUs usable" in machine.jobs_note(2)
+
+
+def test_hud_clip_prints_the_jobs_note(tmp_path):
+    from pathlib import Path
+
+    log = Path(__file__).parent / "anchors" / "stab-30s" / "flight.ulg"
+    out = tmp_path / "c.mp4"
+    r = runner.invoke(app, ["hud", "clip", str(log), "--from", "1", "--to", "1.1", "--size",
+                            "160x90", "--jobs", "1", "-o", str(out)])  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "1 job: " in r.output and "CPUs usable, load average" in r.output
+    assert out.stat().st_size > 0

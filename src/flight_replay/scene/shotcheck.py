@@ -217,9 +217,25 @@ def changes_in_scoring(director: Director, ev: dict) -> list[str]:
                     f"{sc['start']:.2f}-{sc['end']:.2f} s"
                 )
         w = d.get("winner")
-        if w and a - 0.5 <= w["t"] <= b + 0.5:
+        if w and _video_gap(director, a, b, w["t"]) <= WIN_MARGIN_S:
             lines.append(f"{what} at the win of {who(w['aircraft'])}, {w['t']:.2f} s")
     return lines
+
+
+WIN_MARGIN_S = 0.5  # video seconds: a shot change this close to the win hides it
+
+
+def _video_gap(director: Director, a: float, b: float, t: float) -> float:
+    """Video seconds between flight time ``t`` and a shot change from ``a`` to
+    ``b`` (flight times), with the slow motion and holds between them: the
+    win frozen by a hold stays on screen for the hold. 0 when ``t`` lies in
+    the change."""
+    tm = director.tempo
+    if t > b:
+        return (tm.pace(t, "left") - tm.pace(b, "right")) / tm.speed
+    if t < a:
+        return (tm.pace(a, "left") - tm.pace(t, "left")) / tm.speed
+    return 0.0
 
 
 def tempo_in_blends(director: Director) -> list[str]:
