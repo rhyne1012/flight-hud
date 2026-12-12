@@ -61,6 +61,9 @@ def describe_options(model: type[BaseModel]) -> list[dict[str, Any]]:
                 value = None
             if isinstance(value, list | tuple | dict | str | int | float):
                 default = value
+            elif isinstance(value, BaseModel):  # a table of its own, listed separately
+                table = re.match(r"\[[\w.]+\]", comments.get(name) or "")
+                default = f"(see {table.group()})" if table else "(a table of its own)"
         else:
             default = "(required)"
         options.append(

@@ -466,3 +466,19 @@ def test_fleet_scene_renders_a_clip(gpu, tmp_path, fleet_file):
         out = tmp_path / f"clip{jobs}.mp4"
         stats = render_scene_clip(s, out, encoder="x264", jobs=jobs)
         assert stats.frames == 3 and out.stat().st_size > 0
+
+
+def test_listing_points_nested_tables_to_their_own_entries():
+    from typer.testing import CliRunner
+
+    from flight_replay.cli import app
+
+    for command in ("fleet", "overlay"):
+        out = CliRunner().invoke(app, ["scene", command]).output
+        assert "see the source" not in out
+        tables = {line.strip() for line in out.splitlines() if line.startswith("[")}
+        for line in out.splitlines():
+            if "(see [" in line:
+                name = line.split("(see ", 1)[1].split(")", 1)[0]
+                assert name in tables, (command, name)
+    assert 'layout = "(see [tracks.layout])"' in CliRunner().invoke(app, ["scene", "fleet"]).output

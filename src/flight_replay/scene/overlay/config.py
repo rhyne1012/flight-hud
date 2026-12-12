@@ -314,6 +314,7 @@ SECTIONS = {
     "overlay.strip": StripOptions,
     "overlay.scoring": ScoringOptions,
     "overlay.placement": PlacementOptions,
+    "overlay.tempo": TempoOptions,
 }
 
 
