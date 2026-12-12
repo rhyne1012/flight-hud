@@ -2,7 +2,7 @@
 
 將飛行資料製成一眼即可讀懂的影片。
 
-[English](README.md)
+[English](https://github.com/rhyne1012/flight-replay/blob/main/README.md)
 
 ![模擬一對一纏鬥之導演剪輯：側面視角、攻擊方肩後視角下以四分之一速度呈現其計分過程、切至俯視、以兩倍速度回到近距離，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
 
@@ -61,7 +61,7 @@ uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 1
 *判定勝負時之細節：計分錐，以及受鎖定飛機周圍之方框；各資料框之 AIM（鎖定對方之時間）
 與 HIT（遭對方鎖定之時間），決定勝負時加框標示；R 為距離，VC 為接近率。*
 
-場景檔（`duel.toml`，置於 ACMI 檔旁；此例使用 `scripts/make_duel_acmi.py` 產生之虛構纏鬥）：
+場景檔（`duel.toml`，置於 ACMI 檔旁；此例使用 [`scripts/make_duel_acmi.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_duel_acmi.py) 產生之虛構纏鬥）：
 
 ```toml
 input = "duel.acmi"
@@ -103,7 +103,7 @@ flight-replay scene clip --scene duel.toml -o duel.mp4
 ```
 
 慢動作與定格僅需再加數行：下例將 A 之計分過程放慢為四分之一速度，並將勝負瞬間定格 2 秒，
-期間攝影機環繞 A（見 [docs/SCENE.md](docs/SCENE.md)「Slow motion and holds」，英文）：
+期間攝影機環繞 A（見 [docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md)「Slow motion and holds」，英文）：
 
 ```toml
 [[tempo]]                      # A's scoring at a quarter speed
@@ -131,7 +131,7 @@ caption = "A wins"
 
 ![同一批一百架機體以兩種方式飛行之並排比較：左側多為紅色，右側多為綠色](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/compare.jpg)
 
-含有 `[tracks]` 表之場景檔即為機隊場景（`runs.npz` 由 `scripts/make_fleet.py` 產生）：
+含有 `[tracks]` 表之場景檔即為機隊場景（`runs.npz` 由 [`scripts/make_fleet.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_fleet.py) 產生）：
 
 ```toml
 [tracks]
@@ -177,7 +177,7 @@ flight-replay scene clip --scene fleet.toml -o fleet.mp4
 
 ## 給 AI 代理
 
-請自 [docs/DIRECTING.md](docs/DIRECTING.md)（英文）讀起：其中說明導演影片之流程、攝影機與各項警告。
+請自 [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md)（英文）讀起：其中說明導演影片之流程、攝影機與各項警告。
 各指令提供事實與畫面供代理判斷，不代為決定美感：
 
 ```bash
@@ -200,19 +200,30 @@ flight-replay hud elements                       # 所有 HUD 元件及選項
 
 ## 安裝
 
-尚未發布於 PyPI。需要 Python 3.11 以上版本及 [uv](https://docs.astral.sh/uv/)，
-由 uv 自原始碼庫安裝（系統若無合適之 Python，uv 將自行取得）：
+可自 PyPI 以 [uv](https://docs.astral.sh/uv/)（系統若無合適之 Python，uv 將自行取得）
+或 pip 安裝；需要 Python 3.11 以上版本：
 
 ```bash
-uv tool install "flight-replay[scene] @ git+https://github.com/rhyne1012/flight-replay"
-# 或於複製之原始碼庫中：
+uv tool install "flight-replay[scene]"      # 安裝 flight-replay 指令，含三維場景
+pip install "flight-replay[scene]"          # 或安裝至目前之環境
+flight-replay --help
+```
+
+不加 `[scene]` 時，僅安裝 HUD 與紀錄檔工具。若自原始碼安裝，請於複製之原始碼庫中執行
+（原始碼庫另附範例紀錄檔，以及產生範例資料之腳本）：
+
+```bash
+git clone https://github.com/rhyne1012/flight-replay
+cd flight-replay
 uv sync --extra scene
 uv run flight-replay --help
 ```
 
 三維場景（額外套件 `scene`）需要支援 Vulkan 之 GPU，或軟體 Vulkan 驅動程式；
 `scene check`、`scene events` 與 `scene cameras` 則不需要。HUD 之繪圖需要 EGL 與 GL 函式庫
-（Debian 與 Ubuntu 為 `libegl1`、`libgl1`）。輸出影片需要 `PATH` 中有 [ffmpeg](https://ffmpeg.org/)。
+（Debian 與 Ubuntu 為 `libegl1`、`libgl1`）。輸出影片需要 `PATH` 中有 [ffmpeg](https://ffmpeg.org/)；
+影片指令於機器具備 NVIDIA 編碼器時以 NVENC 編碼，否則以 x264 編碼，並列出所用之編碼器（亦可以
+`--encoder x264` 或 `nvenc` 指定）。
 額外套件 `cad`（約 440 MB）僅用於轉換 STEP 模型。工作檔案（快取、轉換後之模型）於設定
 `FLIGHT_REPLAY_DATA` 時存放於其所指定之目錄；此變數並非必要，未設定時存放於
 `~/.cache/flight-replay`（或 `$XDG_CACHE_HOME/flight-replay`）。
@@ -221,9 +232,9 @@ uv run flight-replay --help
 
 | 輸入 | 用途 | 格式說明 |
 |---|---|---|
-| PX4 ULog（`.ulg`） | `hud`、`inspect`、`export`、`channels` | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#4-channels)；可供試用之 30 秒紀錄檔：[`tests/anchors/stab-30s/`](tests/anchors/stab-30s/) |
-| ACMI 2.2 文字檔（`.acmi`） | 一對一纏鬥場景 | [docs/ACMI.md](docs/ACMI.md) |
-| 局部公尺座標之軌跡（NPZ 或 CSV） | 機隊場景 | [docs/TRACKS.md](docs/TRACKS.md) |
+| PX4 ULog（`.ulg`） | `hud`、`inspect`、`export`、`channels` | [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md#4-channels)；可供試用之 30 秒紀錄檔：[`tests/anchors/stab-30s/`](https://github.com/rhyne1012/flight-replay/tree/main/tests/anchors/stab-30s/) |
+| ACMI 2.2 文字檔（`.acmi`） | 一對一纏鬥場景 | [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) |
+| 局部公尺座標之軌跡（NPZ 或 CSV） | 機隊場景 | [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) |
 
 ## 文件
 
@@ -231,13 +242,13 @@ uv run flight-replay --help
 
 | 文件 | 內容 |
 |---|---|
-| [docs/DIRECTING.md](docs/DIRECTING.md) | 纏鬥影片之導演：流程、攝影機、轉場、警告 |
-| [docs/SCENE.md](docs/SCENE.md) | 場景檔：所有表格、疊加層、機隊、計分 |
-| [docs/ACMI.md](docs/ACMI.md) | 自 ACMI 檔讀取之內容，以及建議寫入之內容 |
-| [docs/TRACKS.md](docs/TRACKS.md) | 機隊場景之軌跡檔 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 程式架構；HUD 元件、版面、對照檔 |
-| [docs/DESIGN.md](docs/DESIGN.md)、[docs/ROADMAP.md](docs/ROADMAP.md) | 設計決策與開發階段 |
-| [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md) | HUD 角落地圖之圖磚來源 |
+| [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md) | 纏鬥影片之導演：流程、攝影機、轉場、警告 |
+| [docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md) | 場景檔：所有表格、疊加層、機隊、計分 |
+| [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) | 自 ACMI 檔讀取之內容，以及建議寫入之內容 |
+| [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) | 機隊場景之軌跡檔 |
+| [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md) | 程式架構；HUD 元件、版面、對照檔 |
+| [docs/DESIGN.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DESIGN.md)、[docs/ROADMAP.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ROADMAP.md) | 設計決策與開發階段 |
+| [docs/MAP_SOURCES.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/MAP_SOURCES.md) | HUD 角落地圖之圖磚來源 |
 
 ## 現況
 
@@ -251,10 +262,15 @@ uv run flight-replay --help
 
 ## 授權
 
-BSD 3-Clause，見 [LICENSE](LICENSE)。
+套件中繼資料所載之授權為 `BSD-3-Clause AND OFL-1.1`：
 
-隨附之字型依 SIL Open Font License 1.1 授權（授權條文置於字型檔旁）：B612（HUD 與資料框）、
-Barlow Semi Condensed（場景標題與時鐘），以及 Noto Sans TC 之子集（標題中之繁體中文）。
+- 字型以外之全部內容：BSD 3-Clause，見
+  [LICENSE](https://github.com/rhyne1012/flight-replay/blob/main/LICENSE)。
+- `src/flight_replay/hud/fonts/` 中隨附之字型：依 SIL Open Font License 1.1 授權，
+  各字型之授權條文置於其旁，套件中亦一併收錄：B612 Regular 與 Bold（HUD 與資料框；`OFL.txt`）、
+  Barlow Semi Condensed Medium（場景標題與時鐘；`OFL-Barlow.txt`），以及 Noto Sans TC Medium
+  之子集（標題中之繁體中文；`OFL-NotoSansTC.txt`）。來源與修改之處見
+  [字型說明](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md)（英文）。
 
 以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及其 GIF 取自一次真實飛行中之短暫片段，
 不含地圖與座標。

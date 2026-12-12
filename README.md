@@ -2,7 +2,7 @@
 
 Turn flight data into video that reads at a glance.
 
-[繁體中文](README.zh-TW.md)
+[繁體中文](https://github.com/rhyne1012/flight-replay/blob/main/README.zh-TW.md)
 
 ![A directed cut of a simulated one-on-one: a side view, over the attacker's shoulder through its scoring at a quarter speed, a cut to the view from above, back in close at double speed, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
 
@@ -76,7 +76,7 @@ scored on; AIM (time on target) and HIT (time being targeted) in each data
 block, boxed when it decides the fight; range R and closure VC.*
 
 A scene file (`duel.toml`, next to the ACMI file; this one uses the made-up
-duel of `scripts/make_duel_acmi.py`):
+duel of [`scripts/make_duel_acmi.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_duel_acmi.py)):
 
 ```toml
 input = "duel.acmi"
@@ -119,7 +119,7 @@ flight-replay scene clip --scene duel.toml -o duel.mp4
 
 Slow motion and holds are a few lines more: this slows A's scoring to a
 quarter and freezes the win for 2 s while the camera turns round A
-([docs/SCENE.md](docs/SCENE.md), "Slow motion and holds"):
+([docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md), "Slow motion and holds"):
 
 ```toml
 [[tempo]]                      # A's scoring at a quarter speed
@@ -150,7 +150,7 @@ grid or in lanes so that each one shows only its own deviation.
 ![The same hundred airframes flown two ways, side by side: mostly red on the left, mostly green on the right](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/compare.jpg)
 
 A fleet scene is a scene file with a `[tracks]` table (`runs.npz` from
-`scripts/make_fleet.py`):
+[`scripts/make_fleet.py`](https://github.com/rhyne1012/flight-replay/blob/main/scripts/make_fleet.py)):
 
 ```toml
 [tracks]
@@ -197,7 +197,7 @@ The aircraft model can be swapped in every scene: a GLB or OBJ file under
 
 ## For AI agents
 
-Start with [docs/DIRECTING.md](docs/DIRECTING.md): the loop for directing
+Start with [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md): the loop for directing
 a clip, the cameras, and the warnings. The commands give an agent facts and
 pictures to judge, not taste:
 
@@ -225,13 +225,23 @@ sheet takes a few seconds. Picture quality comes first.
 
 ## Install
 
-Not on PyPI yet. It needs Python 3.11 or newer and
-[uv](https://docs.astral.sh/uv/), which installs it from the repository
-(and fetches a suitable Python if the system has none):
+From PyPI, with [uv](https://docs.astral.sh/uv/) (which also fetches a
+suitable Python if the system has none) or pip; it needs Python 3.11 or
+newer:
 
 ```bash
-uv tool install "flight-replay[scene] @ git+https://github.com/rhyne1012/flight-replay"
-# or, in a clone:
+uv tool install "flight-replay[scene]"      # the command, with the 3D scene
+pip install "flight-replay[scene]"          # or into the current environment
+flight-replay --help
+```
+
+Without `[scene]` it installs the HUD and the log tools only. From the
+source, in a clone of the repository (this also gives the sample log and
+the scripts that make the example data):
+
+```bash
+git clone https://github.com/rhyne1012/flight-replay
+cd flight-replay
 uv sync --extra scene
 uv run flight-replay --help
 ```
@@ -240,8 +250,10 @@ The 3D scene (extra `scene`) needs a GPU with Vulkan, or a software Vulkan
 driver; `scene check`, `scene events` and `scene cameras` need none. The
 HUD's drawing needs the EGL and GL libraries (`libegl1`, `libgl1` on Debian
 and Ubuntu). Video output needs [ffmpeg](https://ffmpeg.org/) on the
-`PATH`. The extra `cad` (about 440 MB) is only for converting STEP models.
-Working files (caches, converted models) go to the directory named by
+`PATH`; the clip commands encode with NVENC where the machine has an
+NVIDIA encoder and with x264 otherwise, and say which (`--encoder x264` or
+`nvenc` to choose). The extra `cad` (about 440 MB) is only for converting
+STEP models. Working files (caches, converted models) go to the directory named by
 `FLIGHT_REPLAY_DATA` when it is set; it is optional, and without it they go
 to `~/.cache/flight-replay` (or `$XDG_CACHE_HOME/flight-replay`).
 
@@ -249,21 +261,21 @@ to `~/.cache/flight-replay` (or `$XDG_CACHE_HOME/flight-replay`).
 
 | Input | For | Contract |
 |---|---|---|
-| PX4 ULog (`.ulg`) | `hud`, `inspect`, `export`, `channels` | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#4-channels); a 30 s log to try: [`tests/anchors/stab-30s/`](tests/anchors/stab-30s/) |
-| ACMI 2.2 text (`.acmi`) | the one-on-one scene | [docs/ACMI.md](docs/ACMI.md) |
-| tracks in local metres (NPZ or CSV) | fleet scenes | [docs/TRACKS.md](docs/TRACKS.md) |
+| PX4 ULog (`.ulg`) | `hud`, `inspect`, `export`, `channels` | [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md#4-channels); a 30 s log to try: [`tests/anchors/stab-30s/`](https://github.com/rhyne1012/flight-replay/tree/main/tests/anchors/stab-30s/) |
+| ACMI 2.2 text (`.acmi`) | the one-on-one scene | [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) |
+| tracks in local metres (NPZ or CSV) | fleet scenes | [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) |
 
 ## Documentation
 
 | Document | What is in it |
 |---|---|
-| [docs/DIRECTING.md](docs/DIRECTING.md) | directing a fight clip: the loop, cameras, blends, warnings |
-| [docs/SCENE.md](docs/SCENE.md) | the scene file: every table, the overlay, fleets, scoring |
-| [docs/ACMI.md](docs/ACMI.md) | what is read from an ACMI file, and what to write |
-| [docs/TRACKS.md](docs/TRACKS.md) | the track file for fleet scenes |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how it is built; HUD elements, layouts, mapping profiles |
-| [docs/DESIGN.md](docs/DESIGN.md), [docs/ROADMAP.md](docs/ROADMAP.md) | design decisions and stages |
-| [docs/MAP_SOURCES.md](docs/MAP_SOURCES.md) | map tile sources for the HUD's corner map |
+| [docs/DIRECTING.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DIRECTING.md) | directing a fight clip: the loop, cameras, blends, warnings |
+| [docs/SCENE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/SCENE.md) | the scene file: every table, the overlay, fleets, scoring |
+| [docs/ACMI.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ACMI.md) | what is read from an ACMI file, and what to write |
+| [docs/TRACKS.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/TRACKS.md) | the track file for fleet scenes |
+| [docs/ARCHITECTURE.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ARCHITECTURE.md) | how it is built; HUD elements, layouts, mapping profiles |
+| [docs/DESIGN.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/DESIGN.md), [docs/ROADMAP.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/ROADMAP.md) | design decisions and stages |
+| [docs/MAP_SOURCES.md](https://github.com/rhyne1012/flight-replay/blob/main/docs/MAP_SOURCES.md) | map tile sources for the HUD's corner map |
 
 ## Status
 
@@ -278,12 +290,17 @@ work as shown above. Not built yet:
 
 ## Licence
 
-BSD 3-Clause. See [LICENSE](LICENSE).
+`BSD-3-Clause AND OFL-1.1`, as the package metadata says:
 
-Bundled fonts, under the SIL Open Font License 1.1 (licence texts next to
-the font files): B612 (HUD and data blocks), Barlow Semi Condensed (scene
-titles and clock), and a subset of Noto Sans TC (Traditional Chinese in
-titles).
+- Everything except the fonts: BSD 3-Clause, see
+  [LICENSE](https://github.com/rhyne1012/flight-replay/blob/main/LICENSE).
+- The bundled fonts in `src/flight_replay/hud/fonts/`, under the SIL Open
+  Font License 1.1, each with its licence text beside it (the package
+  carries all of them): B612 Regular and Bold (HUD and data blocks;
+  `OFL.txt`), Barlow Semi Condensed Medium (scene titles and clock;
+  `OFL-Barlow.txt`), and a subset of Noto Sans TC Medium (Traditional
+  Chinese in titles; `OFL-NotoSansTC.txt`). Sources and changes:
+  [the fonts' README](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md).
 
 The pictures above are from simulated flights, except the onboard
 still and its GIF, which come from a short stretch of a real flight with
