@@ -697,6 +697,8 @@ position = "bottom-left"       # the colour scale or the group colours, on a dar
 label = "near trim"
 channel = "score"
 below = 1.0
+among = "selected"             # every flight of the groups drawn, also off screen (a lost
+                               # one counts against the total); shown: only those on screen
 
 [[annotations.counter]]        # one bar per value of a metadata field, along the bottom
 label = "near trim"
@@ -732,8 +734,17 @@ annotations = { counter = [{ label = "near trim", channel = "final_score", below
 gap = 6                        # px at 1080 lines
 ```
 
-One title, clock and legend serve the frame; counters and labels are per
-panel.
+Every `[fleet]` key works per panel, `model` and `triangles` too (each
+panel draws its own model). `scene check` checks each panel's shots on its
+own flights at the panel's own shape, and finds a counter's channel or
+`by` field missing from the track file when the scene is loaded. One title
+and clock serve the frame; counters and labels are per panel.
+Panels that colour the same channel (or field) the same way through an
+automatic range share one range, taken from all of them, so a colour means
+one value in every panel. One legend serves the frame when the panels'
+legends say the same (scale and ends, or group colours); otherwise each
+panel gets its own legend, in the same corner of that panel. Give the
+panels one `range` to compare different channels on one scale.
 
 **Cameras.** Every duel camera works on a fleet; the flights are its
 subjects by id, and `[[reference]]` entries add paths a shot can name
@@ -743,8 +754,10 @@ percentile of the group sets the distance of `fit` and the other framing
 cameras, so one stray flight does not) and `centre` (`box`, `median`,
 `mean`); `follow` keeps a fixed distance and direction from the middle of
 the drawn flights, or of the aircraft or reference named in `aircraft`.
-Hidden flights (before their data, faded, lost and hidden, below the ground)
-are not framed.
+Hidden flights (before their data, faded, lost and hidden, below the ground,
+invisible by their channel) are not framed: cameras read the flights from
+the renderer's own sampler at the frame's time, so they frame exactly what
+is drawn then.
 
 **How many aircraft.** The aircraft are instanced (pygfx `InstancedMesh`:
 one draw call for many copies, each with its own matrix). The library has

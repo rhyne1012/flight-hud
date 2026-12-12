@@ -41,6 +41,15 @@ from flight_hud.scene.config import (
 from flight_hud.scene.fleet.style import COLORMAPS, PALETTES
 
 _COLOR = r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+REFERENCE_HEIGHT = 1080.0
+
+
+def panel_rects(width: int, height: int, count: int, gap: float) -> list[tuple[int, int, int, int]]:
+    """Pixel rectangles (x0, y0, x1, y1) of ``count`` panels in a row."""
+    g = round(gap)
+    inner = width - g * (count - 1)
+    edges = [round(inner * k / count) for k in range(count + 1)]
+    return [(edges[k] + g * k, 0, edges[k + 1] + g * k, height) for k in range(count)]
 
 
 class _Table(BaseModel):
@@ -151,7 +160,9 @@ class ColorOptions(_Table):
         "trim", description="colour map: " + ", ".join(COLORMAPS) + " or a list of colours"
     )
     range: tuple[float, float] | None = Field(
-        None, description="values at the two ends of the colour map (default: 2nd-98th percentile)"
+        None,
+        description="values at the two ends of the colour map (default: 2nd-98th percentile, "
+        "taken over all panels that colour the same channel the same way)",
     )
     over: Literal["time", "peak", "final", "mean"] = Field(
         "time",
@@ -297,7 +308,8 @@ class ClockOptions(_Table):
 
 
 class LegendOptions(_Table):
-    """[annotations.legend]: what the colours mean, on a dark plate."""
+    """[annotations.legend]: what the colours mean, on a dark plate (one per
+    panel when the panels' colours mean different things)."""
 
     show: bool = True  # draw the legend
     title: str = ""  # its heading (default: the colour's channel or nothing)
@@ -317,7 +329,16 @@ class CounterEntry(_Table):
     below: float | None = None  # counts flights whose value is at or below this
     above: float | None = None  # counts flights whose value is at or above this
     of: Literal["all", "group"] = Field(
-        "all", description="all: out of every flight drawn; group: one bar per value of `by`"
+        "all",
+        description="all: one count out of the flights counted (see `among`); group: one bar "
+        "per value of `by`",
+    )
+    among: Literal["selected", "shown"] = Field(
+        "selected",
+        description="flights counted: selected (every flight of the groups drawn, also while "
+        "it is not on screen: before its data, lost and hidden, below the ground, invisible "
+        "by its channel; a lost flight still counts against the total) or shown (only those "
+        "drawn at that moment)",
     )
     by: str | None = None  # of = group: metadata field with one bar per value
     names: dict[str, str] = Field(default_factory=dict)  # of = group: text shown for a value
@@ -553,17 +574,29 @@ class FleetScene:
         shots = self.shots
         return shots[i + 1].start if i + 1 < len(shots) else self.duration
 
-    def director(self):
+    def director(self, panel: int = 0):
         from flight_hud.scene.camera import Director
 
-        return Director(self.shots)
+        return Director(self.panels[panel].shots)
 
-    def load_model(self):
-        """The fleet's model, simplified to the triangle budget (needs trimesh)."""
+    def panel_shot_end(self, panel: int, i: int) -> float:
+        shots = self.panels[panel].shots
+        return shots[i + 1].start if i + 1 < len(shots) else self.duration
+
+    def panel_rects(self) -> list[tuple[int, int, int, int]]:
+        """Pixel rectangles (x0, y0, x1, y1) of the panels in the frame."""
+        w, h = self.size
+        gap = self.config.comparison.gap * h / REFERENCE_HEIGHT
+        return panel_rects(w, h, len(self.panels), gap)
+
+    def load_model(self, panel: int = 0):
+        """A panel's model (its own ``[fleet] model`` and ``triangles``),
+        simplified to the triangle budget (needs trimesh)."""
         from flight_hud.scene.model import load_model, placeholder_model, simplified
 
-        f = self.config.fleet
-        m = self.config.model_config_for(f.model)
+        cfg = self.panels[panel].config
+        f = cfg.fleet
+        m = cfg.model_config_for(f.model)
         try:
             if m.file is None:
                 model = placeholder_model(m.span or PLACEHOLDER_SPAN_M, m.origin)
@@ -573,19 +606,45 @@ class FleetScene:
             raise SceneError(f"models.{f.model}.file: cannot load {m.file}: {e}") from None
         return simplified(model, f.triangles)
 
-    def tracks(self, model=None):
-        """The cameras' view of the first panel's flights (no GPU)."""
+    def load_models(self) -> list:
+        """Every panel's model, each loaded once."""
+        out, cache = [], {}
+        for k, p in enumerate(self.panels):
+            f = p.config.fleet
+            key = (f.model, p.config.model_config_for(f.model).model_dump_json(), f.triangles)
+            if key not in cache:
+                cache[key] = self.load_model(k)
+            out.append(cache[key])
+        return out
+
+    def tracks(self, model=None, panel: int = 0):
+        """The cameras' view of a panel's flights, at that panel's shape (no GPU)."""
         from flight_hud.scene.fleet.renderer import camera_tracks
 
-        p = self.panels[0]
-        model = model or self.load_model()
-        scale = self.config.model_config_for(self.config.fleet.model).scale
-        return camera_tracks(p, model.radius * scale, self.size[0] / self.size[1])
+        p = self.panels[panel]
+        model = model or self.load_model(panel)
+        scale = p.config.model_config_for(p.config.fleet.model).scale
+        x0, y0, x1, y1 = self.panel_rects()[panel]
+        return camera_tracks(p, model.radius * scale, (x1 - x0) / (y1 - y0))
+
+    def legends(self) -> list:
+        """What the colours mean: one legend for the frame when every panel's
+        says the same (titles aside: the scene's legend title, else theirs
+        joined), else one per panel, drawn in that panel."""
+        from flight_hud.scene.fleet.style import agree
+
+        title = self.config.annotations.legend.title
+        each = [p.style.legend(title) for p in self.panels]
+        if all(agree(each[0], lg) for lg in each[1:]):
+            one = each[0]
+            one.title = title or " / ".join(dict.fromkeys(lg.title for lg in each if lg.title))
+            return [one]
+        return each
 
     def renderer(self, supersample: float = 2.0):
         from flight_hud.scene.fleet.compose import FleetComposer
 
-        return FleetComposer(self, self.load_model(), supersample)
+        return FleetComposer(self, self.load_models(), supersample)
 
     def overlay(self, renderer):
         """None: the fleet's annotations are drawn by its renderer."""
@@ -603,12 +662,17 @@ class FleetScene:
             "motion    linear between samples (fleets)",
             f"ground    {c.environment.ground_style}, palette {c.environment.palette}",
         ]
-        m = c.model_config_for(c.fleet.model)
-        what = Path(m.file).name if m.file else f"placeholder {m.span or PLACEHOLDER_SPAN_M:g} m"
-        lines.append(
-            f"model     {c.fleet.model} ({what}, scale {m.scale:g}, at most "
-            f"{c.fleet.triangles} triangles)"
-        )
+        models = []
+        for p in self.panels:
+            f = p.config.fleet
+            m = p.config.model_config_for(f.model)
+            span = m.span or PLACEHOLDER_SPAN_M
+            what = Path(m.file).name if m.file else f"placeholder {span:g} m"
+            models.append(f"{f.model} ({what}, scale {m.scale:g}, at most {f.triangles} triangles)")
+        if len(set(models)) == 1:
+            lines.append(f"model     {models[0]}")
+        else:
+            lines += [f"model     panel {k + 1}: {m}" for k, m in enumerate(models)]
         for k, p in enumerate(self.panels):
             tr = p.tracks
             head = f"panel {k + 1}  {p.caption!r}: " if len(self.panels) > 1 else ""
@@ -716,6 +780,7 @@ def _panel(cfg: FleetSceneConfig, caption: str, cache: dict) -> FleetPanel:
         style = FleetStyle(tracks, cfg.fleet.color, cfg.fleet.show)
     except (ValueError, KeyError) as e:
         raise SceneError(str(e.args[0] if isinstance(e, KeyError) else e)) from None
+    _check_annotations(cfg, tracks)
     shots = [Shot(s.start, s.mode, s.blend, s.keep) for s in cfg.shot]
     if not shots:
         from flight_hud.scene.camera import Follow
@@ -726,6 +791,22 @@ def _panel(cfg: FleetSceneConfig, caption: str, cache: dict) -> FleetPanel:
     return p
 
 
+def _check_annotations(cfg: FleetSceneConfig, tracks) -> None:
+    """What the 2D layer reads must be in the track file: found now, not
+    while drawing."""
+    for i, c in enumerate(cfg.annotations.counter):
+        if c.channel not in tracks.channels:
+            raise SceneError(
+                f"annotations.counter[{i}].channel: no channel {c.channel!r} "
+                f"({', '.join(tracks.channels) or 'none'})"
+            )
+        if c.of == "group" and c.by not in tracks.meta:
+            raise SceneError(
+                f"annotations.counter[{i}].by: no metadata field {c.by!r} "
+                f"({', '.join(tracks.meta) or 'none'})"
+            )
+
+
 def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> FleetScene:
     """Read, check and resolve a fleet scene file."""
     path = Path(path)
@@ -734,12 +815,19 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
     cfg = parse_fleet(data, str(path))
     cache: dict = {}
     if cfg.panel:
-        panels = [
-            _panel(FleetSceneConfig.model_validate(panel_data(data, i)), p.caption, cache)
-            for i, p in enumerate(cfg.panel)
-        ]
+        panels = []
+        for i, p in enumerate(cfg.panel):
+            try:
+                panels.append(
+                    _panel(FleetSceneConfig.model_validate(panel_data(data, i)), p.caption, cache)
+                )
+            except SceneError as e:
+                raise SceneError(f"panel[{i}]: {e}") from None
     else:
         panels = [_panel(cfg, "", cache)]
+    from flight_hud.scene.fleet.style import share_scales
+
+    share_scales([p.style for p in panels])
     problems = []
     for k, p in enumerate(panels):
         keys = set(p.references)

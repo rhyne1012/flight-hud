@@ -56,9 +56,10 @@ class PanelState:
     positions: np.ndarray  # (N, 3) NED, as drawn
 
 
-def counted(panel, counter, t: float) -> tuple[np.ndarray, np.ndarray]:
+def counted(panel, counter, t: float, opacity=None) -> tuple[np.ndarray, np.ndarray]:
     """Which flights meet a counter's condition at ``t`` (N,) bool, and
-    which are counted at all (in the groups drawn)."""
+    which are counted at all: those of the groups drawn, and with ``among
+    = "shown"`` only those drawn at ``t`` (``opacity``: the frame's, (N,))."""
     tracks, style = panel.tracks, panel.style
     if counter.channel not in tracks.channels:
         raise ValueError(
@@ -73,6 +74,10 @@ def counted(panel, counter, t: float) -> tuple[np.ndarray, np.ndarray]:
     groups = panel.config.fleet.show.groups
     if groups is not None:
         member = np.isin(style.groups, list(groups))
+    if counter.among == "shown":
+        from flight_hud.scene.fleet.renderer import is_drawn
+
+        member &= is_drawn(style.opacity(t) if opacity is None else opacity)
     return ok & member, member
 
 
@@ -91,9 +96,13 @@ def _lane_values(panel, field: str) -> tuple[list[str], np.ndarray]:
 
 
 class Annotator:
-    """Draws ``[annotations]`` over a composed frame of ``size`` pixels."""
+    """Draws ``[annotations]`` over a composed frame of ``size`` pixels.
 
-    def __init__(self, cfg, size: tuple[int, int], legend: Legend | None) -> None:
+    ``legends`` is one legend for the whole frame, or one per panel (when
+    the panels' colours mean different things), each drawn in its panel.
+    """
+
+    def __init__(self, cfg, size: tuple[int, int], legends: list[Legend] | None) -> None:
         self.cfg = cfg
         self.size = size
         w, h = size
@@ -101,7 +110,7 @@ class Annotator:
         m = cfg.safe_area
         self.safe = (w * m / self.u, h * m / self.u, w * (1 - m) / self.u, h * (1 - m) / self.u)
         self.style = Style.resolve(StyleConfig(outline_alpha=200), h)
-        self.legend = legend
+        self.legends = list(legends or [])
         t = cfg.title
         self.title = TitleBlock(title_look(t.style, t.font), t.text, t.subtitle, t.cap,
                                 t.subtitle_cap)  # fmt: skip
@@ -191,7 +200,7 @@ class Annotator:
     def _lane_strip(self, pen: Pen, st: PanelState, counter, t: float, bottom: float) -> float:
         """One bar per value of ``counter.by`` along the panel's bottom; returns its top."""
         u = self.u
-        ok, member = counted(st.panel, counter, t)
+        ok, member = counted(st.panel, counter, t, st.opacity)
         order, values = _lane_values(st.panel, counter.by)
         x0 = st.rect[0] / u + self.safe[0] * (1 if st.rect[0] == 0 else 0.4)
         x1 = st.rect[2] / u - self.safe[0] * (1 if st.rect[2] >= self.size[0] - 1 else 0.4)
@@ -223,8 +232,8 @@ class Annotator:
             )
         return top
 
-    def _legend(self, pen: Pen, x0: float, bottom: float, right: float | None = None) -> None:
-        lg = self.legend
+    def _legend(self, pen: Pen, lg: Legend, x0: float, bottom: float,
+                right: float | None = None) -> None:  # fmt: skip
         if lg is None or lg.kind == "none":
             return
         u = self.u
@@ -350,22 +359,26 @@ class Annotator:
                 if static:
                     y += PAD + self.value.cap + 22 + PAD + 10
                     continue
-                ok, member = counted(st.panel, c, t)
+                ok, member = counted(st.panel, c, t, st.opacity)
                 y = self._counter(pen, right, y, c.label, int(ok.sum()), int(member.sum()),
                                   c.color) + 10  # fmt: skip
             if st.panel.config.annotations.labels.show and not static:
                 self._labels(pen, st, t)
-            if cfg.legend.show and static and not legend_done:
+            own = len(self.legends) == len(states) > 1  # one legend per panel
+            if cfg.legend.show and static and not legend_done and self.legends:
+                lg = self.legends[k if own else 0]
                 pos = cfg.legend.position
-                if pos == "bottom-left" and k == 0:
-                    self._legend(pen, max(x0, st.rect[0] / u + x0 * 0.4), bottom)
-                    legend_done = True
-                elif pos == "bottom-right" and k == len(states) - 1:
-                    self._legend(pen, 0.0, bottom, right=x1)
-                    legend_done = True
-                elif pos == "top-right" and k == len(states) - 1:
-                    self._legend(pen, 0.0, y + 4 + self._legend_height(), right=x1)
-                    legend_done = True
+                last = k == len(states) - 1
+                if pos == "bottom-left" and (own or k == 0):
+                    self._legend(pen, lg, max(x0, st.rect[0] / u + x0 * 0.4), bottom)
+                    legend_done = not own
+                elif pos == "bottom-right" and (own or last):
+                    self._legend(pen, lg, 0.0, bottom, right=right if own else x1)
+                    legend_done = not own
+                elif pos == "top-right" and (own or last):
+                    edge = right if own else x1
+                    self._legend(pen, lg, 0.0, y + 4 + self._legend_height(lg), right=edge)
+                    legend_done = not own
             pen.flush()
         if static:
             self._title(pen)
@@ -373,8 +386,7 @@ class Annotator:
             self._clock(pen, shown_t)
         pen.flush()
 
-    def _legend_height(self) -> float:
-        lg = self.legend
+    def _legend_height(self, lg: Legend) -> float:
         if lg is None or lg.kind == "none":
             return 0.0
         head = 17.0 + 12 if (self.cfg.legend.title or lg.title) else 0.0
