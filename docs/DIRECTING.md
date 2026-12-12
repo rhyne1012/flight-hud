@@ -36,7 +36,23 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
    takes about 1 s and is kept in the cache for the next run).
 5. **Fix** what you saw and go back to 3. Two or three rounds are normal.
 6. **Clip.** `flight-hud scene clip --scene duel.toml -o duel.mp4`
-   (`--jobs N`: processes making frames side by side, 4 by default).
+   (`--jobs N`: processes making frames side by side, 4 by default; see
+   "Know the machine").
+
+### Know the machine
+
+Before a clip, look at what the machine is already doing: `uptime` and
+`nproc` (load average against the number of cores) and `nvidia-smi` (GPU
+use and free memory). Each job is one process with its own renderer: about
+one CPU core while it works, about 0.5 GB of GPU memory, and 2 to 5 s to
+start (imports, GPU device, shader compilation), longer on a busy CPU.
+On an idle machine 4 jobs (the default) or more are fastest. When the load
+average is near the core count, the GPU is busy with other work or its free
+memory is short, use `--jobs 1` or `2`: more processes then only compete
+with each other and start more slowly, and gain little or nothing.
+`scene clip` prints one line at its start with the jobs used, the load and
+the free GPU memory, and a hint when it looks crowded; it does not change
+the number by itself.
 
 ### Reading the sheet
 

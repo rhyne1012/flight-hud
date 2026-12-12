@@ -1006,13 +1006,15 @@ def scene_clip(
             min=1,
             help="Processes making frames side by side, each with its own renderer on the GPU "
             "(default: 4, fewer on a small machine; 1: this process alone). The frames are the "
-            "same either way.",
+            "same either way. Each takes about one CPU core and 0.5 GB of GPU memory, and "
+            "starts in 2 to 5 s: on a busy machine (load average near the core count, GPU in "
+            "use) 1 or 2 is as fast; on an idle one more can help.",
         ),
     ] = None,
 ) -> None:
     """Render a stretch of the flight as a 3D scene video (H.264 MP4).
 
-    Rendering does not wait for real time: the time it takes depends on the
+    Rendering does not wait for the clock: the time it takes depends on the
     number of frames only.
     """
     from flight_hud.video.encode import codec_args, ffmpeg_path
@@ -1030,11 +1032,13 @@ def scene_clip(
             ),
         )  # fmt: skip
         from flight_hud.scene.clip import render_scene_clip
-        from flight_hud.scene.pool import default_jobs
+        from flight_hud.scene.pool import default_jobs, jobs_note
 
+        jobs = jobs or default_jobs()
+        typer.echo(jobs_note(jobs), err=True)
         stats = render_scene_clip(
             s, out, encoder, progress=lambda i, n: typer.echo(f"frame {i}/{n}", err=True),
-            jobs=jobs or default_jobs(),
+            jobs=jobs,
         )  # fmt: skip
     typer.echo(
         f"wrote {out} ({stats.frames} frames, {stats.video_s:.1f} s of video showing "

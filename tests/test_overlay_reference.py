@@ -108,3 +108,38 @@ def test_frame_equals_the_clip_frame(gpu):
         renderer2, overlay2 = scene(options)
         single = render_frame(renderer2, float(times[k]), overlay2)
         assert np.array_equal(single, clip[k])
+
+
+def test_no_costly_objects_made_per_frame(gpu, monkeypatch):
+    """A clip's frames reuse what is costly to make: the trail layer (a
+    frame's worth of pixels), the coverage pass, the readback buffers. Only
+    the first frame makes them."""
+    from flight_hud.hud import draw
+    from flight_hud.scene import readback, screen
+    from flight_hud.scene.clip import frame_times, render_frame_into
+
+    made = {"layer": 0, "coverage": 0, "target": 0}
+
+    def counting(cls, key):
+        init = cls.__init__
+
+        def counted(self, *a, **k):
+            made[key] += 1
+            init(self, *a, **k)
+
+        monkeypatch.setattr(cls, "__init__", counted)
+
+    counting(draw.Layer, "layer")
+    counting(screen.CoveragePass, "coverage")
+    counting(readback.Target, "target")
+    renderer, overlay = scene({"title": TITLE, "scoring": SCORING})
+    out = np.zeros((*renderer.size[::-1], 4), np.uint8)
+    times = frame_times(6.0, 7.5, 10, 1.0)
+    render_frame_into(renderer, float(times[0]), overlay, out)
+    first = dict(made)
+    assert first["layer"] == 1 and first["coverage"] == 1
+    buffers = renderer._target._buffer
+    for t in times[1:]:
+        render_frame_into(renderer, float(t), overlay, out)
+    assert made == first
+    assert renderer._target._buffer is buffers
