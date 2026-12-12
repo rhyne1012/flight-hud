@@ -378,6 +378,12 @@ class Overlay:
                 out[k, i * m : (i + 1) * m] = px
         return out
 
+    def _plan_times(self) -> tuple[float, float]:
+        """``[overlay.placement] dwell`` and ``ease`` (video seconds) in
+        seconds of pace, the planning grid's clock: times ``[output] speed``."""
+        pl = self.config.placement
+        return pl.dwell * self.tempo.speed, pl.ease * self.tempo.speed
+
     def plan_key(self, g: Geometry) -> str:
         """What a plan depends on: the geometry, the placement options and the
         planner's own code."""
@@ -388,8 +394,7 @@ class Overlay:
 
         h = hashlib.sha256()
         h.update(f"plan 2 {inspect.getsource(placement)}".encode())
-        pl = self.config.placement
-        h.update(repr((pl.dwell, pl.ease, tuple(self.cuts))).encode())
+        h.update(repr((*self._plan_times(), tuple(self.cuts))).encode())
         for a in g.arrays():  # exactly: any difference may change the plan
             a = np.ascontiguousarray(a, np.float64)
             h.update(repr(a.shape).encode())
@@ -416,7 +421,7 @@ class Overlay:
                 except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
                     self._plan = None
             if self._plan is None:
-                self._plan = plan(g, pl.dwell, pl.ease, self.cuts)
+                self._plan = plan(g, *self._plan_times(), self.cuts)
                 if path is not None:
                     try:
                         path.parent.mkdir(parents=True, exist_ok=True)

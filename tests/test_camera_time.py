@@ -1,6 +1,6 @@
-"""Camera blends: continuity of the whole camera frame through every kind of
-blend (straight-down views with any ``up`` included) and through slow
-motion and holds.
+"""Camera blends and video-time motion: continuity of the whole camera frame
+through every kind of blend (straight-down views with any ``up`` included),
+through slow motion and holds, and at ``[output] speed`` other than 1.
 Geometry only, synthetic tracks, no GPU."""
 
 from __future__ import annotations
@@ -163,6 +163,48 @@ def test_a_blend_through_a_hold_keeps_turning_with_the_camera():
     p0, p1 = d.blend_span(1)
     frame, _ = _worst_steps(d, tracks, np.arange(p0, p1, 1 / 240), [0])
     assert frame < 2.5
+
+
+# --- video clock at [output] speed other than 1 ---------------------------------------
+
+
+@pytest.mark.parametrize("speed", [0.5, 2.0])
+def test_turn_rate_counts_video_seconds_at_any_speed(speed):
+    tracks = _tracks()
+    tm = TimeMap(speed=speed)
+    d = Director([Shot(0.0, Orbit(target="101", bearing=0.0, turn_rate=30.0))], tm)
+    flight = Director([Shot(0.0, Orbit(target="101", bearing=0.0, turn_rate=30.0,
+                                       turn_clock="flight"))], tm)  # fmt: skip
+
+    def bearing(v: View) -> float:
+        o = v.eye - v.target
+        return math.degrees(math.atan2(o[1], o[0]))
+
+    p = 1.0  # one video second later the pace has moved on by ``speed``
+    assert bearing(d.view_pace(p + speed, tracks)) - bearing(d.view_pace(p, tracks)) == (
+        pytest.approx(30.0)
+    )
+    assert bearing(flight.view_pace(p + speed, tracks)) - bearing(
+        flight.view_pace(p, tracks)
+    ) == pytest.approx(30.0 * speed)
+
+
+@pytest.mark.parametrize("speed", [0.5, 2.0])
+def test_digits_and_label_moves_count_video_seconds_at_any_speed(speed):
+    from tests.test_tempo import _overlay
+
+    tm = TimeMap(speed=speed)
+    ov = _overlay(tm)
+    ro = ov.readouts
+    ps = np.arange(0.5, 9.5, 1 / 240)
+    shown = [ro.field("off_angle", 0, float(p)) for p in ps]
+    changes = [ps[k] for k in range(1, len(ps)) if shown[k] != shown[k - 1]]
+    assert len(changes) > 4
+    assert np.diff(changes).min() / speed >= 0.25 - 1e-6  # four a second of video at most
+    pl = ov.config.placement
+    assert ov._plan_times() == pytest.approx((pl.dwell * speed, pl.ease * speed))
+    g = ov.geometry()
+    assert ov.plan_key(g) != _overlay(TimeMap(speed=1.0)).plan_key(g)
 
 
 def test_every_pair_is_listed():
