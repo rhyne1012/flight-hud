@@ -228,8 +228,11 @@ def test_worked_example_of_directing(tmp_path):
     assert [m["t"] for m in d["merges"]] == pytest.approx([5.2, 11.3], abs=0.06)
     doc = (Path(__file__).parents[1] / "docs" / "DIRECTING.md").read_text()
     blocks = [b.split("```", 1)[0] for b in doc.split("```toml")[1:]]
-    assert len(blocks) == 2
+    assert len(blocks) == 3
     first = parse_scene(tomllib.loads(blocks[0]))
     assert [s.camera for s in first.shot] == ["fit", "chase"]
     second = parse_scene({"shot": [{"camera": "fit"}, *tomllib.loads(blocks[1])["shot"]]})
     assert second.shot[1].blend == 4.6 and second.shot[1].mode.bearing == -30
+    # the tempo section's addition to the same scene: the range and the hold
+    third = parse_scene({**tomllib.loads(blocks[0]), **tomllib.loads(blocks[2])})
+    assert third.tempo[0].rate == 0.25 and third.hold[0].at == pytest.approx(d["winner"]["t"])

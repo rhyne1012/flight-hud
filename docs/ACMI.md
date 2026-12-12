@@ -199,3 +199,39 @@ Measured on synthetic files, two aircraft, one minute:
 About 0.8 MB a minute per aircraft at 60 Hz with every recommended
 property; reading such a file takes well under a second. Zipped files are
 much smaller but must be unzipped before the tool reads them.
+
+## 4. Where these come from in a PX4 log
+
+The recommended output (section 3) is led by what this tool needs, and a
+simulator can write whatever it is asked for. Later the same quantities
+should come from real flights logged by PX4, so each is checked here
+against what PX4 logs. The sources are those of the repository's own ULog
+reader: the stock profile `src/flight_hud/channels/profiles/px4.toml`
+(PX4 1.14 to 1.18; the first listed source present in a log wins) and the
+derivations of `src/flight_hud/channels/derive.py`. `source/ulog.py`
+reads the container only; `source/px4_topics.txt` lists topic names, not
+fields. "To be verified" marks a topic that the repository does not map:
+named because `px4_topics.txt` lists it, its field and meaning not yet
+checked against a log.
+
+| ACMI property | flight-hud channel | uORB topic and field | Notes |
+|---|---|---|---|
+| `T=` longitude, latitude | `lon`, `lat` | `vehicle_global_position.lon`, `.lat` | degrees; the estimator's fused position |
+| `T=` altitude | `alt.amsl` | `vehicle_global_position.alt` | m above mean sea level |
+| `T=` roll, pitch, yaw | `roll`, `pitch`, `heading` (derived) | `vehicle_attitude.q` | quaternion [w, x, y, z] body (FRD) to earth (NED); Euler angles ZYX derived in `derive.py`, radians (ACMI wants degrees). Yaw is the estimator's: true north only if its heading reference is |
+| `VerticalGForce` | `nz` (derived) | `vehicle_acceleration.xyz[2]` | `nz = -accel.z / 9.80665`: specific force along body z, so level flight gives +1 g; check that this is the property the simulator writes (`VerticalGForce` is also along the body's vertical axis) |
+| `IAS` | `airspeed.ias` | `airspeed_validated.indicated_airspeed_m_s` | m/s |
+| `CAS` | `airspeed.cas` | not mapped by the repository | the channel exists; no source. Candidate: `airspeed_validated`, to be verified |
+| `TAS` | `airspeed.tas` | `airspeed_validated.true_airspeed_m_s` | m/s |
+| `AGL` | `alt.agl` | not mapped by the repository | no range-finder or terrain source and no derivation. Candidates: `distance_sensor`, `estimator_aid_src_terrain_range_finder`, or `vehicle_global_position.alt` minus `home_position` (flat field only), to be verified |
+| `Throttle` | `throttle` | `vehicle_thrust_setpoint.xyz[0]` | the forward thrust command (a setpoint, not a measured output). On a VTOL this may not be the pusher; `vehicle_thrust_setpoint_virtual_fw` is a candidate, to be verified |
+| `AileronLeft`, `AileronRight`, `Elevator`, `Rudder` | `aileron.left`, `aileron.right`, `elevator`, `rudder` | not mapped by the repository | which output drives which surface, with sign and travel, depends on the airframe: a user profile must say it. Candidates: `actuator_servos`, `actuator_outputs`, `actuator_servos_trim`, `control_allocator_status`, to be verified |
+| `Flaps` | `flaps` | not mapped by the repository | candidate: `flaps_setpoint`, to be verified |
+| `AOA`, `AOS` | `aoa`, `aos` | not mapped by the repository | reserved channels "filled only by a user profile". Candidate for sideslip only: `estimator_aid_src_sideslip`, to be verified; PX4 logs no angle-of-attack estimate the repository knows of |
+| `Scoring`, `ScoreTime` | `user.Scoring`, `user.ScoreTime` | none: no PX4 source | computed by the referee (the simulator's, or this tool's rule in `[overlay.scoring]` from positions and attitudes), not logged by the autopilot |
+
+All topics are read from instance 0 unless a user profile says otherwise.
+A log of a real flight therefore gives position, attitude, airspeeds,
+load factor and throttle directly; height above ground, control surfaces,
+angle of attack and sideslip need a user profile (or a derivation) first,
+and the scoring state always comes from the referee.

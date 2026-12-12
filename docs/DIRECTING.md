@@ -220,3 +220,122 @@ the clip later with `[output] from = 2`. Then:
 uv run flight-hud scene preview --scene duel.toml -o sheet.png
 uv run flight-hud scene clip --scene duel.toml -o duel.mp4
 ```
+
+## Tempo: slow motion and holds
+
+Nothing is slowed or frozen unless the scene file says so: `scene events`
+lists candidates (scoring intervals, merges, the win), and you choose. The
+format and what runs on which clock are in [SCENE.md](SCENE.md) ("Slow
+motion and holds").
+
+**What it is for.** Slow motion shows what is too fast to read at real
+speed: the second in which the attacker's nose comes round and the cone
+turns, a merge where the two pass within a few metres. A hold gives the
+viewer time to read a moment that does not move: the win, with the
+readouts that decided it. Use one or two of each per clip; a clip that is
+slowed everywhere has no slow part.
+
+**Sensible values.**
+
+| What | Value | Why |
+|---|---|---|
+| `rate` for a scoring interval or a merge | 1/4 (0.25) | slow enough to follow a turn of the nose; 1/2 hardly reads as slow motion |
+| `rate` for a single instant (a pass at 10 m) | 1/8 at most | slower shows nothing new from 10 Hz data (below) |
+| Length of a slowed range | 0.5 to 1.5 s of flight | at 1/4 that is 2 to 6 s of video; longer drags |
+| `ease` of a range | 0.3 to 0.5 s of flight | shorter jolts; at 1/4 each ease takes about 2.5 times its length in video |
+| `hold` | 1.5 to 3.5 s of video | time to read one caption and the labels |
+| `ease` of a hold | 0 (a plain freeze) or 0.4 to 0.8 s | 0 is a clean stop on the exact frame; an ease runs the flight on slowly into the stop |
+| `orbit` / `push` | 20 to 40 deg / 0.8 to 0.9 | a slow, small move; more turns the hold into a show |
+
+**10 Hz data at 1/4 and 1/8.** Measured on the real duel's 10 Hz file at
+30 fps (frames 7.3 to 7.7 s, the chased aircraft on screen): at 1/4 each
+sample is spread over 12 frames, at 1/8 over 24. With
+`[output] interpolation = "smooth"` the motion is even: the aircraft's
+on-screen acceleration stays under 0.14 px a frame squared at 1/4 and
+0.04 at 1/8, and the attacker's roll has no kinks. With `"linear"` the
+roll's acceleration jumps up to six times higher at each sample (0.07
+against 0.011 deg a frame squared), seen as a small kink every 0.4 s of
+video at 1/4 and every 0.8 s at 1/8. The smooth curve makes the picture
+fluent, but it cannot show what happened between two samples: at 1/8 a
+roll reversal looks graceful and may not be what the aircraft did. The
+readouts change at most 4 times a second of video whatever the rate, so in
+slow motion they step through values the data has; below 1/4 they mostly
+repeat. Below 1/8 a 10 Hz file shows nothing more; for slower rates the
+simulator should write 30 to 60 Hz ([ACMI.md](ACMI.md)).
+
+**How to show it.** `[overlay.tempo] style`: in the real-duel study the
+quiet ones worked best. `readout` (the rate beside the clock) is enough
+and never in the way; `bars` reads as "cinema" without covering anything
+that matters; `desaturate` makes the aircraft and cones stand out, but the
+whole picture goes grey, so keep it for short ranges; `vignette` at its
+strength is barely visible on a bright sky; `boxed` looks like a cockpit
+display flagging a changed value, which fits but is small; `tape` is the
+most informative (the flight seconds spreading apart and the gap of a
+hold passing the index) and the busiest, at the bottom where the captions
+also go. Use one caption line, short, in plain words; give numbers you
+read from a frame of the clip (`scene frame --video`), not from memory.
+
+**Checking.** `scene check` prints each range and hold with its length
+in video and the clip's total. The preview sheet spreads panels over the
+video, so a slowed range gets more panels, and gives each panel's rate;
+`scene preview --strip T --video` steps through a range at the clip's
+frame rate. A frame inside a hold has no flight time of its own: reach it
+with `scene frame --video V`.
+
+**Typical mistakes.**
+
+- **Slowing too long**: 3 s of flight at 1/4 is 12 s of video in which
+  little changes. Slow the second that matters, not the approach to it.
+- **Slowing during a blend**: a blend counted in flight seconds lasts four
+  times longer at 1/4 and stops in a hold; the camera drifts when it should
+  be still. `scene check` warns; end the blend before the range, or set
+  `blend_clock = "video"` on the shot.
+- **A hold on an uninformative frame**: at a merge's closest point the two
+  aircraft may overlap, at the end of a file the cone may have just gone
+  out. Look at the frame first (`scene frame --at`); hold where the label
+  and cone show the point.
+- **Captions that repeat the overlay** or guess numbers. Say what the
+  frame cannot (who wins, why), and copy figures from the frame.
+- **Range and hold too close**: the time map refuses overlaps with the
+  eases; put at least the two eases between them, or let the range end at
+  the hold (`to` = `at`).
+
+**Worked example (continued).** In the synthetic duel above, A scores
+from 17.95 s and wins at 18.85 s. Slow that interval to a quarter, freeze
+the win for one and a half seconds and turn the camera a little round A
+while frozen:
+
+```toml
+[[tempo]]
+from = 17.95
+to = 18.85
+rate = 0.25
+ease = 0.4
+caption = "A on target"
+
+[[hold]]
+at = 18.85
+hold = 1.5
+orbit = 40
+push = 0.8
+caption = "A wins · 1.0 s on target"
+
+[overlay.tempo]
+style = "readout"
+```
+
+`scene check` now prints
+
+```
+output    1920x1080, 30 fps, speed 1: flight 0.00 to 20.00 s -> 752 frames, 25.05 s of video (20.00 s without tempo and holds)
+tempo      17.95 -  18.85 s at 1/4× (x0.25), ease 0.4 s: 1.70 s of flight with its eases -> 5.25 s of video; caption "A on target"
+hold      at  18.85 s for 1.5 s of video, ease 0 s, camera orbit 40 deg, push to 0.8, back over 1 s; caption "A wins · 1.0 s on target"
+```
+
+and no warning: the chase's blend ends at 16.6 s, before the slowed range
+begins to ease in at 17.55 s. With `--every 2` the preview sheet gives
+the slowed range and the hold their own panels, captioned `×0.331` (still
+easing in), `1/4×` and `HOLD 0.0 s`, and draws the range and the hold under
+the timeline. For the camera move, a strip over the hold's video seconds
+(`scene preview --strip 22 --video --every 0.4`) shows the turn and the
+move back.

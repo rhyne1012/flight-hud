@@ -86,6 +86,7 @@ src/flight_hud/
                          volume, nine looks (default rim)               [S3]
     renderer.py          builds the scene, renders one frame for a time
     clip.py              frame loop and encoder
+    tempo.py             slow motion and holds: video time to flight time
     convert.py           STEP -> mesh (optional, needs a CAD kernel)   [S2]
     config.py            the scene file: check, resolve against the ACMI [S2]
     screen.py            aircraft on screen: projected points, size; coverage mask [S3]
@@ -98,6 +99,7 @@ src/flight_hud/
       look.py            sizes and colours of each studied variant
       elements.py        drawing of each element through hud/draw.py
       config.py          the scene file's [overlay] table
+      tempo.py           the tempo cue: rate readout, picture treatments, tape, captions
       layer.py           Overlay: all of it over one rendered frame
     fleet/               many flights sharing one model                [S6]
       config.py          the fleet scene file: [tracks], [fleet], [annotations], [[panel]]
@@ -283,8 +285,87 @@ about:
   4 pixels (`--min-pixels`), with the time ranges; checked every 0.05 s of
   flight over the clip.
 
+- blends counted in flight seconds that run through slow motion or a hold
+  (their pace changes on the way).
+
 Directing a clip (which camera when, blends, the check and preview loop) is
 described for the agent that does it in [DIRECTING.md](DIRECTING.md).
+
+**Slow motion and holds.** Two lists of tables play stretches of the
+flight at another rate and freeze chosen moments. Nothing is slowed unless
+the scene file says so; which moments, is the directing agent's choice
+([DIRECTING.md](DIRECTING.md), "Tempo").
+
+```toml
+[[tempo]]
+from = 7.2                     # flight seconds: the rate is reached here
+to = 7.8                       # and kept until here
+rate = 0.25                    # flight seconds per video second, times [output] speed
+ease = 0.4                     # flight seconds of change before from and after to
+caption = "A on target"        # optional line the overlay shows while it plays
+
+[[hold]]
+at = 12.9                      # flight seconds of the frozen moment
+hold = 2.0                     # video seconds it stays frozen
+ease = 0.0                     # video seconds of slowing to the stop and starting again
+orbit = 35                     # camera turn about the point looked at, degrees (+ clockwise)
+push = 0.8                     # camera distance at the hold's end, share of the shot's
+release = 1.0                  # video seconds the move takes to return after the hold
+caption = "A wins"             # optional line the overlay shows during the hold
+```
+
+One function, `TimeMap.flight` in `scene/tempo.py`, maps the clip's video
+time to flight time, and the frame loop takes every frame from it. The
+rate eases along a smootherstep, so neither it nor its first two
+derivatives jump; a hold with an `ease` slows to the stop and starts again
+on the same curve. The map is monotonic, exact at the clip's ends, and
+composed with `[output] speed` (a hold's length stays in video seconds).
+`scene check` prints each range and hold with its video length and the
+clip's total. Ranges may not overlap with their eases, nor holds with
+theirs; the messages name the two. A hold at the clip's `from` or `to` is
+inside the clip. Without `[[tempo]]` and `[[hold]]` the clip is made
+exactly as before.
+
+Three clocks. *Flight time* is the file's. *Video time* is the clip's.
+Inside the program, *pace* is video time measured in flight seconds at
+the normal rate (video seconds times `speed`, counted so that it equals
+flight time before the first change); frames are addressed by pace. What
+runs on which:
+
+| Thing | Clock | Why |
+|---|---|---|
+| Aircraft, trails (`trail` is flight seconds), shadows, cones and their colour ramp (0.1 to 0.15 s) | flight | facts of the flight; the cone's ramp marks the moment the target enters the zone, and slowing it with the flight keeps it in step with the aircraft |
+| Scoring states, AIM and HIT times, the clock | flight | the clock keeps showing flight time, so it visibly runs slow and stops in a hold |
+| Camera shots and their smoothing windows | flight | they follow the aircraft |
+| Camera blends | flight by default; `blend_clock = "video"` per shot | a blend counted in flight seconds lasts four times longer at 1/4 and stops in a hold; that is right when the blend should stay tied to the fight, wrong when it should keep its pace. `scene check` warns about a flight-time blend through slow motion or a hold |
+| `orbit` and `follow` `turn_rate` | video by default; `turn_clock = "flight"` | a circling camera keeps circling through slow motion and holds (the classic use), unless told to stop with the flight |
+| A hold's `orbit` and `push` | video | they happen while the flight stands still; eased over the hold, back over `release` (a cut after the hold ends the move at once) |
+| Label and readout moves (`[overlay.placement] dwell`, `ease`) | video | the plan is made on a grid of pace, so a move takes 0.3 s of video in slow motion too, not 1.2 s |
+| Digits (`digit_rate`) | video | at most 4 changes a second of video; at 1/4 they may change 16 times per flight second, so slowed values read as finely as the data allows |
+| The tempo cue and captions | video | they ease in and out with the rate, and fade in a plain freeze over 0.25 s |
+
+`scene frame --at T` keeps addressing flight time (at a hold, its first
+frame); `--video V` picks a frame by its video time, which reaches the
+frames inside a hold. `scene preview` spreads its panels over the video
+(a slowed stretch gets as many panels as it gets video), captions each
+panel with its rate (`1/4×`, the eased rate while easing) or `HOLD` and
+the seconds held, and draws the ranges (eases shaded) and holds (a
+diamond with the length) under the timeline; with `--video`, `--at` and
+`--strip` take video seconds. Fleet scenes have no tempo yet.
+
+**How slow motion shows** (`[overlay.tempo]`, options of one element; all
+kept): `readout` (the rate next to the clock, in its face: `1/4×`,
+`FREEZE` in a hold), `boxed` (and a white box round the clock while
+slowed, as a flight display boxes a changed value), `bars` (and thin dark
+bars easing in at the top and bottom of the picture), `desaturate` (and
+ground and sky lose part of their colour; the aircraft and the overlay
+keep theirs), `vignette` (and the corners darken a little), `tape` (and a
+time tape at the bottom: flight-second ticks moving past a fixed index at
+the pace of the video, spreading apart as the flight slows and standing
+still in a hold, while a gap of the hold's length passes the index), or
+`none` (captions only). Captions of ranges and holds are centred above the
+bottom of the safe area in the clock's face; labels keep off them, off
+the readout and off the tape.
 
 **Command line over the file.** An option given on the command line wins
 over the file, which wins over the built-in default. `--size`, `--fps`,
@@ -421,6 +502,11 @@ style = "shadow"               # shadow (chosen) | plate | outline
 
 [overlay.clock]
 style = "shadow"               # flight time mm:ss.s, top right, level with the title
+
+[overlay.tempo]                # only drawn in a scene with [[tempo]] or [[hold]]
+style = "readout"              # readout | boxed | bars | desaturate | vignette | tape | none
+format = "fraction"            # 1/4× or ×0.25
+captions = true                # the caption lines of [[tempo]] and [[hold]]
 
 [overlay.label]
 style = "block"                # block (chosen) | outline | chip
