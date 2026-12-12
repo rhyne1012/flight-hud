@@ -4,7 +4,7 @@
 
 [English](https://github.com/rhyne1012/flight-replay/blob/main/README.md)
 
-![模擬一對一纏鬥之導演剪輯：側面視角、攻擊方肩後視角下以四分之一速度呈現其計分過程、切至俯視、以兩倍速度回到近距離，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+![模擬一對一纏鬥之導演剪輯：自攻擊方肩後以四分之一速度呈現其計分過程，攝影機連續上升至俯視，再下降回到攻擊方後方，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
 *依一份簡短場景檔導演之模擬一對一纏鬥：側面視角；A 肩後視角下以四分之一速度呈現其計分過程；
 切至俯視；以兩倍速度回到近距離；最後定格於勝負瞬間，攝影機同時環繞該機。*
@@ -52,7 +52,7 @@ uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 1
 *模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
 各機附有資料框，兩機之間之標牌顯示距離與接近率。*
 
-![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
+![越過攻擊方肩後拍攝其首次進入計分，隨後攝影機連續上升至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
 *A 計分前後 4.6 秒：越過 A 之肩後拍攝，第二次交會後切換為俯視。*
 
@@ -123,7 +123,7 @@ caption = "A wins"
 蒙地卡羅模擬、訓練回合或參數掃描之結果，以局部公尺座標之軌跡檔輸入：每架次皆繪出飛機與尾跡，
 依資料中之某一通道著色並於畫面上計數，且可排列為網格或分道，使每架次僅呈現其自身之偏差。
 
-![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
+![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.webp)
 
 ![十組各十架次之飛行分道排列，每道下方計數接近配平之架次](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 

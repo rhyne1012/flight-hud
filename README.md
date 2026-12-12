@@ -4,7 +4,7 @@ Turn flight data into video that reads at a glance.
 
 [繁體中文](https://github.com/rhyne1012/flight-replay/blob/main/README.zh-TW.md)
 
-![A directed cut of a simulated one-on-one: a side view, over the attacker's shoulder through its scoring at a quarter speed, a cut to the view from above, back in close at double speed, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+![A directed cut of a simulated one-on-one: over the attacker's shoulder through its scoring at a quarter speed, the camera rising to the view from above and coming back down behind the attacker, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
 *A simulated one-on-one, directed from a short scene file: a side view,
 over A's shoulder through its scoring at a quarter speed, a cut to the
@@ -64,7 +64,7 @@ winner when one aircraft has held the other long enough.
 nose, 20 to 40 m) holds B; each aircraft carries a data block, and the
 plate between them gives range and closure.*
 
-![Over the attacker's shoulder through its scoring, the second pass and a cut to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
+![Over the attacker's shoulder through its first pass, then the camera rising to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
 *4.6 s around A's scoring: over A's shoulder, then a cut to the view from
 above after the second pass.*
@@ -141,7 +141,7 @@ in local metres: every flight drawn with its own aircraft and trail,
 coloured by a channel of the data, counted on screen, and laid out in a
 grid or in lanes so that each one shows only its own deviation.
 
-![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
+![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.webp)
 
 ![Ten groups of ten flights in lanes, with a count of flights near trim under each lane](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 
