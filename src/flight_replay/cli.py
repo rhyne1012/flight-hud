@@ -368,19 +368,23 @@ def clip(
     size: SizeOpt = "1920x1080",
     units: UnitsOpt = None,
     fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 50.0,
-    encoder: EncoderOpt = "x264",
+    encoder: ClipEncoderOpt = "auto",
     preset: PresetOpt = None,
     jobs: JobsOpt = None,
 ) -> None:
     """Render a short HUD video over a synthetic background (H.264 MP4)."""
     from flight_replay.machine import jobs_note
     from flight_replay.preview import render_clip
-    from flight_replay.video.encode import codec_args, ffmpeg_path
+    from flight_replay.video.encode import choose_encoder, codec_args, ffmpeg_path
 
     with _errors():
         _out(out, "video", _log_inputs(log, profile, layout))
         ffmpeg_path()
-        codec_args(encoder, preset)
+        if encoder != "auto":
+            codec_args(encoder, preset)  # nvenc with --preset: refused before the probe
+        encoder, note = choose_encoder(encoder, preset)
+        codec_args(encoder, preset)  # an unknown preset
+        _say(note)
         flight = load_flight(log, profile or [])
         if not 0.0 <= start < end <= flight.duration:
             raise ValueError(
@@ -418,6 +422,13 @@ EncoderOpt = Annotated[
         help="Video encoder: x264 (on the CPU) or nvenc (on an NVIDIA GPU, at most 8 "
         "workers; on the development machine about 3 times as fast as x264 medium, "
         "with a file about a quarter larger at the same quality)."
+    ),
+]
+ClipEncoderOpt = Annotated[
+    str,
+    typer.Option(
+        help="Video encoder: auto (nvenc when ffmpeg has it and the GPU opens it, else "
+        "x264; the command says which), x264 (on the CPU) or nvenc (on an NVIDIA GPU)."
     ),
 ]
 PresetOpt = Annotated[
@@ -1096,7 +1107,7 @@ def scene_clip(
     fps: Annotated[
         float | None, typer.Option(min=1, max=240, help="Frames per second. Default: 30.")
     ] = None,
-    encoder: EncoderOpt = "nvenc",
+    encoder: ClipEncoderOpt = "auto",
     camera: SceneCameraOpt = None,
     target: TargetOpt = None,
     range_m: RangeOpt = None,
@@ -1131,12 +1142,13 @@ def scene_clip(
     Rendering does not wait for the clock: the time it takes depends on the
     number of frames only.
     """
-    from flight_replay.video.encode import codec_args, ffmpeg_path
+    from flight_replay.video.encode import choose_encoder, ffmpeg_path
 
     with _errors():
         _scene_extra()
         ffmpeg_path()
-        codec_args(encoder)
+        encoder, note = choose_encoder(encoder)
+        typer.echo(note, err=True)
         s = _load_scene(
             scene,
             _overrides(

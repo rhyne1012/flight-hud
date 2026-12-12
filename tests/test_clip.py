@@ -7,7 +7,13 @@ import pytest
 from typer.testing import CliRunner
 
 from flight_replay.cli import app
-from flight_replay.video.encode import Encoder, FfmpegError, check_nvenc, codec_args
+from flight_replay.video.encode import (
+    Encoder,
+    FfmpegError,
+    check_nvenc,
+    choose_encoder,
+    codec_args,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 runner = CliRunner()
@@ -76,6 +82,52 @@ def test_nvenc_that_cannot_work_says_what_to_do(monkeypatch, said, hint):
     msg = str(e.value)
     assert "--encoder x264" in msg and said in msg
     assert (hint in msg) if hint else "--jobs" not in msg
+
+
+def _fake_nvenc_probe(monkeypatch, works: bool) -> list:
+    """Replace the one-frame NVENC test encode; returns the probes made."""
+    calls, real = [], subprocess.run
+
+    def run(cmd, **kwargs):
+        if "h264_nvenc" not in cmd:  # every other ffmpeg call runs for real
+            return real(cmd, **kwargs)
+        calls.append(cmd)
+        err = "" if works else "[h264_nvenc @ 0x5] Cannot load libcuda.so.1\n"
+        return subprocess.CompletedProcess(cmd, 0 if works else 1, "", err)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_auto_encoder_takes_nvenc_where_it_works_else_x264(monkeypatch, works):
+    calls = _fake_nvenc_probe(monkeypatch, works)
+    encoder, note = choose_encoder("auto")
+    assert len(calls) == 1
+    assert encoder == ("nvenc" if works else "x264") and note.startswith(f"encoder: {encoder}")
+    if not works:
+        assert "Cannot load libcuda.so.1" in note
+    assert choose_encoder("auto", preset="veryfast")[0] == "x264"  # a preset means x264
+    assert choose_encoder("x264") == ("x264", "encoder: x264") and len(calls) == 1
+    if not works:
+        with pytest.raises(FfmpegError, match="--encoder x264"):
+            choose_encoder("nvenc")
+    with pytest.raises(ValueError, match="auto, x264, nvenc"):
+        choose_encoder("h265")
+
+
+def test_clip_command_falls_back_to_x264_without_nvenc(flight_log, tmp_path, monkeypatch):
+    calls = _fake_nvenc_probe(monkeypatch, works=False)
+    out = tmp_path / "clip.mp4"
+    result = runner.invoke(
+        app,
+        ["hud", "clip", flight_log, "--from", "11", "--to", "11.5", "--fps", "10",
+         "--size", "160x90", "--jobs", "1", "-o", str(out)],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert "encoder: x264 (auto; NVENC is not available here" in result.stderr
+    assert probe(out)["codec_name"] == "h264"
 
 
 def _nvenc_or_skip():

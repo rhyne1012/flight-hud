@@ -427,13 +427,18 @@ another source. Workers run numpy on one thread each. The segments are
 joined without re-encoding and the sound of the same span is added. Output
 size follows DESIGN section 7.
 
-`--encoder` (`render`, `clip`) picks the H.264 encoder: `x264` on the CPU
-(default), with `--preset` for its speed (default `medium`), or `nvenc` on
-an NVIDIA GPU with fixed settings (preset p5, tune hq; constant quality
-CQ = CRF + 5, or the same bitrate rule as x264 for `--size-mb`). ffmpeg
-turns the frames into YUV on the CPU for both, so the colours are the same.
-Before an NVENC run one black frame is encoded; if that fails, the run
-stops with a message and does not fall back to x264. A GeForce card opens
+`--encoder` picks the H.264 encoder: `x264` on the CPU, with `--preset`
+for its speed (default `medium`), or `nvenc` on an NVIDIA GPU with fixed
+settings (preset p5, tune hq; constant quality CQ = CRF + 5, or the same
+bitrate rule as x264 for `--size-mb`). ffmpeg turns the frames into YUV on
+the CPU for both, so the colours are the same. Before an NVENC run one
+black frame is encoded (`check_nvenc`). The two clip commands (`hud clip`,
+`scene clip`) default to `auto`: NVENC when that frame encodes, else x264
+(also x264 when `--preset` is given), and they print one line saying which
+encoder they use and, on x264, why NVENC was not taken; so the documented
+commands run on a machine without an NVIDIA GPU. `hud render` keeps x264
+as its default. An explicit `nvenc` whose test frame fails stops with a
+message and does not fall back to x264. A GeForce card opens
 only a few NVENC encoders at once (12 on the development machine), so NVENC
 runs at most 8 workers; more would not help, since decoding and drawing on
 the CPU are then the limit. 30 s at 2560×1440 and 50 fps, default workers,
@@ -451,7 +456,7 @@ copy" for why not on the GPU).
 | `flight-replay channels` | every channel with unit, kind and stock source |
 | `flight-replay hud frame LOG --at T -o F.png [-l LAYOUT] [--background B] [--units U]` | one PNG |
 | `flight-replay hud sheet LOG --times T1,T2 -o F.png [--backgrounds ...] [--columns N]` | contact sheet PNG across times and backgrounds |
-| `flight-replay hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--encoder E] [--preset P]` | short H.264 video over the synthetic background |
+| `flight-replay hud clip LOG --from T0 --to T1 -o F.mp4 [--fps 50] [--jobs N] [--encoder auto\|x264\|nvenc] [--preset P]` | short H.264 video over the synthetic background |
 | `flight-replay hud elements [--layout L] [--json]` | every element type with its options |
 | `flight-replay hud tiles LOG -l LAYOUT [--dry-run] [--max-tiles N]` | downloads the map tiles the layout needs; `--sources` lists the presets |
 | `flight-replay hud calibrate LOG VIDEO... -o CAMERA.toml [--sync S] [--lens L]` | camera file, mask PNG, sync file, check frames |
@@ -459,7 +464,7 @@ copy" for why not on the GPU).
 | `flight-replay hud check LOG VIDEO... -o F.png [-c C] [--sync S] [--at T,...] [--offsets]` | HUD over real frames, to confirm lens and timing |
 | `flight-replay hud render LOG VIDEO... -o F.mp4 [-c C] [--sync S] [--from] [--to] [--width] [--quality] [--size-mb] [--encoder E] [--preset P]` | finished MP4 with sound |
 | `flight-replay scene frame [ACMI] [--scene F] --at T -o F.png [--camera C] [-m MODEL --nose A --up A] [--scale S] [--range R --bearing B --elevation E] [--no-overlay]` | one PNG of the 3D scene: the shot active at T, with the overlay |
-| `flight-replay scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay] [--jobs N]` | H.264 video of the 3D scene with the overlay |
+| `flight-replay scene clip [ACMI] [--scene F] -o F.mp4 [--from T0 --to T1] [--speed X] [--fps N] [--turn-rate D] [--no-overlay] [--jobs N] [--encoder auto\|x264\|nvenc]` | H.264 video of the 3D scene with the overlay |
 | `flight-replay scene check SCENE [--input ACMI] [--max-eye-rate R] [--max-turn-rate D] [--min-pixels P]` | checks a scene file against its ACMI file; prints aircraft, models and shots; warns about fast blends and aircraft a shot loses (no GPU) |
 | `flight-replay scene events FILE_OR_SCENE [--json] [--pair A,B]` | facts of the fight for planning shots: scoring, closest approach, zone limits, merges, who is behind whom, turns, extent (no GPU) |
 | `flight-replay scene preview [ACMI] --scene F -o F.png [--count N \| --every S] [--from T0 --to T1] [--strip T] [--panel-width W] [--columns C] [--no-overlay]` | contact sheet of the clip: small captioned frames under a timeline of the shots; `--strip` for consecutive frames |

@@ -107,6 +107,40 @@ def check_nvenc(crf: int | None = 18, bitrate: int | None = None) -> None:
         )
 
 
+# What the clip commands take: an encoder, or auto (NVENC where it works, else x264).
+ENCODER_CHOICES = ("auto", *ENCODERS)
+
+
+def choose_encoder(
+    encoder: str, preset: str | None = None, crf: int | None = 18
+) -> tuple[str, str]:
+    """Resolve the clip commands' ``--encoder``: returns the encoder and one line
+    saying which one is used and why.
+
+    ``auto`` takes NVENC when one test frame encodes with it here (``check_nvenc``),
+    else x264; with an x264 ``preset`` it takes x264. ``nvenc`` is checked the same
+    way and fails before any work if it cannot run. ``x264`` is taken as it is."""
+    if encoder not in ENCODER_CHOICES:
+        raise ValueError(f"unknown encoder {encoder!r}; choose from {', '.join(ENCODER_CHOICES)}")
+    if encoder == "x264":
+        return "x264", "encoder: x264"
+    if encoder == "nvenc":
+        check_nvenc(crf)
+        return "nvenc", "encoder: nvenc"
+    if preset is not None:
+        return "x264", "encoder: x264 (auto; --preset is an x264 option)"
+    try:
+        check_nvenc(crf)
+    except FfmpegError as e:
+        # ffmpeg's first word from the encoder itself (CUDA_ERROR_NO_DEVICE, no libcuda,
+        # an unknown encoder), without its "[h264_nvenc @ 0x...]" prefix
+        lines = [x.strip() for x in str(e).splitlines()[1:]] or [str(e)]
+        said = [x for x in lines if "nvenc @" in x] or lines
+        reason = said[0].split("] ", 1)[-1]
+        return "x264", f"encoder: x264 (auto; NVENC is not available here: {reason})"
+    return "nvenc", "encoder: nvenc (auto; NVENC works here, --encoder x264 for the CPU)"
+
+
 class Encoder:
     """H.264 MP4 writer. Use as a context manager; frames are (H, W, 3) uint8
     RGB, or (H, W, 4) RGBA with ``rgba`` (the alpha channel is ignored).

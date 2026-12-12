@@ -626,7 +626,9 @@ start-up: on an idle machine 11.3 s with one process, 9.6 s with two and
 loaded) and the ffmpeg pipe (about 5 ms a frame) set the floor, so more
 processes gain little; on a busy machine use 1 or 2 (see DIRECTING, "Know
 the machine"). `scene clip` prints the jobs, the load and the free GPU
-memory at its start, with a hint when the machine looks crowded.
+memory at its start, with a hint when the machine looks crowded, and the
+encoder: by default (`--encoder auto`) NVENC where one test frame encodes
+with it, else x264 with the reason, as `hud clip` does.
 
 **Fonts.** B612 (labels), Barlow Semi Condensed Medium (title and clock of
 the shadow style) and a subset of Noto Sans TC Medium (the Big5 common

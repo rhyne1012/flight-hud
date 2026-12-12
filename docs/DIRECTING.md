@@ -37,7 +37,8 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
 5. **Fix** what you saw and go back to 3. Two or three rounds are normal.
 6. **Clip.** `flight-replay scene clip --scene duel.toml -o duel.mp4`
    (`--jobs N`: processes making frames side by side, 4 by default; see
-   "Know the machine").
+   "Know the machine"). The encoder is NVENC where the GPU has one, else
+   x264; the command prints which (`--encoder x264` or `nvenc` to choose).
 
 ### Know the machine
 
@@ -364,5 +365,5 @@ begins to ease in at 17.55 s. With `--every 2` the preview sheet gives
 the slowed range and the hold their own panels, captioned `×0.331` (still
 easing in), `1/4×` and `HOLD 0.0 s`, and draws the range and the hold under
 the timeline. For the camera move, a strip over the hold's video seconds
-(`scene preview --strip 22 --video --every 0.4`) shows the turn and the
-move back.
+(`scene preview --scene duel.toml -o strip.png --strip 22 --video --every
+0.4`) shows the turn and the move back.
