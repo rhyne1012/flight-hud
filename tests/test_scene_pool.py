@@ -67,7 +67,7 @@ def test_a_clip_refuses_to_write_over_its_input(tmp_path):
     s = _scene(tmp_path, FRAME_SCENE)
     before = (tmp_path / "duel.acmi").read_bytes()
     for target in (tmp_path / "duel.acmi", tmp_path / "s.toml"):
-        with pytest.raises(ValueError, match="input"):
+        with pytest.raises(ValueError, match="which this command reads"):
             render_scene_clip(s, target, encoder="x264")
     assert (tmp_path / "duel.acmi").read_bytes() == before
 
