@@ -126,7 +126,8 @@ def interpolate(s: Series, times: np.ndarray, hold_until: float | None = None) -
     i1 = np.clip(np.searchsorted(t, times, side="left"), 1, n - 1)
     i0 = i1 - 1
     t0, t1 = t[i0], t[i1]
-    ok = (times >= t[0]) & (times <= t[-1]) & (t1 - t0 <= s.max_gap)
+    knot = (times == t0) | (times == t1)  # a sample: data even beside a gap
+    ok = (times >= t[0]) & (times <= t[-1]) & ((t1 - t0 <= s.max_gap) | knot)
     if not np.any(ok):
         return out
     i0, i1, f = i0[ok], i1[ok], ((times - t0) / (t1 - t0))[ok]

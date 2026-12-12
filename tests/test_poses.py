@@ -255,3 +255,46 @@ def test_quaternion_helpers():
 def test_unknown_method():
     with pytest.raises(ValueError, match="smooth, linear"):
         sample_pose(sampled("circle", 10.0), np.array([1.0]), ("lat",), "cubic")
+
+
+# --- holds, gaps and single samples -------------------------------------------------
+
+
+def _held(times, alt, roll_deg) -> FlightData:
+    times = np.asarray(times, dtype=np.float64)
+    zero = np.zeros_like(times)
+    values = {
+        "lat": zero,
+        "lon": zero,
+        "alt.amsl": np.asarray(alt, dtype=np.float64),
+        "attitude.q": euler_to_quat(np.radians(np.asarray(roll_deg, float)), zero, zero),
+    }
+    series = {n: Series.build(CHANNELS[n], times, v, "synthetic") for n, v in values.items()}
+    info = LogInfo(Path("synthetic"), 0, float(times[-1]), None, None, None, None, 0, 0.0)
+    return FlightData(info, series, derive(series), "synthetic")
+
+
+def test_a_hold_after_a_reversal_stays_still():
+    # Up and back down, then held (as ACMI repeats a last value): no motion in the hold.
+    fl = _held([0.0, 1.0, 2.0, 3.0], [100.0, 110.0, 100.0, 100.0], [0.0, 20.0, 0.0, 0.0])
+    times = np.linspace(2.0, 3.0, 31)
+    s = sample_pose(fl, times, ["alt.amsl", "attitude.q"], "smooth")
+    assert np.abs(s["alt.amsl"] - 100.0).max() < 1e-9
+    assert np.abs(np.abs(s["attitude.q"][:, 0]) - 1.0).max() < 1e-9
+
+
+@pytest.mark.parametrize("method", ["smooth", "linear"])
+def test_the_first_sample_after_a_gap_is_data(method):
+    times = np.array([0.0, 0.1, 0.2, 1.0, 1.1, 1.2])
+    fl = _held(times, 100.0 + times, np.zeros(6))
+    s = sample_pose(fl, np.array([0.2, 0.5, 1.0, 1.01]), ["alt.amsl", "attitude.q"], method)
+    assert s["alt.amsl"][[0, 2]] == pytest.approx([100.2, 101.0])
+    assert np.isnan(s["alt.amsl"][1]) and np.isfinite(s["alt.amsl"][3])
+    assert np.isfinite(s["attitude.q"][2]).all() and np.isnan(s["attitude.q"][1]).all()
+
+
+@pytest.mark.parametrize("method", ["smooth", "linear"])
+def test_a_single_sample_is_placed_at_its_time_only(method):
+    fl = _held([2.0], [100.0], [0.0])
+    s = sample_pose(fl, np.array([1.9, 2.0, 2.1]), ["alt.amsl", "attitude.q"], method)
+    assert np.isnan(s["alt.amsl"][[0, 2]]).all() and s["alt.amsl"][1] == 100.0

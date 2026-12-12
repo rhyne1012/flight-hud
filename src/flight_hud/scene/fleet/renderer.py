@@ -33,33 +33,51 @@ TRAIL_RATE = 30.0  # trail points per second of trail
 TRAIL_MIN_POINTS = 12
 
 
-def held_positions(tracks, times: np.ndarray) -> np.ndarray:
-    """Positions (N, K, 3) at ``times``, the last one held after a flight's
-    data ends (NaN before it starts)."""
-    p, _ = tracks.sample(times)
+def held_positions(tracks, times: np.ndarray, rows=None) -> np.ndarray:
+    """Positions (n, K, 3) at ``times``, the last one held after a flight's
+    data ends (NaN before it starts). ``rows`` picks flights (default all)."""
+    rows = np.arange(tracks.count) if rows is None else np.asarray(rows, dtype=np.int64)
+    p, _ = tracks.sample(times, rows)
     if not np.isnan(p).any():
         return p
-    ok = np.isfinite(tracks.position).all(axis=-1)
-    last = np.array([np.flatnonzero(r)[-1] if r.any() else -1 for r in ok])
-    for i in np.flatnonzero(np.isnan(p).any(axis=(1, 2))):
-        if last[i] < 0:
-            continue
-        late = times > tracks.t[last[i]]
-        p[i, late] = tracks.position[i, last[i]]
+    for r in np.flatnonzero(np.isnan(p).any(axis=(1, 2))):
+        i = rows[r]
+        k = np.flatnonzero(np.isfinite(tracks.position[i]).all(axis=-1))
+        if len(k):
+            p[r, times > tracks.t[k[-1]]] = tracks.position[i, k[-1]]
     return p
 
 
-def held_quats(tracks, times: np.ndarray) -> np.ndarray:
-    _, q = tracks.sample(times)
-    if not np.isnan(q).any():
-        return q
-    ok = np.isfinite(tracks.quat).all(axis=-1)
-    for i in np.flatnonzero(np.isnan(q).any(axis=(1, 2))):
-        k = np.flatnonzero(ok[i])
-        if len(k):
-            q[i, times > tracks.t[k[-1]]] = tracks.quat[i, k[-1]]
-    q = np.where(np.isfinite(q), q, np.array([1.0, 0.0, 0.0, 0.0]))
-    return q
+def held_quats(tracks, times: np.ndarray, rows=None) -> np.ndarray:
+    """Attitudes (n, K, 4) at ``times``, the last one held after a flight's
+    data ends; level where unknown."""
+    rows = np.arange(tracks.count) if rows is None else np.asarray(rows, dtype=np.int64)
+    _, q = tracks.sample(times, rows)
+    if np.isnan(q).any():
+        for r in np.flatnonzero(np.isnan(q).any(axis=(1, 2))):
+            i = rows[r]
+            k = np.flatnonzero(np.isfinite(tracks.quat[i]).all(axis=-1))
+            if len(k):
+                q[r, times > tracks.t[k[-1]]] = tracks.quat[i, k[-1]]
+    return np.where(np.isfinite(q), q, np.array([1.0, 0.0, 0.0, 0.0]))
+
+
+def is_drawn(opacity: np.ndarray) -> np.ndarray:
+    """Whether an aircraft of this opacity is drawn: its opacity bin is not
+    empty (the renderer leaves out what rounds to nothing)."""
+    return np.round(np.asarray(opacity) / ALPHA_STEP) > 0
+
+
+def drawn_positions(panel, times, rows=None) -> np.ndarray:
+    """Positions (n, K, 3) of a panel's flights at ``times`` as the renderer
+    draws them at those very times, NaN where it does not draw them (before
+    their data, faded out, lost and hidden, below the ground, invisible by
+    their channel). The renderer, the cameras and the labels all use this."""
+    times = np.atleast_1d(np.asarray(times, dtype=np.float64))
+    rows = np.arange(panel.tracks.count) if rows is None else np.asarray(rows, dtype=np.int64)
+    p = held_positions(panel.tracks, times, rows)
+    p[~is_drawn(panel.style.opacity(times)[rows])] = np.nan
+    return p
 
 
 def instance_matrices(
@@ -76,28 +94,24 @@ def instance_matrices(
 
 
 class FleetTracks(Tracks):
-    """``Tracks`` whose flights' positions are read from one array at once
-    (the camera asks for every flight at many times per frame)."""
+    """``Tracks`` whose flights' positions are read for many flights at once
+    (the camera asks for every flight at many times per frame), from the
+    same sampler as the renderer (``drawn_positions``)."""
 
-    def __init__(self, subjects, aspect, default, t: np.ndarray, pos: np.ndarray) -> None:
+    def __init__(self, subjects, aspect, default, panel) -> None:
         super().__init__(subjects, aspect, default)
-        self._t = t
-        self._pos = pos
+        self._panel = panel
+        t = panel.tracks.t
+        self._span = (float(t[0]), float(t[-1]))
 
     def positions(self, indices, times: np.ndarray) -> np.ndarray:
-        from flight_hud.source.tracks import _weights
-
         indices = list(indices)
-        n = len(self._pos)
-        times = np.clip(np.asarray(times, dtype=np.float64), self._t[0], self._t[-1])
+        n = self._panel.tracks.count
+        times = np.clip(np.asarray(times, dtype=np.float64), *self._span)
         out = np.empty((len(indices), len(times), 3))
         flights = [k for k, i in enumerate(indices) if i < n]
         if flights:
-            rows = np.array([indices[k] for k in flights])
-            j, w, _ = _weights(self._t, times)
-            p = self._pos[rows]
-            # NaN on either side stays NaN: no half-way points into hiding
-            out[flights] = p[:, j] * (1 - w)[None, :, None] + p[:, j + 1] * w[None, :, None]
+            out[flights] = drawn_positions(self._panel, times, [indices[k] for k in flights])
         for k, i in enumerate(indices):
             if i >= n:
                 out[k] = self.poses(i, times)[0]
@@ -105,29 +119,20 @@ class FleetTracks(Tracks):
 
 
 def camera_tracks(panel, radius: float, aspect: float) -> Tracks:
-    """The flights as the cameras see them: where they are drawn, NaN where
-    they are not (before their data, faded out, lost and hidden, below the
-    ground), so a camera follows only what is shown. Reference paths are
-    added as subjects that a shot can name; shots that name nothing frame
-    the flights."""
-    tracks, style = panel.tracks, panel.style
+    """The flights as the cameras see them: where they are drawn at the
+    time asked, NaN where they are not (before their data, faded out, lost
+    and hidden, below the ground), so a camera follows only what is shown.
+    Reference paths are added as subjects that a shot can name; shots that
+    name nothing frame the flights."""
+    tracks = panel.tracks
     t = tracks.t
-    pos = held_positions(tracks, t)
-    shown = style.opacity(t) > 0.0
-    pos[~shown] = np.nan
     subjects = []
     span = (float(t[0]), float(t[-1]))
     for i, key in enumerate(tracks.ids):
 
         def pose(times, i=i):
-            times = np.asarray(times, dtype=np.float64)
-            p = np.stack([np.interp(times, t, pos[i, :, k], left=np.nan, right=np.nan)
-                          for k in range(3)], axis=-1)  # fmt: skip
-            # a sample next to a hidden one stays hidden (no half-way points)
-            k = np.clip(np.searchsorted(t, times), 0, len(t) - 1)
-            p[~np.isfinite(pos[i, k, 0])] = np.nan
-            _, q = tracks.sample(times, [i])
-            q = np.where(np.isfinite(q[0]), q[0], np.array([1.0, 0.0, 0.0, 0.0]))
+            p = drawn_positions(panel, times, [i])[0]
+            q = held_quats(tracks, np.atleast_1d(np.asarray(times, dtype=np.float64)), [i])[0]
             return p, quat_to_dcm_many(q)
 
         subjects.append(Subject(key, pose, radius, span))
@@ -139,7 +144,7 @@ def camera_tracks(panel, radius: float, aspect: float) -> Tracks:
             return p, np.repeat(np.eye(3)[None], len(times), axis=0)
 
         subjects.append(Subject(key, ref_pose, 0.0, span))
-    return FleetTracks(subjects, aspect, list(range(tracks.count)), t, pos)
+    return FleetTracks(subjects, aspect, list(range(tracks.count)), panel)
 
 
 class FleetRenderer:
@@ -316,7 +321,7 @@ class FleetRenderer:
         quat = held_quats(self.tracks, times)[:, 0]
         opacity = self.style.opacity(t)
         rgb = self.style.colors(t)
-        shown = (opacity > 0) & np.isfinite(pos).all(axis=-1)
+        shown = is_drawn(opacity) & np.isfinite(pos).all(axis=-1)
         mats = instance_matrices(
             np.nan_to_num(pos), quat, self.model.to_body, self.scale, self.model.origin
         )

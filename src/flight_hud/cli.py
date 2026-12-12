@@ -1318,22 +1318,33 @@ def _check_fleet(scene: Path, acmi, max_eye_rate: float, max_turn_rate: float) -
 
     s = _load_fleet(scene, Overrides(input=acmi))
     try:
-        model = s.load_model()
+        models = s.load_models()
     except ModuleNotFoundError as e:
         raise ValueError(f"loading models needs flight-hud[scene] ({e.name} is missing)") from None
     typer.echo(f"scene     {scene}")
     typer.echo(s.summary())
-    typer.echo(
-        f"model     {model.triangles} triangles as drawn for the fleet, span {model.span:.2f} m"
-    )
-    director = s.director()
-    rates = shotcheck.blend_rates(director, s.tracks(model), s.speed, max_eye_rate, max_turn_rate)
-    for r in rates:
+    many = len(s.panels) > 1
+    warnings = []
+    for k, model in enumerate(models):
+        head = f"panel {k + 1}: " if many else ""
         typer.echo(
-            f"blend     into shot {r.shot + 1}: {r.length:g} s, eye up to {r.eye:.1f} "
-            f"view distances/s, turn up to {r.turn:.0f} deg/s"
+            f"model     {head}{model.triangles} triangles as drawn for the fleet, span "
+            f"{model.span:.2f} m"
         )
-    warnings = shotcheck.describe(director, rates, [], {}, s.shot_end, max_eye_rate, max_turn_rate)
+        # each panel's shots on its own flights, at its own shape
+        director = s.director(k)
+        tracks = s.tracks(model, panel=k)
+        rates = shotcheck.blend_rates(director, tracks, s.speed, max_eye_rate, max_turn_rate)
+        for r in rates:
+            typer.echo(
+                f"blend     {head}into shot {r.shot + 1}: {r.length:g} s, eye up to "
+                f"{r.eye:.1f} view distances/s, turn up to {r.turn:.0f} deg/s"
+            )
+        found = shotcheck.describe(
+            director, rates, [], {}, lambda i, k=k: s.panel_shot_end(k, i), max_eye_rate,
+            max_turn_rate,
+        )  # fmt: skip
+        warnings += [f"{head}{w}" for w in found]
     for w in warnings:
         typer.echo(f"warning   {w}")
     return warnings

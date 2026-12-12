@@ -1,7 +1,9 @@
 # 3D replay scene: plan
 
-Status: stage S1 built and S2 in progress on the branch `scene-3d` (the scene
-file, camera shots and several models are built; ground shadows are not). Read together with
+Status: on the branch `scene-3d`, stages S1, S2 and S3 are built (the scene
+file, camera shots, several models, ground shadows, the 2D layer and the
+scoring cone in 3D) and S6 in a first version; S4 and S5 are not built.
+Read together with
 [ARCHITECTURE.md](ARCHITECTURE.md). The project keeps its name for now; a
 rename is decided once the scene has proven itself.
 
@@ -126,7 +128,7 @@ the nose and which points up.
 
 ## 4. Stages
 
-### S1: minimum scene (now)
+### S1: minimum scene (built)
 
 One aircraft from an ACMI file, its trail, ground, sky and haze, an orbit
 camera; a PNG and an MP4; rendering speed measured.
@@ -140,7 +142,7 @@ STEP conversion as a command (`flight-hud model`, built): made once and
 reused while the file, the options and the converter stay the same. The
 scene file (TOML, built, see below): aircraft, models, colours, display
 scale, environment, camera shots over time, playback speed. Several aircraft
-and several models (built). Ground shadow (not yet).
+and several models (built). Ground shadows (built, see "Shadows" below).
 
 ## Scene file
 
@@ -238,20 +240,31 @@ bearing and height angle, distance chosen for the frame's shape and field of
 view, padded by each aircraft's drawn size), `chase` (behind and above one
 aircraft, turning with its heading or track), `fixed` (stands at a ground
 point given in metres north and east of the origin, looks at one aircraft or
-the centre of several, optional zoom to keep them in frame) and `top`
-(straight down, north or heading up, framed like `fit`). Rendering is
+the centre of several, optional zoom to keep them in frame, also straight
+overhead) and `top` (straight down, north or heading up, framed like `fit`).
+Where the ground stops a `fit` camera (a low or negative height angle), the
+eye moves out along the ground until the aircraft are in frame less the
+margin again. When none of the aircraft a shot frames has a position (a
+fleet's aircraft that are not drawn), the shot holds its view of the
+nearest time when one has; zoom and framing leave such aircraft out.
+Rendering is
 offline, so `fit`, `chase`, `fixed` and `top` look ahead: what they follow
 is smoothed by a zero-phase low-pass over `smooth` seconds (a Hann-weighted
 mean centred on the frame's time), and a distance or field of view that must
 keep aircraft in frame is first raised to its maximum over half a window, so
 smoothing never lets them out. Every view depends on the time only: a single
-frame equals the clip's frame at that time. A mode is a small class in
+frame equals the clip's frame at that time. The narrowest field of view the
+renderer draws is about 1 degree over the mean of the frame's width and
+height (1.28 degrees vertical in a 9:16 frame); a narrower one is widened
+to it, for the 3D frame and the overlay's projection alike, and both leave
+out what is nearer the eye than 0.3 m. A mode is a small class in
 `scene/camera.py` registered by name; a new one needs only `view(t, tracks)`
 and options with a comment each.
 
 **Blends.** The target moves in a straight line; the eye moves about it in
-spherical coordinates (bearing the short way, height angle linearly,
-distance geometrically), so it never passes through the target and stays at
+spherical coordinates (bearing the short way at the blend's start, then
+the same way round for the whole blend even when moving shots come to stand
+opposite each other; height angle linearly; distance geometrically), so it never passes through the target and stays at
 least as high as the lower of the two height angles, and always above the
 ground. When both views keep the world's up at the top of the picture the
 horizon stays level. A view looking straight down (`top`) has north or a
@@ -263,7 +276,11 @@ ends without a jolt.
 **Keeping the aircraft in view** (`blend_keep`, on by default). Each shot
 frames some aircraft: the one an `orbit` or `chase` looks at, the group a
 `fit`, `top` or `fixed` keeps in frame. During a blend the union of both
-shots' aircraft is kept inside the frame less a margin of 0.25: one framed
+shots' aircraft is kept inside the frame less a margin (the shots' own
+`margin`, going from the first's to the second's; 0.25 for modes without
+one), and never asked to be in frame more than the shots themselves have
+it at that moment (eased between the two), so a blend between two equal
+views is that view: one framed
 by both shots throughout, one of the first shot only over the first half
 of the blend (then it may leave as the view arrives at the second shot),
 one of the second shot only from the middle on. Joining or leaving is
@@ -403,9 +420,9 @@ scene kilometres wide.
 The 2D information layer over the rendered frame, from the look the owner
 chose among three studied directions (mock-ups in the working files):
 direction B, "ATC data block", with the title of direction C. Details in
-"Overlay" below. Not built yet: the scoring cone in 3D (a separate branch,
-`scene/cone.py`; the rule functions of `overlay/rules.py` are kept small to
-merge with it), user channels in labels.
+"Overlay" below. The scoring cone in 3D is built too (`scene/cone.py`, see
+"Scoring cone and sun"). Not built yet: user channels in labels and the
+head-to-head strip (`[overlay.strip]` is listed but refuses `show = true`).
 
 ### S4: picture in picture
 
@@ -516,10 +533,10 @@ captions = true                # the caption lines of [[tempo]] and [[hold]]
 style = "block"                # block (chosen) | outline | chip
 rows = ["speed", "height", "g", "off_angle"]   # two to a row
 speed = "auto"                 # auto: airspeed when the file has it, else ground | air | ground
-role = "pilot"                 # after the callsign: pilot | name | none
+role = "pilot"                 # after the callsign: pilot | name (the file's Name) | none
 score = true                   # AIM: own time on target, rule to the winning time
 hit = true                     # HIT: time against this aircraft (the opponent's AIM)
-leaders = [70, 110, 150]       # leader lengths placement may use
+leaders = [70, 110, 150]       # leader lengths placement may use (default: the style's own)
 offscreen = "edge"             # aircraft outside the frame: label at the edge | hide
 
 [overlay.line_of_sight]
@@ -766,6 +783,8 @@ position = "bottom-left"       # the colour scale or the group colours, on a dar
 label = "near trim"
 channel = "score"
 below = 1.0
+among = "selected"             # every flight of the groups drawn, also off screen (a lost
+                               # one counts against the total); shown: only those on screen
 
 [[annotations.counter]]        # one bar per value of a metadata field, along the bottom
 label = "near trim"
@@ -801,8 +820,17 @@ annotations = { counter = [{ label = "near trim", channel = "final_score", below
 gap = 6                        # px at 1080 lines
 ```
 
-One title, clock and legend serve the frame; counters and labels are per
-panel.
+Every `[fleet]` key works per panel, `model` and `triangles` too (each
+panel draws its own model). `scene check` checks each panel's shots on its
+own flights at the panel's own shape, and finds a counter's channel or
+`by` field missing from the track file when the scene is loaded. One title
+and clock serve the frame; counters and labels are per panel.
+Panels that colour the same channel (or field) the same way through an
+automatic range share one range, taken from all of them, so a colour means
+one value in every panel. One legend serves the frame when the panels'
+legends say the same (scale and ends, or group colours); otherwise each
+panel gets its own legend, in the same corner of that panel. Give the
+panels one `range` to compare different channels on one scale.
 
 **Cameras.** Every duel camera works on a fleet; the flights are its
 subjects by id, and `[[reference]]` entries add paths a shot can name
@@ -812,8 +840,10 @@ percentile of the group sets the distance of `fit` and the other framing
 cameras, so one stray flight does not) and `centre` (`box`, `median`,
 `mean`); `follow` keeps a fixed distance and direction from the middle of
 the drawn flights, or of the aircraft or reference named in `aircraft`.
-Hidden flights (before their data, faded, lost and hidden, below the ground)
-are not framed.
+Hidden flights (before their data, faded, lost and hidden, below the ground,
+invisible by their channel) are not framed: cameras read the flights from
+the renderer's own sampler at the frame's time, so they frame exactly what
+is drawn then.
 
 **How many aircraft.** The aircraft are instanced (pygfx `InstancedMesh`:
 one draw call for many copies, each with its own matrix). The library has

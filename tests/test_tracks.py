@@ -131,3 +131,127 @@ def test_synthetic_fleet_npz_and_csv_agree(tmp_path, make):
     assert np.nanmax(np.abs(a.position - b.position)) < 1e-3
     assert set(a.meta) >= {"group", "gain", "outcome"}
     assert {"score", "lost"} <= set(a.channels)
+
+
+# --- review regressions: resampling, the common grid, sampling, malformed input -----------
+
+
+def _yaw_deg(q: np.ndarray) -> np.ndarray:
+    w, x, y, z = np.moveaxis(q, -1, 0)
+    return np.degrees(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+def _one(path, t, **arrays):
+    np.savez(path, t=np.asarray(t, dtype=float), **{k: np.asarray(v) for k, v in arrays.items()})
+
+
+def test_mixed_rate_euler_takes_the_short_way(tmp_path):
+    # a: two samples, yaw 359 -> 1 deg; b: a finer clock that sets the common grid
+    _one(tmp_path / "a.npz", [0, 2], north=[0.0, 20.0], yaw=[359.0, 1.0])
+    _one(tmp_path / "b.npz", np.arange(5) * 0.5, north=np.arange(5.0), yaw=np.zeros(5))
+    tr = load_tracks(tmp_path, angles="deg")
+    k = int(np.flatnonzero(np.isclose(tr.t, 1.0))[0])
+    assert abs(_yaw_deg(tr.quat[0, k])) < 1.0  # not 180
+
+
+def test_mixed_rate_quaternion_signs_before_resampling(tmp_path):
+    q = np.array([np.cos(np.pi / 4), 0, 0, np.sin(np.pi / 4)])  # 90 deg yaw
+    _one(tmp_path / "a.npz", [0, 2], north=[0.0, 20.0], q=np.stack([q, -q]))
+    _one(tmp_path / "b.npz", np.arange(5) * 0.5, north=np.arange(5.0))
+    tr = load_tracks(tmp_path)
+    k = int(np.flatnonzero(np.isclose(tr.t, 1.0))[0])
+    assert np.linalg.norm(tr.quat[0, k]) == pytest.approx(1.0)
+    assert _yaw_deg(tr.quat[0, k]) == pytest.approx(90.0)
+    _, qs = tr.sample([1.0], [0])
+    assert _yaw_deg(qs[0, 0]) == pytest.approx(90.0)
+
+
+def test_zero_quaternion_is_refused(tmp_path):
+    _one(tmp_path / "a.npz", [0, 1], north=[0.0, 1.0], q=np.zeros((2, 4)))
+    with pytest.raises(TrackError, match="quaternion"):
+        load_tracks(tmp_path / "a.npz")
+
+
+def test_common_grid_keeps_every_flights_ends(tmp_path):
+    _one(tmp_path / "a.npz", [0, 1, 2], north=[0.0, 1.0, 2.0])
+    _one(tmp_path / "b.npz", [0.5, 1.5, 2.5], north=[5.0, 6.0, 7.0])
+    _one(tmp_path / "c.npz", [0.25], north=[9.0])  # one sample only
+    tr = load_tracks(tmp_path)
+    spans = tr.spans()
+    assert spans[0] == pytest.approx([0.0, 2.0])
+    assert spans[1] == pytest.approx([0.5, 2.5])
+    assert spans[2] == pytest.approx([0.25, 0.25])
+    assert tr.t[-1] == pytest.approx(2.5)
+    p, _ = tr.sample([0.5, 2.5, 0.25])
+    assert p[1, 0, 0] == pytest.approx(5.0) and p[1, 1, 0] == pytest.approx(7.0)
+    assert p[2, 2, 0] == pytest.approx(9.0)
+
+
+def test_same_clock_keeps_its_grid(tmp_path):
+    np.savez(tmp_path / "f.npz", **straight())
+    tr = load_tracks(tmp_path / "f.npz")
+    assert tr.t == pytest.approx(np.arange(11) * 0.1)
+
+
+def test_exact_samples_at_a_flights_end_are_not_nan():
+    from flight_hud.source.tracks import TrackSet
+
+    t = np.array([0.0, 1.0, 2.0])
+    pos = np.array([[[0.0, 0, -10], [1.0, 0, -10], [np.nan] * 3]])
+    quat = np.array([[[1.0, 0, 0, 0], [1.0, 0, 0, 0], [np.nan] * 4]])
+    tr = TrackSet(t, pos, quat, ["a"], {"s": np.array([[1.0, 2.0, np.nan]])})
+    p, q = tr.sample([1.0, 1.0 + 1e-12, 0.5])
+    assert p[0, 0] == pytest.approx([1.0, 0, -10])
+    assert p[0, 1] == pytest.approx([1.0, 0, -10])
+    assert p[0, 2] == pytest.approx([0.5, 0, -10])
+    assert q[0, 0] == pytest.approx([1.0, 0, 0, 0])
+    assert tr.channel("s", [1.0])[0, 0] == pytest.approx(2.0)
+    assert np.isnan(tr.sample([1.5])[0]).all()  # half-way to no data stays unknown
+
+
+def test_a_single_sample_track_set_can_be_sampled():
+    from flight_hud.source.tracks import TrackSet
+
+    tr = TrackSet(np.array([3.0]), np.array([[[1.0, 2, -3]]]), np.array([[[1.0, 0, 0, 0]]]),
+                  ["a"], {"s": np.array([[4.0]])})  # fmt: skip
+    p, _ = tr.sample([3.0, 4.0])
+    assert p[0, 0] == pytest.approx([1.0, 2, -3]) and np.isnan(p[0, 1]).all()
+    assert tr.channel("s", [3.0])[0, 0] == pytest.approx(4.0)
+
+
+def _csv(path, rows):
+    path.write_text("\n".join(",".join(str(c) for c in r) for r in rows) + "\n")
+
+
+def test_malformed_position_is_an_error_not_metadata(tmp_path):
+    _csv(tmp_path / "f.csv", [["flight", "time", "north", "east"], ["a", 0, 0, 1],
+                              ["a", 1, "oops", 2], ["a", 2, 2, 3]])  # fmt: skip
+    with pytest.raises(TrackError, match=r"north.*row 3|row 3.*north"):
+        load_tracks(tmp_path / "f.csv")
+
+
+def test_malformed_time_is_an_error(tmp_path):
+    _csv(tmp_path / "f.csv", [["time", "north"], [0, 0], ["x", 1]])
+    with pytest.raises(TrackError, match="time"):
+        load_tracks(tmp_path / "f.csv")
+
+
+def test_duplicate_or_nonfinite_times_are_errors(tmp_path):
+    _csv(tmp_path / "f.csv", [["flight", "time", "north"], ["a", 0, 0], ["a", 1, 1], ["a", 1, 2]])
+    with pytest.raises(TrackError, match=r"flight a: time 1 appears twice"):
+        load_tracks(tmp_path / "f.csv")
+    _one(tmp_path / "g.npz", [0.0, np.nan, 2.0], north=[0.0, 1.0, 2.0])
+    with pytest.raises(TrackError, match="time"):
+        load_tracks(tmp_path / "g.npz")
+
+
+def test_empty_or_misshapen_npz_is_an_error(tmp_path):
+    np.savez(tmp_path / "e.npz", t=np.arange(3.0), north=np.zeros((0, 3)))
+    with pytest.raises(TrackError, match="no flights"):
+        load_tracks(tmp_path / "e.npz")
+    np.savez(tmp_path / "m.npz", t=np.arange(3.0), north=np.zeros((2, 3)), east=np.zeros((2, 4)))
+    with pytest.raises(TrackError, match="east"):
+        load_tracks(tmp_path / "m.npz")
+    np.savez(tmp_path / "w.npz", t=np.arange(4.0), north=np.zeros((2, 3)))
+    with pytest.raises(TrackError, match="time"):
+        load_tracks(tmp_path / "w.npz")

@@ -13,6 +13,7 @@ on the GPU, so 2D marks can be drawn under them.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -21,10 +22,32 @@ import numpy as np
 
 from flight_hud.scene.camera import View
 
-NEAR_M = 0.5  # points nearer the camera than this are not drawn
+NEAR_M = 0.3  # points nearer the camera than this are not drawn (the renderer's near plane)
+# The graphics library's own field of view (the mean of width and height,
+# ``renderer.library_fov``) is kept within these degrees: below 1 it is
+# raised to 1 (0.5 and below: no perspective at all), above 179 lowered.
+LIBRARY_FOV_RANGE = (1.0, 179.0)
 OUTLINE_DIRECTIONS = 200
 INTERIOR_POINTS = 200
 POSITIONS_KEPT = 20_000  # per aircraft (``Projector.positions``)
+
+
+def drawn_fov(vertical_deg: float, aspect: float) -> float:
+    """The vertical field of view (degrees) the renderer draws when asked for
+    ``vertical_deg`` in a frame of ``aspect`` (width / height): the same,
+    unless the library's field of view would leave ``LIBRARY_FOV_RANGE``.
+    In a portrait frame (9:16) the narrowest is then about 1.28 degrees."""
+    k = (1 + aspect) / 2  # tan(library / 2) = k tan(vertical / 2), see library_fov
+    lo, hi = (math.tan(math.radians(a) / 2) / k for a in LIBRARY_FOV_RANGE)
+    t = min(max(math.tan(math.radians(vertical_deg) / 2), lo), hi)
+    return math.degrees(2 * math.atan(t))
+
+
+def drawn(view: View, aspect: float) -> View:
+    """``view`` with the field of view the renderer can draw (``drawn_fov``),
+    so the overlay projects the aircraft where the 3D frame shows them."""
+    fov = drawn_fov(view.fov, aspect)
+    return view if fov == view.fov else dataclasses.replace(view, fov=fov)
 
 
 def model_points(model, outline: int = OUTLINE_DIRECTIONS, interior: int = INTERIOR_POINTS):

@@ -105,6 +105,8 @@ class FleetStyle:
         self.last = spans[:, 1]
         self._static: np.ndarray | None = None
         self._norm_channel: str | None = None
+        self._per: np.ndarray | None = None  # per-flight values mapped once (field, peak, ...)
+        self.range_data: np.ndarray | None = None  # what an automatic range is taken from
         self.low = self.high = 0.0
         by = color.by
         if by == "group":
@@ -131,6 +133,7 @@ class FleetStyle:
                         f"({', '.join(k for k, v in tracks.meta.items() if v.dtype != object)})"
                     )
                 per = tracks.meta[name].astype(np.float64)
+                self._per = per
                 self._set_range(per)
                 self._static = self._map(per)
             else:
@@ -150,6 +153,7 @@ class FleetStyle:
                             "mean": lambda d: np.nanmean(d, axis=1),
                             "final": _final,
                         }[color.over](data)
+                    self._per = per
                     self._set_range(per)
                     self._static = self._map(per)
         self.lost_at = np.full(n, np.inf)
@@ -184,13 +188,14 @@ class FleetStyle:
             self.low, self.high = self.c.range
             return
         finite = np.asarray(data, dtype=np.float64)
-        finite = finite[np.isfinite(finite)]
-        if finite.size == 0:
-            self.low, self.high = 0.0, 1.0
-            return
-        self.low, self.high = (float(x) for x in np.percentile(finite, [2, 98]))
-        if self.high <= self.low:
-            self.high = self.low + 1.0
+        self.range_data = finite[np.isfinite(finite)]
+        self.low, self.high = auto_range(self.range_data)
+
+    def set_range(self, low: float, high: float) -> None:
+        """Map through ``low`` to ``high`` instead (a range shared by panels)."""
+        self.low, self.high = float(low), float(high)
+        if self._per is not None:
+            self._static = self._map(self._per)
 
     def _map(self, values: np.ndarray) -> np.ndarray:
         x = (np.asarray(values, dtype=np.float64) - self.low) / (self.high - self.low)
@@ -247,6 +252,47 @@ class FleetStyle:
             v = self.tracks.channel(s.visible, times)
             a[np.nan_to_num(v, nan=0.0) <= 0.5] = 0.0
         return a[:, 0] if scalar else a
+
+
+def auto_range(values: np.ndarray) -> tuple[float, float]:
+    """The automatic colour range: 2nd to 98th percentile of the finite values."""
+    finite = np.asarray(values, dtype=np.float64)
+    finite = finite[np.isfinite(finite)]
+    if finite.size == 0:
+        return 0.0, 1.0
+    low, high = (float(x) for x in np.percentile(finite, [2, 98]))
+    return low, (high if high > low else low + 1.0)
+
+
+def share_scales(styles: list[FleetStyle]) -> None:
+    """Panels that colour the same channel or field the same way through an
+    automatic range get one range, taken from all of them, so one colour
+    means one value in every panel (and one legend can serve them)."""
+    auto = [st for st in styles if st.range_data is not None]
+    if len(auto) < 2:
+        return
+    first = auto[0].c
+    same = all(
+        st.c.by == first.by and st.c.channel == first.channel and st.c.over == first.over
+        and st.c.colormap == first.colormap
+        for st in auto
+    )  # fmt: skip
+    if len(auto) != len(styles) or not same:
+        return
+    low, high = auto_range(np.concatenate([st.range_data for st in auto]))
+    for st in auto:
+        st.set_range(low, high)
+
+
+def agree(a: Legend, b: Legend) -> bool:
+    """Whether two legends say the same (their titles aside)."""
+    if a.kind != b.kind:
+        return False
+    if a.kind == "groups":
+        return a.items == b.items
+    if a.kind == "scale":
+        return a.stops == b.stops and np.isclose(a.low, b.low) and np.isclose(a.high, b.high)
+    return True
 
 
 def _palette(p) -> list[str]:

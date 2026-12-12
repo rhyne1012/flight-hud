@@ -9,6 +9,7 @@ docs/SCENE.md ("Overlay").
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -19,7 +20,7 @@ LABEL_ROWS = ("speed", "height", "g", "off_angle")
 
 
 class _Opts(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
 
 class TitleOptions(_Opts):
@@ -118,7 +119,7 @@ class LabelOptions(_Opts):
         "pilot",
         description=(
             "small text after the callsign: the aircraft's role (its [[aircraft]] role, else the "
-            "ACMI Pilot), its name, or nothing"
+            "ACMI Pilot), its ACMI Name (the aircraft type), or nothing"
         ),
     )
     score: bool = Field(
@@ -135,9 +136,12 @@ class LabelOptions(_Opts):
             "identity bar and HIT value while it grows"
         ),
     )
-    leaders: list[float] = Field(
-        default_factory=lambda: [70.0, 110.0, 150.0],
-        description="leader lengths tried, px at 1080 lines",
+    leaders: list[float] | None = Field(
+        None,
+        description=(
+            "leader lengths tried, px at 1080 lines, in every style (default: the style's own: "
+            "[70, 110, 150] for block and outline, [50] for chip)"
+        ),
     )
     gap: float = Field(
         8.0,
@@ -156,7 +160,9 @@ class LabelOptions(_Opts):
     @field_validator("leaders")
     @classmethod
     def _leaders(cls, v):
-        if not v or any(x <= 0 for x in v):
+        if v is None:
+            return v
+        if not v or any(not math.isfinite(x) or x <= 0 for x in v):
             raise ValueError("give one or more positive lengths, e.g. [70, 110, 150]")
         return sorted(v)
 
@@ -199,7 +205,17 @@ class TrailOptions(_Opts):
 class StripOptions(_Opts):
     """A head-to-head strip at the bottom: both aircraft's values in columns."""
 
-    show: bool = False  # draw the strip (the chip labels then carry no numbers)
+    show: bool = Field(
+        False,
+        description="not built yet: true is refused (the table is kept for the element to come)",
+    )
+
+    @field_validator("show")
+    @classmethod
+    def _not_built(cls, v):
+        if v:
+            raise ValueError("the head-to-head strip is not built yet; leave show = false")
+        return v
 
 
 class ScoringOptions(_Opts):
@@ -280,6 +296,8 @@ class OverlayConfig(_Opts):
     def _pair(cls, v):
         if v is None:
             return v
+        if not isinstance(v, (list, tuple)):
+            raise ValueError('give two different ACMI ids, e.g. ["101", "102"]')
         v = [str(x) if isinstance(x, int) and not isinstance(x, bool) else x for x in v]
         if len(v) != 2 or v[0] == v[1]:
             raise ValueError('give two different ACMI ids, e.g. ["101", "102"]')

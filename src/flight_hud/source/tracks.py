@@ -23,10 +23,11 @@ The names in a file are mapped to the canonical ones (``time``, ``north``,
 ``qw``..``qz`` or ``q``, ``roll``/``pitch``/``yaw``) by ``columns``, so files
 written for other tools are read as they are.
 
-All flights are put on one time grid (the finest sample step among them),
-with NaN where a flight has no data. Positions are north-east-down metres;
-attitude is a unit quaternion [w, x, y, z] from body FRD to NED. Everything
-here is numpy only (no GPU).
+All flights are put on one time grid (the finest sample step among them,
+plus every flight's first and last time), with NaN where a flight has no
+data; attitudes are resampled as sign-continuous unit quaternions.
+Positions are north-east-down metres; attitude is a unit quaternion
+[w, x, y, z] from body FRD to NED. Everything here is numpy only (no GPU).
 """
 
 from __future__ import annotations
@@ -112,40 +113,59 @@ class TrackSet:
     def sample(self, times, rows=None) -> tuple[np.ndarray, np.ndarray]:
         """Positions (n, K, 3) and quaternions (n, K, 4) at ``times`` (K,):
         linear between samples, normalised linear for the attitude; NaN
-        outside each flight's data. ``rows`` picks flights (default all)."""
+        outside each flight's data. A time on a sample (within 1e-9 s) gives
+        that sample, even next to a sample without data. ``rows`` picks
+        flights (default all)."""
         times = np.atleast_1d(np.asarray(times, dtype=np.float64))
         pos = self.position if rows is None else self.position[rows]
         q = self.quat if rows is None else self.quat[rows]
         k, w, inside = _weights(self.t, times)
-        p = pos[:, k] * (1 - w)[None, :, None] + pos[:, k + 1] * w[None, :, None]
-        qq = q[:, k] * (1 - w)[None, :, None] + q[:, k + 1] * w[None, :, None]
+        p = _lerp(pos, k, w)
+        qq = _lerp(q, k, w)
         n = np.linalg.norm(qq, axis=-1, keepdims=True)
         qq = qq / np.where(n > 0, n, 1.0)
         p[:, ~inside] = np.nan
+        qq[:, ~inside] = np.nan
         return p, qq
 
     def channel(self, name: str, times, rows=None) -> np.ndarray:
-        """A channel (n, K) at ``times``, linear between samples."""
+        """A channel (n, K) at ``times``, linear between samples (exact on them)."""
         if name not in self.channels:
             raise KeyError(name)
         times = np.atleast_1d(np.asarray(times, dtype=np.float64))
         v = self.channels[name] if rows is None else self.channels[name][rows]
         k, w, inside = _weights(self.t, times)
-        out = v[:, k] * (1 - w) + v[:, k + 1] * w
+        out = _lerp(v, k, w)
         out[:, ~inside] = np.nan
         return out
 
 
+KNOT_S = 1e-9  # a time this close to a sample is that sample
+
+
 def _weights(t: np.ndarray, times: np.ndarray):
     """Index of the sample before each time, the share of the way to the
-    next, and whether the time lies on the grid."""
+    next (0 or 1 exactly on a sample), and whether the time lies on the grid."""
+    inside = (times >= t[0] - KNOT_S) & (times <= t[-1] + KNOT_S)
     if len(t) == 1:
-        z = np.zeros(len(times), dtype=np.int64)
-        return z, np.zeros(len(times)), np.isclose(times, t[0])
+        return np.zeros(len(times), dtype=np.int64), np.zeros(len(times)), inside
     k = np.clip(np.searchsorted(t, times, side="right") - 1, 0, len(t) - 2)
     w = np.clip((times - t[k]) / (t[k + 1] - t[k]), 0.0, 1.0)
-    inside = (times >= t[0] - 1e-9) & (times <= t[-1] + 1e-9)
+    w[np.abs(times - t[k]) <= KNOT_S] = 0.0
+    w[np.abs(t[k + 1] - times) <= KNOT_S] = 1.0
     return k, w, inside
+
+
+def _lerp(values: np.ndarray, k: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """``values`` (n, T, ...) between samples ``k`` and ``k + 1`` at shares
+    ``w`` (K,): (n, K, ...). A share of exactly 0 or 1 takes that sample
+    alone, so a sample next to one without data (NaN) keeps its value."""
+    k1 = np.minimum(k + 1, values.shape[1] - 1)
+    lo, hi = values[:, k], values[:, k1]
+    ww = w.reshape((1, len(w)) + (1,) * (values.ndim - 2))
+    out = lo * (1 - ww) + hi * ww
+    out = np.where(ww <= 0.0, lo, out)
+    return np.where(ww >= 1.0, hi, out)
 
 
 # --- one flight as read, before the common grid ---------------------------------------
@@ -187,9 +207,13 @@ def _read_npz(path: Path, rename: dict[str, str], stem_id: bool) -> list[_Flight
             "in tracks.columns)"
         )
     one = data[pos[0]].ndim == 1
-    t = data.pop("time").astype(np.float64)
+    t = data.pop("time")
+    if not np.issubdtype(t.dtype, np.number):
+        raise TrackError(f"{path}: the time array holds {t.dtype}, not numbers")
+    t = t.astype(np.float64)
     if one:
         flight_id = str(data.pop("flight")) if "flight" in data else path.stem
+        _check_shapes(path, data, (len(t),), t)
         values, meta = {}, {}
         for k, v in data.items():
             if v.ndim == 0:
@@ -197,7 +221,15 @@ def _read_npz(path: Path, rename: dict[str, str], stem_id: bool) -> list[_Flight
             elif v.shape[0] == len(t) and (v.ndim == 1 or (k == "q" and v.shape[1:] == (4,))):
                 values[k] = v
         return [_Flight(flight_id, t, values, meta)]
+    if data[pos[0]].ndim != 2:
+        raise TrackError(
+            f"{path}: {pos[0]} has shape {data[pos[0]].shape}; positions are (T,) for one "
+            "flight or (N, T) for many"
+        )
     n, length = data[pos[0]].shape
+    if n == 0:
+        raise TrackError(f"{path}: no flights ({pos[0]} has shape {data[pos[0]].shape})")
+    _check_shapes(path, data, (n, length), t)
     ids = (
         [str(x) for x in data.pop("flight")]
         if "flight" in data
@@ -216,6 +248,26 @@ def _read_npz(path: Path, rename: dict[str, str], stem_id: bool) -> list[_Flight
                 values[k] = v[i]
         flights.append(_Flight(ids[i], ti, values, meta))
     return flights
+
+
+def _check_shapes(path: Path, data: dict, shape: tuple, t: np.ndarray) -> None:
+    """The time array must fit the positions' shape (one flight: (T,); many:
+    (T,) or (N, T)), and every canonical array must have that shape (``q``
+    one more axis of 4): a misshapen one would otherwise be left out without
+    a word."""
+    times = [shape] if len(shape) == 1 else [shape[1:], shape]
+    if t.shape not in times:
+        raise TrackError(
+            f"{path}: the time array has shape {t.shape}; want {' or '.join(map(str, times))}"
+        )
+    for k, v in data.items():
+        if k == "flight" or k not in CANONICAL:
+            continue
+        want = (*shape, 4) if k == "q" else shape
+        if v.shape != want:
+            raise TrackError(f"{path}: {k} has shape {v.shape}; want {want} like the positions")
+        if not (np.issubdtype(v.dtype, np.number) or v.dtype == bool):
+            raise TrackError(f"{path}: {k} holds {v.dtype}, not numbers")
 
 
 def _number(text: str) -> float | None:
@@ -238,7 +290,8 @@ def _read_csv(path: Path, rename: dict[str, str], meta_names: set[str]) -> list[
     header = [_rename(h.strip(), rename) for h in rows[0]]
     if "time" not in header:
         raise TrackError(f"{path}: no time column (t or time, or map it in tracks.columns)")
-    body = [r for r in rows[1:] if any(c.strip() for c in r)]
+    lines = [i + 1 for i, r in enumerate(rows) if i > 0 and any(c.strip() for c in r)]
+    body = [rows[i - 1] for i in lines]
     cols = {h: [r[j] if j < len(r) else "" for r in body] for j, h in enumerate(header)}
     key = cols.pop("flight", None) or [path.stem] * len(body)
     numeric, text = {}, {}
@@ -246,8 +299,17 @@ def _read_csv(path: Path, rename: dict[str, str], meta_names: set[str]) -> list[
         nums = [_number(x) for x in v]
         if all(x is not None for x in nums):
             numeric[h] = np.array(nums, dtype=np.float64)
+        elif h in CANONICAL:
+            r = next(i for i, x in enumerate(nums) if x is None)
+            raise TrackError(
+                f"{path}, row {lines[r]} (flight {key[r]}): {h} = {v[r]!r} is not a number"
+            )
         else:
             text[h] = np.array(v, dtype=object)
+    bad = np.flatnonzero(~np.isfinite(numeric["time"]))
+    if len(bad):
+        r = int(bad[0])
+        raise TrackError(f"{path}, row {lines[r]} (flight {key[r]}): time is empty or not finite")
     flights = []
     keys = np.array(key, dtype=object)
     for fid in dict.fromkeys(key):
@@ -300,20 +362,52 @@ def read_flights(
         if table is not None:
             for fl in flights:
                 fl.meta.update(table.get(fl.id, {}))
+        for fl in flights:
+            _check_clock(path, fl)
         return flights
     if not path.is_file():
         raise TrackError(f"track file not found: {path}")
     if path.suffix.lower() == ".npz":
-        return _read_npz(path, rename, stem_id=False)
-    if path.suffix.lower() == ".csv":
-        return _read_csv(path, rename, meta_names)
-    raise TrackError(f"{path}: track files are .npz or .csv (or a folder of them)")
+        flights = _read_npz(path, rename, stem_id=False)
+    elif path.suffix.lower() == ".csv":
+        flights = _read_csv(path, rename, meta_names)
+    else:
+        raise TrackError(f"{path}: track files are .npz or .csv (or a folder of them)")
+    if not flights:
+        raise TrackError(f"{path}: no flights")
+    for fl in flights:
+        _check_clock(path, fl)
+    return flights
+
+
+def _check_clock(path: Path, fl: _Flight) -> None:
+    """A flight's times must be finite and strictly increasing (after the
+    CSV reader's sort): a repeated time has no single position."""
+    t = fl.t
+    if len(t) == 0:
+        raise TrackError(f"{path}: flight {fl.id} has no samples")
+    bad = np.flatnonzero(~np.isfinite(t))
+    if len(bad):
+        k = int(bad[0])
+        raise TrackError(f"{path}: flight {fl.id}: time sample {k} is not finite ({t[k]})")
+    step = np.diff(t)
+    if (step <= 0).any():
+        k = int(np.flatnonzero(step <= 0)[0])
+        what = "appears twice" if step[k] == 0 else f"is followed by {t[k + 1]:g}"
+        raise TrackError(
+            f"{path}: flight {fl.id}: time {t[k]:g} {what}; times must increase (one sample "
+            "per time)"
+        )
 
 
 # --- onto one grid ---------------------------------------------------------------------
 
 
 def _grid(flights: list[_Flight]) -> np.ndarray:
+    """One clock for all flights: their own when they share it; else steps
+    of the finest median step from the earliest to the latest sample, with
+    every flight's first and last time added, so no flight loses its ends
+    (nor a one-sample flight its only sample)."""
     times = [fl.t for fl in flights]
     if all(len(t) == len(times[0]) and np.array_equal(t, times[0]) for t in times):
         return times[0].astype(np.float64)
@@ -322,18 +416,24 @@ def _grid(flights: list[_Flight]) -> np.ndarray:
     lo = min(float(t[0]) for t in times)
     hi = max(float(t[-1]) for t in times)
     n = math.floor((hi - lo) / step + 1e-6) + 1
-    return lo + step * np.arange(n)
+    regular = lo + step * np.arange(n)
+    ends = np.unique([float(x) for t in times for x in (t[0], t[-1])])
+    tol = step * 1e-6
+    near = np.abs(regular[:, None] - ends[None, :]).min(axis=1) <= tol
+    grid = np.sort(np.concatenate([regular[~near], ends]))
+    keep = np.concatenate([[True], np.diff(grid) > tol])
+    return grid[keep]
 
 
 def _on_grid(t: np.ndarray, own_t: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """``v`` (T_own,) or (T_own, k) sampled at ``t``: linear between the
+    flight's own samples, exact on them, NaN outside them."""
+    v = np.asarray(v, dtype=np.float64)
     if len(own_t) == len(t) and np.array_equal(own_t, t):
-        return v.astype(np.float64)
-    if len(own_t) == 1:
-        out = np.full(len(t), np.nan)
-        out[np.isclose(t, own_t[0])] = v[0]
-        return out
-    out = np.interp(t, own_t, v.astype(np.float64))
-    out[(t < own_t[0] - 1e-9) | (t > own_t[-1] + 1e-9)] = np.nan
+        return v.copy()
+    k, w, inside = _weights(own_t, t)
+    out = _lerp(v[None], k, w)[0]
+    out[~inside] = np.nan
     return out
 
 
@@ -397,46 +497,61 @@ def load_tracks(
     channels: dict[str, np.ndarray] = {}
     how = "file"
     unit = 1.0 if angles == "rad" else math.pi / 180.0
+    shift = np.array([origin[0], origin[1], -origin[2]])
     for i, fl in enumerate(flights):
-        v = {k: _on_grid(t, fl.t, x) for k, x in fl.values.items() if x.ndim == 1}
+        # position and attitude on the flight's own clock first: an attitude
+        # is resampled only as a sign-continuous unit quaternion, never as
+        # angles or raw components (359 deg to 1 deg goes through 0)
+        v = {k: np.asarray(x, dtype=np.float64) for k, x in fl.values.items() if x.ndim == 1}
+        own = len(fl.t)
+        zeros = np.zeros(own)
         if any(k in v for k in ("north", "east", "down", "up")):
+            given = [v[k] for k in ("north", "east", "down", "up") if k in v]
             ned = np.stack(
-                [
-                    v.get("north", np.zeros(length)),
-                    v.get("east", np.zeros(length)),
-                    v["down"] if "down" in v else -v.get("up", np.zeros(length)),
-                ],
-                axis=-1,
-            )
+                [v.get("north", zeros), v.get("east", zeros),
+                 v["down"] if "down" in v else -v.get("up", zeros)], axis=-1,
+            )  # fmt: skip
         elif any(k in v for k in ("x", "y", "z")):
-            xyz = np.stack([v.get(k, np.zeros(length)) for k in ("x", "y", "z")], axis=-1)
+            given = [v[k] for k in ("x", "y", "z") if k in v]
+            xyz = np.stack([v.get(k, zeros) for k in ("x", "y", "z")], axis=-1)
             ned = xyz @ AXES[axes].T
         else:
             raise TrackError(f"flight {fl.id}: no position (north/east/down|up or x/y/z)")
-        known = np.isfinite(v.get("north", v.get("x", ned[:, 0])))
+        known = np.all([np.isfinite(g) for g in given], axis=0)
         ned[~known] = np.nan
-        pos[i] = ned - np.array([origin[0], origin[1], -origin[2]])
+        ned = ned - shift
         if "q" in fl.values and fl.values["q"].ndim == 2:
-            q = np.stack([_on_grid(t, fl.t, fl.values["q"][:, j]) for j in range(4)], axis=-1)
+            q = np.asarray(fl.values["q"], dtype=np.float64)
         elif all(k in v for k in ("qw", "qx", "qy", "qz")):
             q = np.stack([v[k] for k in ("qw", "qx", "qy", "qz")], axis=-1)
         elif any(k in v for k in ("roll", "pitch", "yaw")):
-            yaw = v["yaw"] * unit if "yaw" in v else _path_heading(t, pos[i])
+            yaw = v["yaw"] * unit if "yaw" in v else _path_heading(fl.t, ned)
             if "yaw" not in v:
                 how = "euler, heading from the path"
             elif how == "file":
                 how = "euler"
-            q = euler_to_quat(v.get("roll", 0.0) * unit, v.get("pitch", 0.0) * unit, yaw)
+            q = euler_to_quat(v.get("roll", zeros) * unit, v.get("pitch", zeros) * unit, yaw)
         else:
-            q = euler_to_quat(0.0, 0.0, _path_heading(t, pos[i]))
+            q = euler_to_quat(zeros, zeros, _path_heading(fl.t, ned))
             how = "level, heading from the path"
-        quat[i] = q
+        norm = np.linalg.norm(q, axis=-1)
+        zero = np.isfinite(norm) & (norm < 1e-9)
+        if zero.any():
+            k = int(np.flatnonzero(zero)[0])
+            raise TrackError(
+                f"flight {fl.id}: the attitude quaternion at time {fl.t[k]:g} is zero; a "
+                "quaternion [w, x, y, z] must have length 1 (or be NaN where unknown)"
+            )
+        q = continuous(q / norm[:, None])
+        pos[i] = _on_grid(t, fl.t, ned)
+        qg = _on_grid(t, fl.t, q)
+        ng = np.linalg.norm(qg, axis=-1, keepdims=True)
+        quat[i] = qg / np.where(ng > 0, ng, 1.0)
         for k, x in v.items():
             if k in CANONICAL:
                 continue
-            channels.setdefault(k, np.full((n, length), np.nan))[i] = x
-    norm = np.linalg.norm(quat, axis=-1, keepdims=True)
-    quat = continuous(quat / np.where(norm > 0, norm, 1.0))
+            channels.setdefault(k, np.full((n, length), np.nan))[i] = _on_grid(t, fl.t, x)
+    quat = continuous(quat)
     meta_out: dict[str, np.ndarray] = {}
     names = dict.fromkeys(k for fl in flights for k in fl.meta)
     for k in names:

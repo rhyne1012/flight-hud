@@ -31,6 +31,7 @@ from flight_hud.scene.camera import (
     ease,
     lowpass,
     smooth_upper,
+    tan_needed,
 )
 
 
@@ -553,3 +554,87 @@ def test_follow_keeps_its_distance_from_the_middle():
         middle = np.array([30.0 * t, 10.0, -100.0])
         assert np.linalg.norm(v.eye - middle) == pytest.approx(50.0, rel=1e-3)
         assert v.eye[0] == pytest.approx(middle[0] - 50.0, abs=0.1)  # south of it
+
+
+# --- edge cases: straight overhead, the ground, blends, aircraft that vanish -------------
+
+
+def vanishing(key, at, until, size=1.0):
+    """Hovers at ``at`` and has no position after ``until`` (not drawn)."""
+
+    def pose(t):
+        t = np.asarray(t, dtype=np.float64)
+        p = np.broadcast_to(np.asarray(at, float), (len(t), 3)).copy()
+        p[t > until] = np.nan
+        return p, _rot(np.zeros(len(t)))
+
+    return Subject(key, pose, size)
+
+
+@pytest.mark.parametrize("offset", [(0.0, 0.0), (0.5, 0.0), (30.0, 40.0)])
+def test_fixed_zoom_frames_aircraft_straight_overhead(offset):
+    # Straight up, nearly straight up and diagonally up from the camera.
+    at = [(offset[0], offset[1] + 10.0, -102.0), (offset[0], offset[1] - 10.0, -102.0)]
+    tracks = Tracks([hovering("a", at[0], 1.0), hovering("b", at[1], 1.0)], 16 / 9)
+    v = Fixed(height=2.0, zoom=True, smooth=0.0, fov_max=150.0).view(0.0, tracks)
+    assert inside(v, np.array(at), tracks.radius, 16 / 9, 0.25).min() > -1e-6
+    need = tan_needed(v, np.array(at), tracks.radius, 16 / 9, 0.25)
+    assert need == pytest.approx(math.tan(math.radians(v.fov) / 2), rel=1e-6)  # and no wider
+
+
+def test_fixed_zoom_leaves_out_aircraft_that_are_not_drawn():
+    tracks = Tracks(
+        [vanishing("a", (0.0, 0.0, -100.0), 1.0, 2.0), hovering("b", (400.0, 0.0, -100.0), 2.0)],
+        16 / 9,
+    )
+    v = Fixed(north=-100.0, height=2.0, zoom=True, smooth=0.0).view(5.0, tracks)
+    assert v.fov < 10.0  # b alone, far off: narrow; not the widest because a is gone
+
+
+def test_fit_keeps_its_frame_where_the_ground_stops_the_eye():
+    at = np.array([(0.0, 50.0, -10.0), (0.0, -50.0, -10.0)])
+    tracks = Tracks([hovering("a", at[0], 1.0), hovering("b", at[1], 1.0)], 16 / 9)
+    cam = Fit(bearing=0.0, elevation=-80.0, fov=40.0, margin=0.25, smooth=0.0)
+    v = cam.view(0.0, tracks)
+    assert v.eye[2] == pytest.approx(-1.0)
+    assert inside(v, at, tracks.radius, 16 / 9, 0.25).min() > -1e-3
+    above = Fit(bearing=0.0, elevation=30.0, smooth=0.0).view(0.0, tracks)  # not stopped
+    assert above.eye[2] < -1.0
+
+
+def test_blend_turns_one_way_while_the_shots_turn_past_opposite():
+    tracks = Tracks([hovering("a", (0.0, 0.0, -100.0), 1.0)], 16 / 9)
+    d = Director(
+        [Shot(0.0, Orbit(target="a", range_m=30.0, bearing=0.0)),
+         Shot(1.0, Orbit(target="a", range_m=30.0, bearing=160.0, turn_rate=10.0), 2.0)]
+    )  # fmt: skip
+    eyes = np.array([d.view(t, tracks).eye for t in np.linspace(1.0, 3.0, 801)])
+    steps = np.linalg.norm(np.diff(eyes, axis=0), axis=1)
+    assert steps.max() < 0.5  # about 0.2 m: no swap from one side to the other
+
+
+def test_blend_between_identical_views_is_that_view():
+    tracks = Tracks([hovering("a", (0.0, 0.0, -100.0)), hovering("b", (0.0, 40.0, -100.0))], 16 / 9)
+    for margin in (0.0, 0.1, 0.4):
+        cam = Fit(margin=margin, smooth=0.0)
+        d = Director([Shot(0.0, cam), Shot(1.0, cam, 2.0)])
+        want = cam.view(2.0, tracks)
+        for t in (1.001, 1.5, 2.0, 2.999):
+            v = d.view(t, tracks)
+            assert np.allclose(v.eye, want.eye) and v.fov == pytest.approx(want.fov)
+
+
+@pytest.mark.parametrize(
+    "camera",
+    [Orbit(target="a"), Chase(target="a"), Fit(), Top(), Top(up="heading"), Fixed(),
+     Fixed(zoom=True)],
+)  # fmt: skip
+def test_cameras_hold_a_finite_view_when_their_aircraft_vanish(camera):
+    tracks = Tracks(
+        [vanishing("a", (0.0, 0.0, -100.0), 1.0), vanishing("b", (0.0, 50.0, -100.0), 1.0)],
+        16 / 9,
+    )
+    for t in (1.5, 5.0, 100.0):
+        assert camera.view(t, tracks).finite
+    held = camera.view(5.0, tracks)
+    assert np.allclose(held.target, camera.view(1.0, tracks).target, atol=1e-6)

@@ -110,6 +110,53 @@ def _basis(forward: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray,
     raise ValueError("the camera has no line of sight (eye and target are the same point)")
 
 
+def _basis_many(forward: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``_basis`` for many lines of sight at once: forward (N, 3), up (3,) or
+    (N, 3) -> forward, right and up (N, 3) each, with the same fallbacks."""
+    f = _unit(np.asarray(forward, dtype=np.float64))
+    up = np.broadcast_to(np.asarray(up, dtype=np.float64), f.shape)
+    r = np.cross(f, up)
+    for candidate in (NORTH, EAST):
+        weak = np.linalg.norm(r, axis=-1) <= 1e-6
+        if not weak.any():
+            break
+        r = np.where(weak[:, None], np.cross(f, candidate), r)
+    r = _unit(r)
+    return f, r, np.cross(r, f)
+
+
+def _tans(
+    eye: np.ndarray,
+    f: np.ndarray,
+    r: np.ndarray,
+    u: np.ndarray,
+    points: np.ndarray,
+    radius: np.ndarray,
+    aspect: float,
+) -> np.ndarray:
+    """tan(vertical fov / 2) each sphere needs to be inside the frame (no
+    margin): eye (N, 3) or (3,), basis (N, 3) each, ``points`` (A, N, 3) with
+    ``radius`` (A,) -> (A, N). Infinite when a sphere is not in front of the
+    camera, NaN where it has no position.
+
+    In the plane of the line of sight and one picture axis, a sphere is
+    inside the edge plane at angle a when a >= its centre's angle plus
+    asin(radius / its distance within that plane).
+    """
+    q = np.asarray(points, dtype=np.float64) - eye
+    z = np.einsum("anj,nj->an", q, f)
+    x = np.abs(np.einsum("anj,nj->an", q, r))
+    y = np.abs(np.einsum("anj,nj->an", q, u))
+    rad = np.asarray(radius, dtype=np.float64)[:, None]
+    with np.errstate(invalid="ignore"):
+        ax = np.arctan2(x, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(x, z), 1e-9), 0, 1))
+        ay = np.arctan2(y, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(y, z), 1e-9), 0, 1))
+        tx = np.where(ax < np.pi / 2, np.tan(np.minimum(ax, np.pi / 2 - 1e-9)), np.inf) / aspect
+        ty = np.where(ay < np.pi / 2, np.tan(np.minimum(ay, np.pi / 2 - 1e-9)), np.inf)
+    need = np.maximum(tx, ty)
+    return np.where(np.isfinite(q).all(axis=-1), need, np.nan)
+
+
 def direction(bearing_deg: float | np.ndarray, elevation_deg: float) -> np.ndarray:
     """Unit vector NED towards ``bearing`` (degrees from north, clockwise) and
     ``elevation`` (degrees above the horizontal)."""
@@ -294,7 +341,9 @@ class CameraMode(BaseModel):
     """A way of placing the camera. Subclasses set ``name``, declare their
     options with a comment after each, and implement ``view``."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, populate_by_name=True, allow_inf_nan=False
+    )
 
     name: ClassVar[str] = ""
 
@@ -307,6 +356,21 @@ class CameraMode(BaseModel):
         video time (a circling camera) reads the pace; without tempo the two
         are equal."""
         return self.view(t, tracks)
+
+    def _or_held(self, t: float, tracks: Tracks, view: View) -> View:
+        """``view``, or when it is not finite (none of the aircraft the shot
+        frames has a position at ``t``, as when a fleet's aircraft are not
+        drawn) this mode's view at the nearest time when one has; a still
+        view of the origin when none ever has."""
+        if view.finite:
+            return view
+        near = _nearest_time(tracks, self.framed(tracks), t)
+        if near is not None and near != t:
+            held = self.view(near, tracks)
+            if held.finite:
+                return held
+        fov = float(getattr(self, "fov", 40.0))
+        return View(np.array([-30.0, 0.0, -10.0]), np.array([0.0, 0.0, -10.0]), UP, fov)
 
     def framed(self, tracks: Tracks) -> list[int]:
         """Indices of the aircraft this shot is meant to show: the one it
@@ -327,6 +391,13 @@ class CameraMode(BaseModel):
     @classmethod
     def _ids_as_text(cls, v, info):
         return _key(v) if info.field_name in ("target", "aircraft") else v
+
+    @field_validator("aircraft", mode="after", check_fields=False)
+    @classmethod
+    def _some_aircraft(cls, v):
+        if v is not None and not v:
+            raise ValueError("give one or more ACMI ids, or leave aircraft out for all of them")
+        return v
 
 
 @register
@@ -358,7 +429,7 @@ class Orbit(CameraMode):
         target = tracks.positions([tracks.index(self.target)], np.array([t]))[0, 0]
         turned = self.turn_rate * (pace if self.turn_clock == "video" else t)
         offset = self.range_m * direction(self.bearing + turned, self.elevation)
-        return View(above_ground(target + offset), target, UP, self.fov)
+        return self._or_held(t, tracks, View(above_ground(target + offset), target, UP, self.fov))
 
 
 class _Framing(CameraMode):
@@ -501,7 +572,57 @@ class Fit(_Framing):
     def view(self, t: float, tracks: Tracks) -> View:
         u = direction(self.bearing, self.elevation)
         centre, dist, _, _ = self._framed(t, tracks, lambda times: u, lambda times: UP)
-        return View(above_ground(centre + dist * u), centre, UP, self.fov)
+        eye = centre + dist * u
+        if eye[2] > -GROUND_CLEARANCE_M:
+            eye = self._on_the_ground(t, tracks, centre, eye)
+        return self._or_held(t, tracks, View(eye, centre, UP, self.fov))
+
+    def _on_the_ground(
+        self, t: float, tracks: Tracks, centre: np.ndarray, eye: np.ndarray
+    ) -> np.ndarray:
+        """The eye where the ground stops it: at the lowest height, on the
+        bearing, and as far from the centre as the frame at ``t`` needs.
+
+        Raising the eye turns the line of sight, so the distance worked out
+        along the height angle no longer frames the aircraft; this moves the
+        eye out along the ground until they are in frame less the margin
+        again (``share`` of them), never nearer than where it was put."""
+        if not np.isfinite(eye).all():
+            return eye
+        flat = (eye - centre) * np.array([1.0, 1.0, 0.0])
+        if np.linalg.norm(flat) < 1e-9:
+            flat = direction(self.bearing, 0.0)
+        h = flat / np.linalg.norm(flat)
+        idx = tracks.select(self.aircraft)
+        points = tracks.positions(idx, np.array([t]))
+        cap = math.tan(math.radians(self.fov) / 2) * (1 - self.margin)
+
+        def at(d: float) -> np.ndarray:
+            return np.array([centre[0] + d * h[0], centre[1] + d * h[1], -GROUND_CLEARANCE_M])
+
+        def fits(d: float) -> bool:
+            e = at(d)
+            f, r, u = (b[None] for b in _basis(centre - e, UP))
+            need = _tans(e, f, r, u, points, tracks.radius[idx], tracks.aspect)[:, 0]
+            need = need[~np.isnan(need)]
+            if len(need) == 0:
+                return True
+            if self.share >= 1.0:
+                return bool(need.max() <= cap)
+            return bool(np.quantile(need, self.share, method="higher") <= cap)
+
+        lo = float(np.linalg.norm(eye[:2] - centre[:2]))
+        if fits(lo):
+            return at(lo)
+        hi = max(2 * lo, self.min_range)
+        while not fits(hi) and hi < self.max_range:
+            hi = min(2 * hi, self.max_range)
+        if not fits(hi):
+            return at(hi)
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if fits(mid) else (mid, hi)
+        return at(hi)
 
 
 @register
@@ -532,7 +653,7 @@ class Top(_Framing):
                 return heading
 
         centre, dist, _, up = self._framed(t, tracks, lambda times: UP, up_of)
-        return View(centre + dist * UP, centre, up, self.fov)
+        return self._or_held(t, tracks, View(centre + dist * UP, centre, up, self.fov))
 
 
 @register
@@ -605,14 +726,22 @@ class Follow(CameraMode):
         return View(above_ground(eye), target, UP, self.fov)
 
 
+def _nearest_time(tracks: Tracks, idx: list[int], t: float) -> float | None:
+    """The time nearest ``t`` (looking up to an hour either way) when one of
+    the aircraft ``idx`` has a position; None when none has."""
+    for dt in np.concatenate([[0.0], np.geomspace(0.05, 3600.0, 60)]):
+        for s in (-1.0, 1.0):
+            if np.isfinite(tracks.positions(idx, np.array([t + s * dt]))).all(axis=-1).any():
+                return float(t + s * dt)
+    return None
+
+
 def _nearest_finite(tracks: Tracks, idx: list[int], t: float, how: str) -> np.ndarray:
     """The group's middle at the time nearest ``t`` when anything is drawn."""
-    for dt in np.concatenate([[0.0], np.geomspace(0.05, 60.0, 40)]):
-        for s in (-1.0, 1.0):
-            c = group_centre(tracks.positions(idx, np.array([t + s * dt])), how)[0]
-            if np.isfinite(c).all():
-                return c
-    return np.zeros(3)
+    near = _nearest_time(tracks, idx, t)
+    if near is None:
+        return np.zeros(3)
+    return group_centre(tracks.positions(idx, np.array([near])), how)[0]
 
 
 @register
@@ -644,7 +773,7 @@ class Chase(CameraMode):
         psi = math.degrees(math.atan2(h[1], h[0]))
         target = tracks.positions([i], np.array([t]))[0, 0]
         offset = self.range_m * direction(psi + 180.0 + self.bearing, self.elevation)
-        return View(above_ground(target + offset), target, UP, self.fov)
+        return self._or_held(t, tracks, View(above_ground(target + offset), target, UP, self.fov))
 
 
 @register
@@ -684,14 +813,15 @@ class Fixed(CameraMode):
         idx = tracks.select(self.aircraft)
         times, n = window(t, self.smooth, reach=3 if self.zoom else 1)
         p = tracks.positions(idx, times)
-        aim = lowpass((np.nanmin(p, axis=0) + np.nanmax(p, axis=0)) / 2, n)
+        aim = lowpass(group_centre(p), n)
         if not self.zoom:
-            return View(eye, aim[0], UP, self.fov)
+            return self._or_held(t, tracks, View(eye, aim[0], UP, self.fov))
         mid = slice(n, len(times) - n)
         need = fov_needed(eye, aim, p[:, mid], tracks.radius[idx], self.margin, tracks.aspect)
         tan_half = smooth_upper(need, n)[0]
         fov = math.degrees(2 * math.atan(tan_half)) if np.isfinite(tan_half) else self.fov_max
-        return View(eye, aim[2 * n], UP, float(np.clip(fov, self.fov_min, self.fov_max)))
+        v = View(eye, aim[2 * n], UP, float(np.clip(fov, self.fov_min, self.fov_max)))
+        return self._or_held(t, tracks, v)
 
 
 def fov_needed(
@@ -704,21 +834,16 @@ def fov_needed(
 ) -> np.ndarray:
     """tan(vertical fov / 2) that keeps the spheres ``points`` (A, N, 3) with
     ``radius`` (A,) in frame less ``margin``, for an eye looking at ``aims``
-    (N, 3). Infinite when one is behind the camera."""
-    f = _unit(aims - eye)
-    r = _unit(np.cross(f, UP))
-    u = np.cross(r, f)
-    q = points - eye
-    z = np.einsum("anj,nj->an", q, f)
-    dist = np.linalg.norm(q, axis=-1)
-    pad = np.arcsin(np.clip(np.asarray(radius, dtype=np.float64)[:, None] / dist, 0, 1))
-    ax = np.arctan2(np.abs(np.einsum("anj,nj->an", q, r)), z) + pad
-    ay = np.arctan2(np.abs(np.einsum("anj,nj->an", q, u)), z) + pad
-    with np.errstate(invalid="ignore"):
-        tx = np.where(ax < np.pi / 2, np.tan(np.minimum(ax, np.pi / 2 - 1e-9)), np.inf) / aspect
-        ty = np.where(ay < np.pi / 2, np.tan(np.minimum(ay, np.pi / 2 - 1e-9)), np.inf)
-    need = np.maximum(tx, ty) / (1 - margin)
-    return np.nanmax(need, axis=0)
+    (N, 3) with the world's up at the top of the picture (the picture's
+    basis as ``View.basis``, so also straight up). Infinite when one is
+    behind the camera; aircraft without a position are left out (NaN when
+    none has one)."""
+    f, r, u = _basis_many(aims - eye, UP)
+    need = _tans(eye, f, r, u, points, radius, aspect) / (1 - margin)
+    out = np.full(need.shape[1], np.nan)
+    some = np.isfinite(points).all(axis=-1).any(axis=0)
+    out[some] = np.nanmax(need[:, some], axis=0)
+    return out
 
 
 # --- shots and blends --------------------------------------------------------
@@ -822,7 +947,14 @@ def _turned_up(forward: np.ndarray, a: View, b: View, s: float) -> np.ndarray:
     return _unit(up - (up @ forward) * forward)
 
 
-def blend_views(a: View, b: View, s: float) -> View:
+def _turn(ba: float | None, bb: float | None) -> float:
+    """Bearing change from ``ba`` to ``bb``, degrees, the short way (-180 to 180)."""
+    if ba is None or bb is None:
+        return 0.0
+    return (bb - ba + 180.0) % 360.0 - 180.0
+
+
+def blend_views(a: View, b: View, s: float, near: float | None = None) -> View:
     """The view a share ``s`` (0 to 1) of the way from ``a`` to ``b``.
 
     - The target moves on the straight line between the two targets.
@@ -831,7 +963,11 @@ def blend_views(a: View, b: View, s: float) -> View:
       geometrically. So it never passes through the target, stays at least
       as high above the target as the lower of the two height angles, and
       is kept above the ground in any case. A camera looking straight down
-      has no bearing; it takes the other view's.
+      has no bearing; it takes the other view's. With ``near`` (degrees),
+      the bearing turns by whichever of the two ways round is nearest it
+      instead: a blend passes the turn it took at the previous moment, so
+      the eye does not swap sides when the two shots come to stand
+      opposite each other (``Director.blend_view``).
     - When both views keep the world's up at the top of the picture, so
       does the blend: the horizon stays level. Otherwise (a view looking
       straight down has north or a heading as its up) the picture turns by
@@ -848,7 +984,9 @@ def blend_views(a: View, b: View, s: float) -> View:
     rb, bb, eb = _spherical(b.eye - b.target)
     ba = bb if ba is None else ba
     bb = ba if bb is None else bb
-    turn = 0.0 if ba is None else (bb - ba + 180.0) % 360.0 - 180.0
+    turn = _turn(ba, bb)
+    if near is not None:
+        turn = near + _turn(near, turn)
     bearing = 0.0 if ba is None else ba + s * turn
     eye = target + ra ** (1 - s) * rb**s * direction(bearing, ea + s * (eb - ea))
     eye = above_ground(eye)
@@ -864,6 +1002,7 @@ def blend_views(a: View, b: View, s: float) -> View:
 KEEP_MARGIN = 0.25  # share of the frame kept free while keeping (fit's default margin)
 KEEP_RAMP = 0.5  # share of a blend (eased) over which an aircraft of one shot joins or leaves
 KEEP_FOV_LIMIT = 120.0  # never wider than this, degrees
+BLEND_TURN_STEP_S = 0.05  # flight time between the samples of a blend's turn
 
 
 def tan_needed(
@@ -877,19 +1016,10 @@ def tan_needed(
     ok = np.isfinite(points).all(axis=-1)
     if not ok.any():
         return 0.0
-    f, r, u = view.basis()
-    q = points[ok] - view.eye
-    z, x, y = q @ f, np.abs(q @ r), np.abs(q @ u)
+    f, r, u = (b[None] for b in view.basis())
     rad = np.asarray(radius, dtype=np.float64)[ok]
-    # In the plane of the line of sight and one picture axis, a sphere is
-    # inside the edge plane at angle a when a >= its centre's angle plus
-    # asin(radius / its distance within that plane).
-    ax = np.arctan2(x, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(x, z), 1e-9), 0, 1))
-    ay = np.arctan2(y, z) + np.arcsin(np.clip(rad / np.maximum(np.hypot(y, z), 1e-9), 0, 1))
-    with np.errstate(invalid="ignore"):
-        tx = np.where(ax < np.pi / 2, np.tan(np.minimum(ax, np.pi / 2 - 1e-9)), np.inf) / aspect
-        ty = np.where(ay < np.pi / 2, np.tan(np.minimum(ay, np.pi / 2 - 1e-9)), np.inf)
-    return float(np.max(np.maximum(tx, ty)) / (1 - margin))
+    need = _tans(view.eye, f, r, u, points[ok][:, None], rad, aspect)
+    return float(np.max(need) / (1 - margin))
 
 
 def keep_weights(e: float, in_a: Sequence[bool], in_b: Sequence[bool]) -> np.ndarray:
@@ -907,7 +1037,13 @@ def keep_weights(e: float, in_a: Sequence[bool], in_b: Sequence[bool]) -> np.nda
 
 
 def keep_in_view(
-    view: View, points: np.ndarray, radius: np.ndarray, weight: np.ndarray, aspect: float
+    view: View,
+    points: np.ndarray,
+    radius: np.ndarray,
+    weight: np.ndarray,
+    aspect: float,
+    margin: float = KEEP_MARGIN,
+    slack: float = 1.0,
 ) -> View:
     """``view`` (a blend between two shots) changed just enough to show the
     spheres ``points`` with ``radius``, each kept by its ``weight``.
@@ -922,13 +1058,18 @@ def keep_in_view(
     distance changes anyway), where a quick zoom would draw attention.
     Target, up and field of view are kept. Every step is continuous in the
     positions and weights, and nothing changes where the view already shows
-    them, so a blend that needs no help is the plain blend."""
+    them, so a blend that needs no help is the plain blend.
+
+    ``margin`` is the share of the frame kept free; ``slack`` (1 or more)
+    lets the frame be that much fuller than ``margin`` asks, so a blend
+    asks no more of the picture at its ends than the shots themselves do
+    (``Director.blend_view``)."""
     w = np.asarray(weight, dtype=np.float64)
     points = view.target + w[:, None] * (np.atleast_2d(points) - view.target)
     radius = np.asarray(radius, dtype=np.float64) * w
     cap_deg = view.fov
-    cap = math.tan(math.radians(cap_deg) / 2)
-    if not tan_needed(view, points, radius, aspect) > cap:
+    cap = math.tan(math.radians(cap_deg) / 2) * slack
+    if not tan_needed(view, points, radius, aspect, margin) > cap:
         return view
     f = view.basis()[0]
 
@@ -936,7 +1077,7 @@ def keep_in_view(
         return View(above_ground(view.eye - f * d), view.target, view.up, cap_deg)
 
     def fits(d: float) -> bool:
-        return tan_needed(pulled(d), points, radius, aspect) <= cap
+        return tan_needed(pulled(d), points, radius, aspect, margin) <= cap
 
     reach = float(np.nanmax(np.linalg.norm(points - view.eye, axis=-1)))
     hi = max(reach, 1.0)
@@ -947,10 +1088,11 @@ def keep_in_view(
         mid = (lo + hi) / 2
         lo, hi = (lo, mid) if fits(mid) else (mid, hi)
     v = pulled(hi)
-    need = tan_needed(v, points, radius, aspect)
+    need = tan_needed(v, points, radius, aspect, margin)
     if need > cap:  # the ground stopped the eye
         limit = math.tan(math.radians(KEEP_FOV_LIMIT) / 2)
-        v = View(v.eye, v.target, v.up, math.degrees(2 * math.atan(min(need, limit))))
+        widest = math.degrees(2 * math.atan(min(need / slack, limit)))
+        v = View(v.eye, v.target, v.up, max(widest, cap_deg))
     return v
 
 
@@ -975,6 +1117,7 @@ class Director:
         self.shots = tuple(shots)
         self._starts = starts
         self.tempo = tempo if tempo is not None else TimeMap()
+        self._turns: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     @classmethod
     def single(cls, camera: CameraMode) -> Director:
@@ -1019,19 +1162,63 @@ class Director:
         idx = list(dict.fromkeys(fa + fb))
         return idx, keep_weights(ease(s), [k in fa for k in idx], [k in fb for k in idx])
 
+    def turns(self, i: int, tracks: Tracks) -> tuple[np.ndarray, np.ndarray]:
+        """Shares (K,) through the blend into shot ``i`` and the bearing
+        change (K,) from the one shot's eye to the other's there, degrees,
+        unwrapped from the short way at the blend's start: which way round
+        the blend turns at each moment. Worked out once per blend, from
+        ``BLEND_TURN_STEP_S`` apart, so it is a function of time alone."""
+        hit = self._turns.get(i)
+        if hit is not None:
+            return hit
+        shot = self.shots[i]
+        k = max(2, math.ceil(shot.blend / BLEND_TURN_STEP_S)) + 1
+        shares = np.linspace(0.0, 1.0, k)
+        turns = np.zeros(k)
+        prev = None
+        for j, s in enumerate(shares):
+            t = shot.start + s * shot.blend
+            a = self.shots[i - 1].camera.view(t, tracks)
+            b = self.shots[i].camera.view(t, tracks)
+            raw = _turn(_spherical(a.eye - a.target)[1], _spherical(b.eye - b.target)[1])
+            prev = raw if prev is None else prev + _turn(prev, raw)
+            turns[j] = prev
+        self._turns[i] = (shares, turns)
+        return shares, turns
+
     def blend_view(
         self, i: int, t: float, s: float, tracks: Tracks, pace: float | None = None
     ) -> View:
         """The view of the blend into shot ``i`` at flight time ``t``, a
-        share ``s`` (0 to 1, before easing) of the way through it."""
+        share ``s`` (0 to 1, before easing) of the way through it, at pace
+        ``pace`` (``scene/tempo.py``; ``t`` without tempo).
+
+        The eye turns the way the blend has turned so far (``turns``). When
+        keeping the aircraft in view, the margin goes from the one shot's to
+        the other's, and the frame may be as full as each shot itself has
+        it at that moment, eased between them: so keeping changes nothing
+        at either end, and nothing where both shots already show them."""
         pace = t if pace is None else pace
-        a = self.shots[i - 1].camera.view_at(t, pace, tracks)
-        b = self.shots[i].camera.view_at(t, pace, tracks)
-        v = blend_views(a, b, ease(s))
+        cam_a, cam_b = self.shots[i - 1].camera, self.shots[i].camera
+        a, b = cam_a.view_at(t, pace, tracks), cam_b.view_at(t, pace, tracks)
+        e = ease(s)
+        near = float(np.interp(s, *self.turns(i, tracks)))
+        v = blend_views(a, b, e, near)
         if self.shots[i].keep and 0 < s < 1:
             idx, w = self.kept(i, s, tracks)
             points = tracks.positions(idx, np.array([t]))[:, 0]
-            v = keep_in_view(v, points, tracks.radius[idx], w, tracks.aspect)
+            ma = getattr(cam_a, "margin", KEEP_MARGIN)
+            mb = getattr(cam_b, "margin", KEEP_MARGIN)
+            margin = ma + e * (mb - ma)
+
+            def fullness(end: View, cam: CameraMode) -> float:
+                own = [k for k, j in enumerate(idx) if j in cam.framed(tracks)]
+                need = tan_needed(end, points[own], tracks.radius[idx][own], tracks.aspect, margin)
+                return max(1.0, need / math.tan(math.radians(end.fov) / 2))
+
+            ka, kb = fullness(a, cam_a), fullness(b, cam_b)
+            slack = max(ka, kb) if math.isinf(ka) or math.isinf(kb) else ka + e * (kb - ka)
+            v = keep_in_view(v, points, tracks.radius[idx], w, tracks.aspect, margin, slack)
         return v
 
     def view(self, t: float, tracks: Tracks) -> View:

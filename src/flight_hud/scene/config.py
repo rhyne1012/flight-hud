@@ -91,7 +91,7 @@ def _id_text(v):
 
 
 class _Table(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
 
 class OutputConfig(_Table):
@@ -296,7 +296,7 @@ class ShotConfig(BaseModel):
     """[[shot]]: a camera from ``from`` until the next shot's ``from``; the
     camera mode's own options go in the same table."""
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="allow", populate_by_name=True, allow_inf_nan=False)
 
     start: float = Field(0.0, ge=0, alias="from")  # shot start, s of flight from the file start
     camera: str = "orbit"  # camera mode: `flight-hud scene cameras` lists them with their options
@@ -846,7 +846,10 @@ class Scene:
         if ov is None:
             return None
         projector = self.projector() if renderer is None else renderer.projector
-        members = [Member(a.key, a.name, a.role, a.color, a.trail) for a in self.aircraft]
+        members = [
+            Member(a.key, a.name, a.role, a.color, a.trail, a.object.name or "")
+            for a in self.aircraft
+        ]
         flights = [a.object.flight for a in self.aircraft]
         cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
         try:

@@ -35,7 +35,9 @@ One file, or a folder of files:
 | `flight` (optional) | (N,) | flight ids (default: `0`, `1`, ..., or `FILE/0`, ... in a folder) |
 
 A file whose position arrays are one-dimensional (T,) is one flight; its
-0-d arrays are its metadata. Arrays of any other shape are left out.
+0-d arrays are its metadata. Other arrays of any other shape are left out;
+a time, position or attitude array whose shape does not fit the positions
+is an error, and so is a file with no flights.
 
 ### CSV ("long")
 
@@ -45,7 +47,9 @@ A header row, then one row per sample. Columns:
   in time order. Without it the file is one flight (id: the file name in a
   folder).
 - `time` (or `t`), the position and the attitude (2. and 3.).
-- Any other numeric column is a channel.
+- Any other numeric column is a channel. Time, position and attitude
+  columns must be numbers (empty or `nan` for unknown); any other text in
+  them is an error that names the row and the column, not metadata.
 - Text columns are per-flight metadata (the first value of each flight).
   Numeric columns named in `[tracks] meta = [...]` are metadata too.
 
@@ -106,11 +110,18 @@ order of preference:
 
 ## 4. Time
 
-Seconds. Flights may start and end at different times and use different
-steps: all are put on one grid, from the earliest sample to the latest,
-with the finest median step among them; a flight is NaN outside its own
-data. Between samples, positions are linear and attitudes are normalised
-linear blends of quaternions. Scene time 0 is the file's first sample;
+Seconds, finite and increasing within each flight (a time that appears
+twice in one flight is an error: it has no single position). Flights may
+start and end at different times and use different steps: all are put on
+one grid, from the earliest sample to the latest, with the finest median
+step among them plus every flight's own first and last time (so none loses
+its ends, nor a one-sample flight its only sample); a flight is NaN outside
+its own data. Each flight's attitude is made a sign-continuous unit
+quaternion on its own clock before it is resampled, so a heading from 359°
+to 1° passes through 0°; a zero quaternion is an error. Between samples,
+positions are linear and attitudes are normalised linear blends of
+quaternions; a time on a sample gives that sample, also at the last sample
+of a flight. Scene time 0 is the file's first sample;
 `[annotations.clock] time = "file"` shows the file's own times (negative
 ones too).
 
@@ -124,7 +135,9 @@ ones too).
   from then on; `after_lost` keeps, fades or hides it) and `visible =
   CHANNEL` (drawn only where above 0.5).
 - Counters: `[[annotations.counter]]` counts flights whose channel is at or
-  below / above a value, in all or per value of a metadata field.
+  below / above a value, in all or per value of a metadata field, out of
+  every flight of the groups drawn (`among = "selected"`) or only those on
+  screen at that moment (`among = "shown"`).
 - Layout: `[tracks.layout]` places flights side by side by metadata
   (`order`, `lane_by`) and moves each in a frame at its own speed (a
   metadata field, `frame_speed`).

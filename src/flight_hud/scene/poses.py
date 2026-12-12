@@ -31,7 +31,9 @@ data turns (rises on one side of a sample and falls on the other), and at
 the samples on either side of such a turn, the bound is the larger secant
 (three times it beside the turn): the real path rounds the turn between
 samples, beyond the highest sample, and the curve is let do the same; it
-cannot go further than the slopes of the data allow. Smooth motion, where
+cannot go further than the slopes of the data allow. Beside a flat step (a
+hold, which ACMI writes as a repeated value) the slope is zero even next to
+a turn, so a held position or attitude stays still. Smooth motion, where
 the limit does not bind, keeps the full accuracy of the cubic.
 
 A centripetal Catmull-Rom spline was compared: it is a curve in space, not
@@ -57,8 +59,10 @@ one before (q and -q are one attitude), and every logarithm takes the
 shorter way, so no step turns the long way round.
 
 Ends and gaps behave as with ``linear`` (``series.interpolate``):
-nothing before the first or after the last sample, nothing across a gap the
-channel does not bridge (``Series.max_gap``), and the same treatment of
+nothing before the first or after the last sample (also for a channel with
+a single sample, which is placed at that time only), nothing across a gap
+the channel does not bridge (``Series.max_gap``) though the samples at its
+two ends are data, and the same treatment of
 held values (``source/acmi.py``). A step longer than ``GAP_FACTOR`` times
 the usual step (a bridged gap or a hold) is drawn linearly, and the samples
 at its ends take their slope from the other side alone.
@@ -192,6 +196,7 @@ def _limit(m: np.ndarray, d0: np.ndarray, d1: np.ndarray) -> np.ndarray:
     near[1:] |= turning[:-1]
     near[:-1] |= turning[1:]
     bound = np.where(turning, large, np.where(near, 3.0 * large, 3.0 * small))
+    bound = np.where((a0 == 0) | (a1 == 0), 0.0, bound)  # beside a flat step (a hold): flat
     rising = (a0 > 0) & (a1 > 0)
     falling = (a0 < 0) & (a1 < 0)
     lo = np.where(rising, 0.0, -bound)
@@ -215,9 +220,10 @@ class _Knots:
         within the step, and whether the step is regular. Data as in
         ``series.interpolate``: within the samples, steps up to ``max_gap``."""
         t = self.t
-        j = np.clip(np.searchsorted(t, times, side="left"), 1, len(t) - 1) - 1
+        j = np.clip(np.searchsorted(t, times, side="right") - 1, 0, len(t) - 2)
         h = t[j + 1] - t[j]
-        ok = (times >= t[0]) & (times <= t[-1]) & (h <= self.max_gap)
+        knot = (times == t[j]) | (times == t[j + 1])  # a sample: data even beside a gap
+        ok = (times >= t[0]) & (times <= t[-1]) & ((h <= self.max_gap) | knot)
         idx = np.nonzero(ok)[0]
         j, h = j[idx], h[idx]
         x = (times[idx] - t[j]) / h
@@ -368,11 +374,28 @@ def sample_pose(flight, times: np.ndarray, names, method: str = DEFAULT_METHOD):
     ``FlightData.sample_many``."""
     times = np.asarray(times, dtype=np.float64)
     if method == "linear":
-        return flight.sample_many(times, names)
+        return _within_samples(flight, times, flight.sample_many(times, names))
     if method != "smooth":
         raise ValueError(f"interpolation {method!r}: use one of {', '.join(METHODS)}")
     got = _track(flight).sample(times, names)
     missing = [n for n, v in got.items() if v is None]
     if missing:
         got.update(flight.sample_many(times, missing))
+    return _within_samples(flight, times, got)
+
+
+def _within_samples(flight, times: np.ndarray, got: dict) -> dict:
+    """NaN outside each channel's first and last sample: an aircraft is not
+    placed before it appears or after it is gone, also when a channel has a
+    single sample (which the general sampling holds for half a gap either
+    way, as telemetry may)."""
+    for name, v in got.items():
+        if v is None or not flight.has(name):
+            continue
+        t = flight[name].t
+        out = (times < t[0]) | (times > t[-1])
+        if out.any():
+            v = np.array(v, dtype=np.float64)
+            v[out] = np.nan
+            got[name] = v
     return got
