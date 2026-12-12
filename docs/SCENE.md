@@ -238,7 +238,8 @@ view, padded by each aircraft's drawn size), `chase` (behind and above one
 aircraft, turning with its heading or track), `fixed` (stands at a ground
 point given in metres north and east of the origin, looks at one aircraft or
 the centre of several, optional zoom to keep them in frame, also straight
-overhead) and `top` (straight down, north or heading up, framed like `fit`).
+overhead) and `top` (straight down, framed like `fit`; `up` puts north, an aircraft's
+heading or track, or a fixed bearing in degrees at the top of the picture).
 Where the ground stops a `fit` camera (a low or negative height angle), the
 eye moves out along the ground until the aircraft are in frame less the
 margin again. When none of the aircraft a shot frames has a position (a
@@ -285,7 +286,12 @@ gradual: such an aircraft is replaced by a stand-in that moves from the
 point looked at out to it as the blend goes on, so the correction grows at
 the blend's own pace. Where the plain blend does not show them, the eye
 moves back along its line of sight just as far as needed (the field of
-view widens only where the ground stops the eye). The blend still starts
+view widens only where the ground stops the eye). Moving back just as far
+as needed would start and stop at full speed, a jolt as an aircraft reaches
+the frame's edge, so the move back is worked out through the whole blend
+first, smoothed over a tenth of it each side and eased to nothing at its
+ends: it begins a little before it is needed and lets go a little after,
+and its speed never steps. The blend still starts
 and ends exactly on the two shots' views, without a pop. Keeping can make a
 blend move faster; `scene check` reports it.
 

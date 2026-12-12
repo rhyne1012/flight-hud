@@ -265,6 +265,10 @@ def test_top_is_north_up_or_heading_up():
     v = Top(up="heading", target="a").view(2.0, tracks)
     assert v.basis()[2] == pytest.approx([0, 1, 0])  # flying east: east is up
     assert v.up == pytest.approx([0, 1, 0])
+    v = Top(up=135.0).view(2.0, tracks)  # a fixed bearing: south-east is up
+    assert v.basis()[2] == pytest.approx([-math.sqrt(0.5), math.sqrt(0.5), 0])
+    assert Top.model_validate({"up": 270}).up == 270.0
+    assert Top.model_validate({"up": "track"}).up == "track"
 
 
 def test_fixed_camera_aims_and_zooms():
@@ -435,6 +439,28 @@ def test_keeping_blend_starts_and_ends_on_the_shots_without_a_pop():
 
     # Continuous where it moves fastest: steps shrink with the time step.
     assert largest_step(1e-3) / largest_step(2.5e-4) == pytest.approx(4.0, rel=0.25)
+
+
+def _largest_acceleration(d: Director, tracks: Tracks, dt: float) -> float:
+    """Largest change of the eye's velocity between steps ``dt`` apart over
+    the blend of ``_chase_to_top``, per second (m/s²)."""
+    eyes = np.array([d.view(t, tracks).eye for t in np.arange(2.0, 3.0, dt)])
+    velocity = np.diff(eyes, axis=0) / dt
+    return float(np.linalg.norm(np.diff(velocity, axis=0), axis=1).max() / dt)
+
+
+def test_keeping_moves_the_eye_back_without_a_jolt(monkeypatch):
+    """Keeping moves the eye back as an aircraft comes to the frame's edge:
+    smoothly, its speed changing without a step (``Director.pulls``). A
+    step in speed shows as an acceleration that grows as the time step
+    shrinks; without the smoothing it does."""
+    tracks = _apart()
+    smooth = [_largest_acceleration(_chase_to_top(1.0), tracks, dt) for dt in (4e-3, 2e-3)]
+    assert smooth[1] < 1.25 * smooth[0]
+    monkeypatch.setattr(Director, "pulls", lambda self, i, tracks: (np.array([0.0, 1.0]),
+                                                                    np.zeros(2)))  # fmt: skip
+    hard = [_largest_acceleration(_chase_to_top(1.0), tracks, dt) for dt in (4e-3, 2e-3)]
+    assert hard[1] > 1.7 * hard[0]
 
 
 def test_keeping_changes_nothing_when_both_shots_frame_everything():

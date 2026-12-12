@@ -625,24 +625,31 @@ class Fit(_Framing):
         return at(hi)
 
 
+TopUp = Literal["north", "heading", "track"] | float
+
+
 @register
 class Top(_Framing):
     """Looks straight down on the chosen aircraft, framing them as fit does.
 
-    North is at the top of the picture, or the heading of one aircraft
-    (``up = "heading"``, smoothed like the framing). Replaces a 2D map view.
+    North is at the top of the picture, a fixed compass bearing (``up``
+    a number of degrees: chosen to match the way a shot blending in or
+    out of it looks, so the picture does not turn on arrival), or the
+    heading of one aircraft (``up = "heading"``, smoothed like the
+    framing). Replaces a 2D map view.
     """
 
     name: ClassVar[str] = "top"
 
-    up: Literal["north", "heading", "track"] = "north"  # picture top: north, heading or track
+    up: TopUp = "north"  # picture top: north, heading, track, or a bearing (deg from north)
     target: str | None = None  # whose heading or track is up (default: the first framed aircraft)
 
     def view(self, t: float, tracks: Tracks) -> View:
-        if self.up == "north":
+        if not isinstance(self.up, str) or self.up == "north":
+            fixed = NORTH if isinstance(self.up, str) else direction(float(self.up), 0.0)
 
             def up_of(times: np.ndarray) -> np.ndarray:
-                return NORTH
+                return fixed
 
         else:
             who = tracks.select([self.target] if self.target else self.aircraft)[0]
@@ -1002,6 +1009,8 @@ def blend_views(a: View, b: View, s: float, near: float | None = None) -> View:
 KEEP_MARGIN = 0.25  # share of the frame kept free while keeping (fit's default margin)
 KEEP_RAMP = 0.5  # share of a blend (eased) over which an aircraft of one shot joins or leaves
 KEEP_FOV_LIMIT = 120.0  # never wider than this, degrees
+KEEP_EASE = 0.2  # share of a blend over which keeping's move back eases in and out
+KEEP_STEP = 0.01  # share of a blend between the samples of that move
 BLEND_TURN_STEP_S = 0.05  # flight time between the samples of a blend's turn
 
 
@@ -1044,9 +1053,11 @@ def keep_in_view(
     aspect: float,
     margin: float = KEEP_MARGIN,
     slack: float = 1.0,
+    at_least: float = 0.0,
 ) -> View:
     """``view`` (a blend between two shots) changed just enough to show the
-    spheres ``points`` with ``radius``, each kept by its ``weight``.
+    spheres ``points`` with ``radius``, each kept by its ``weight``, and
+    moved back at least ``at_least`` (``Director.pulls``).
 
     A sphere kept partly (weight w below 1) stands in for one a share w of
     the way from the point looked at to the aircraft, w times its size: as
@@ -1069,12 +1080,13 @@ def keep_in_view(
     radius = np.asarray(radius, dtype=np.float64) * w
     cap_deg = view.fov
     cap = math.tan(math.radians(cap_deg) / 2) * slack
-    if not tan_needed(view, points, radius, aspect, margin) > cap:
-        return view
     f = view.basis()[0]
 
     def pulled(d: float) -> View:
         return View(above_ground(view.eye - f * d), view.target, view.up, cap_deg)
+
+    if not tan_needed(view, points, radius, aspect, margin) > cap:
+        return view if at_least <= 0 else pulled(at_least)
 
     def fits(d: float) -> bool:
         return tan_needed(pulled(d), points, radius, aspect, margin) <= cap
@@ -1087,13 +1099,29 @@ def keep_in_view(
     for _ in range(32):
         mid = (lo + hi) / 2
         lo, hi = (lo, mid) if fits(mid) else (mid, hi)
-    v = pulled(hi)
+    v = pulled(max(hi, at_least))
     need = tan_needed(v, points, radius, aspect, margin)
     if need > cap:  # the ground stopped the eye
         limit = math.tan(math.radians(KEEP_FOV_LIMIT) / 2)
         widest = math.degrees(2 * math.atan(min(need / slack, limit)))
         v = View(v.eye, v.target, v.up, max(widest, cap_deg))
     return v
+
+
+def _hermite(x: float, xs: np.ndarray, ys: np.ndarray) -> float:
+    """``ys`` over the evenly spaced ``xs`` at ``x``, by cubic Hermite
+    interpolation with Catmull-Rom slopes: unlike straight lines between the
+    samples its slope has no steps, so a move read from it has no jolts."""
+    n = len(xs) - 1
+    h = (xs[-1] - xs[0]) / n
+    u = min(max((x - xs[0]) / h, 0.0), float(n))
+    k = min(int(u), n - 1)
+    f = u - k
+    slope = np.gradient(ys) if len(ys) > 2 else np.diff(ys).repeat(2)
+    p0, p1, m0, m1 = ys[k], ys[k + 1], slope[k], slope[k + 1]
+    f2, f3 = f * f, f * f * f
+    return float((2 * f3 - 3 * f2 + 1) * p0 + (f3 - 2 * f2 + f) * m0 + (-2 * f3 + 3 * f2) * p1
+                 + (f3 - f2) * m1)  # fmt: skip
 
 
 class Director:
@@ -1118,6 +1146,7 @@ class Director:
         self._starts = starts
         self.tempo = tempo if tempo is not None else TimeMap()
         self._turns: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        self._pulls: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     @classmethod
     def single(cls, camera: CameraMode) -> Director:
@@ -1197,7 +1226,19 @@ class Director:
         keeping the aircraft in view, the margin goes from the one shot's to
         the other's, and the frame may be as full as each shot itself has
         it at that moment, eased between them: so keeping changes nothing
-        at either end, and nothing where both shots already show them."""
+        at either end, and nothing where both shots already show them. The
+        eye moves back at least as far as ``pulls`` says, so it starts and
+        stops moving back smoothly."""
+        at_least = 0.0
+        if self.shots[i].keep and 0 < s < 1:
+            shares, pulls = self.pulls(i, tracks)
+            at_least = max(0.0, _hermite(s, shares, pulls))
+        return self._blend_view(i, t, s, tracks, pace, at_least)
+
+    def _blend_view(
+        self, i: int, t: float, s: float, tracks: Tracks, pace: float | None = None,
+        at_least: float = 0.0,
+    ) -> View:  # fmt: skip
         pace = t if pace is None else pace
         cam_a, cam_b = self.shots[i - 1].camera, self.shots[i].camera
         a, b = cam_a.view_at(t, pace, tracks), cam_b.view_at(t, pace, tracks)
@@ -1218,8 +1259,48 @@ class Director:
 
             ka, kb = fullness(a, cam_a), fullness(b, cam_b)
             slack = max(ka, kb) if math.isinf(ka) or math.isinf(kb) else ka + e * (kb - ka)
-            v = keep_in_view(v, points, tracks.radius[idx], w, tracks.aspect, margin, slack)
+            v = keep_in_view(v, points, tracks.radius[idx], w, tracks.aspect, margin, slack,
+                             at_least)  # fmt: skip
         return v
+
+    def pulls(self, i: int, tracks: Tracks) -> tuple[np.ndarray, np.ndarray]:
+        """Shares (K,) through the blend into shot ``i`` and how far (m) the
+        eye moves back there at least to keep the aircraft in view.
+
+        Keeping moves the eye back only as far as needed, so on its own it
+        starts and stops moving back abruptly, at full speed, where an
+        aircraft comes to the frame's edge. This is that move worked out
+        through the whole blend, raised to its running maximum and smoothed
+        (``smooth_upper``) over ``KEEP_EASE`` of the blend and eased to 0 at
+        the blend's ends, so it eases in before it is needed and out after.
+        A function of time alone, worked out once per blend."""
+        hit = self._pulls.get(i)
+        if hit is not None:
+            return hit
+        shot = self.shots[i]
+        tm = self.tempo
+        shares = np.linspace(0.0, 1.0, max(2, round(1.0 / KEEP_STEP)) + 1)
+        need = np.zeros(len(shares))
+        for j, s in enumerate(shares[1:-1], start=1):
+            if shot.clock == "video":
+                pace = tm.pace(shot.start, "left") + s * shot.blend * tm.speed
+                t = float(tm.flight(pace))
+            else:
+                t = shot.start + s * shot.blend
+                pace = t if tm.identity else float(tm.pace(t))
+            a = self.shots[i - 1].camera.view_at(t, pace, tracks)
+            b = self.shots[i].camera.view_at(t, pace, tracks)
+            near = float(np.interp(s, *self.turns(i, tracks)))
+            plain = blend_views(a, b, ease(float(s)), near)
+            kept = self._blend_view(i, t, float(s), tracks, pace)
+            need[j] = float(np.linalg.norm(kept.eye - plain.eye))
+        n = max(1, round(KEEP_EASE / KEEP_STEP / 2))
+        padded = np.concatenate([np.zeros(2 * n), need, np.zeros(2 * n)])
+        upper = smooth_upper(padded, n)
+        ends = np.minimum(shares, 1.0 - shares) / KEEP_EASE
+        taper = np.array([ease(min(1.0, float(x))) for x in ends])
+        self._pulls[i] = (shares, upper * taper)
+        return self._pulls[i]
 
     def view(self, t: float, tracks: Tracks) -> View:
         """The view at flight time ``t``."""
