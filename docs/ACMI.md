@@ -234,7 +234,7 @@ checked against a log.
 | `AileronLeft`, `AileronRight`, `Elevator`, `Rudder` | `aileron.left`, `aileron.right`, `elevator`, `rudder` | not mapped by the repository | which output drives which surface, with sign and travel, depends on the airframe: a user profile must say it. Candidates: `actuator_servos`, `actuator_outputs`, `actuator_servos_trim`, `control_allocator_status`, to be verified |
 | `Flaps` | `flaps` | not mapped by the repository | candidate: `flaps_setpoint`, to be verified |
 | `AOA`, `AOS` | `aoa`, `aos` | not mapped by the repository | reserved channels "filled only by a user profile". Candidate for sideslip only: `estimator_aid_src_sideslip`, to be verified; PX4 logs no angle-of-attack estimate the repository knows of |
-| `Scoring`, `ScoreTime` | `user.Scoring`, `user.ScoreTime` | none: no PX4 source | computed by the referee (the simulator's, or this tool's rule in `[overlay.scoring]` from positions and attitudes), not logged by the autopilot |
+| `Scoring`, `ScoreTime` | `user.Scoring`, `user.ScoreTime` | none: no PX4 source | computed by the referee (the simulator's, or this tool's rule in `[scoring]` from positions and attitudes), not logged by the autopilot |
 
 All topics are read from instance 0 unless a user profile says otherwise.
 A log of a real flight therefore gives position, attitude, airspeeds,
