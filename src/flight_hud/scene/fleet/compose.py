@@ -18,31 +18,22 @@ from flight_hud.scene.fleet.annotate import Annotator, PanelState
 from flight_hud.scene.fleet.renderer import FleetRenderer
 from flight_hud.scene.fleet.style import hex_rgb
 
-REFERENCE_HEIGHT = 1080.0
-
-
-def panel_rects(width: int, height: int, count: int, gap: float) -> list[tuple[int, int, int, int]]:
-    """Pixel rectangles (x0, y0, x1, y1) of ``count`` panels in a row."""
-    g = round(gap)
-    inner = width - g * (count - 1)
-    edges = [round(inner * k / count) for k in range(count + 1)]
-    return [(edges[k] + g * k, 0, edges[k + 1] + g * k, height) for k in range(count)]
-
 
 class FleetComposer:
-    def __init__(self, scene, model, supersample: float = 2.0) -> None:
+    """``models`` holds each panel's model (a panel may set its own
+    ``[fleet] model`` and ``triangles``)."""
+
+    def __init__(self, scene, models: list, supersample: float = 2.0) -> None:
         self.scene = scene
         cfg = scene.config
         self.size = scene.size
-        w, h = self.size
-        u = h / REFERENCE_HEIGHT
         comp = cfg.comparison
-        self.rects = panel_rects(w, h, len(scene.panels), comp.gap * u)
-        scale = cfg.model_config_for(cfg.fleet.model).scale
+        self.rects = scene.panel_rects()
         self.renderers = [
-            FleetRenderer(p, model, scale, (r[2] - r[0], r[3] - r[1]), cfg.environment, supersample)
-            for p, r in zip(scene.panels, self.rects, strict=True)
-        ]
+            FleetRenderer(p, m, p.config.model_config_for(p.config.fleet.model).scale,
+                          (r[2] - r[0], r[3] - r[1]), cfg.environment, supersample)
+            for p, m, r in zip(scene.panels, models, self.rects, strict=True)
+        ]  # fmt: skip
         self.director = self.renderers[0].director
         self.gap_rgb = np.array([*(np.round(hex_rgb(comp.gap_color) * 255)), 255], np.uint8)
         ann = cfg.annotations

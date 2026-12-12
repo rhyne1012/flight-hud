@@ -326,3 +326,56 @@ def test_same_explicit_scale_keeps_one_legend(tmp_path):
                     {"channel": "b"}, legend={"title": "score"})  # fmt: skip
     lg = s.legends()
     assert len(lg) == 1 and lg[0].title == "score" and (lg[0].low, lg[0].high) == (0, 1)
+
+
+def test_annotation_dependencies_are_checked_at_load(tmp_path):
+    f = tiny_fleet(tmp_path / "f.npz")
+    counter = {"label": "x", "channel": "nope", "below": 1}
+    with pytest.raises(SceneError, match=r"counter\[0\]\.channel: no channel 'nope'"):
+        load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(f)},
+                                               "annotations": {"counter": [counter]}})  # fmt: skip
+    counter = {"label": "x", "channel": "score", "below": 1, "of": "group", "by": "lane"}
+    with pytest.raises(SceneError, match=r"panel\[1\].*counter\[0\]\.by: no metadata field"):
+        load_fleet_scene(tmp_path / "s.toml", {
+            "tracks": {"file": str(f)},
+            "panel": [{}, {"annotations": {"counter": [counter]}}],
+        })  # fmt: skip
+
+
+def test_panels_keep_their_own_model_and_shape(tmp_path):
+    pytest.importorskip("trimesh")
+    f = tiny_fleet(tmp_path / "f.npz")
+    s = load_fleet_scene(tmp_path / "s.toml", {
+        "tracks": {"file": str(f)}, "output": {"size": "1920x1080"},
+        "models": {"big": {"span": 12.0, "scale": 2.0}},
+        "panel": [{}, {"fleet": {"model": "big", "triangles": 500}}],
+    })  # fmt: skip
+    small, big = s.load_models()
+    assert big.span == pytest.approx(12.0) and small.span != pytest.approx(12.0)
+    assert big.triangles <= 500
+    rects = s.panel_rects()
+    assert len(rects) == 2 and rects[1][2] == 1920
+    for k, (x0, y0, x1, y1) in enumerate(rects):
+        assert s.tracks(panel=k).aspect == pytest.approx((x1 - x0) / (y1 - y0))
+    assert s.tracks(panel=1).radius[0] == pytest.approx(big.radius * 2.0)
+    assert "model     panel 2: big" in s.summary()
+
+
+def test_scene_check_reads_every_panel(tmp_path):
+    from typer.testing import CliRunner
+
+    from flight_hud.cli import app
+
+    pytest.importorskip("trimesh")
+    f = tiny_fleet(tmp_path / "f.npz")
+    (tmp_path / "s.toml").write_text(
+        f'[tracks]\nfile = "{f}"\n[output]\nsize = "1920x1080"\n'
+        '[[panel]]\ncaption = "a"\n'
+        '[[panel]]\ncaption = "b"\n'
+        '[[panel.shot]]\ncamera = "follow"\n[[panel.shot]]\nstart = 1.0\nblend = 0.1\n'
+        'camera = "follow"\nbearing = 90\n'
+    )
+    out = CliRunner().invoke(app, ["scene", "check", str(tmp_path / "s.toml")])
+    assert out.exit_code == 0, out.output
+    assert "panel 2: into shot 2" in out.output
+    assert "warning   panel 2:" in out.output

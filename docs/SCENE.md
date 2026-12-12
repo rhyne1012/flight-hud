@@ -715,7 +715,11 @@ annotations = { counter = [{ label = "near trim", channel = "final_score", below
 gap = 6                        # px at 1080 lines
 ```
 
-One title and clock serve the frame; counters and labels are per panel.
+Every `[fleet]` key works per panel, `model` and `triangles` too (each
+panel draws its own model). `scene check` checks each panel's shots on its
+own flights at the panel's own shape, and finds a counter's channel or
+`by` field missing from the track file when the scene is loaded. One title
+and clock serve the frame; counters and labels are per panel.
 Panels that colour the same channel (or field) the same way through an
 automatic range share one range, taken from all of them, so a colour means
 one value in every panel. One legend serves the frame when the panels'
