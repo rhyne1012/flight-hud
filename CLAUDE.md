@@ -13,6 +13,12 @@
   (`docs/images/real-flight.jpg`) and a GIF of the log over the synthetic
   background (`docs/images/real-flight-data.gif`). No video of the real
   footage anywhere on GitHub, nothing else from it, never the whole flight.
+  A second exception, approved by the user on 2026-12-12: screenshots and
+  short GIF excerpts of the simulated duel and fleet runs may appear in the
+  README (`docs/images/duel*`, `fleet*`, `compare.jpg`), including the
+  aircraft model's appearance and the titles as rendered. The data files
+  and model files themselves never enter the repository, and no picture
+  shows a map, latitude or longitude.
   Anchor logs (`tests/anchors/`, approved by the user on 2026-12-11) are the
   only flight logs in the repository: a few tens of seconds cut with
   `scripts/make_anchor.py`, which keeps no latitude, longitude, GPS or home
