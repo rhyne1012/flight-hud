@@ -3,7 +3,9 @@ name = "flight-replay"
 version = "0.4.0"
 description = "Flight replays: instruments over onboard footage from a PX4 log, a 3D replay of a fight from an ACMI file, many simulated flights from tracks"
 readme = "README.md"
-license = "BSD-3-Clause"
+# The code is BSD-3-Clause; the bundled fonts (src/flight_replay/hud/fonts/)
+# are OFL-1.1, their licence texts beside them (README "Licence").
+license = "BSD-3-Clause AND OFL-1.1"
 license-files = ["LICENSE", "src/flight_replay/hud/fonts/OFL*.txt"]
 requires-python = ">=3.11"
 authors = [{ name = "rhyne1012" }]
