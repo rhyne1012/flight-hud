@@ -16,6 +16,7 @@ same as one made alone: the same function on the same inputs.
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing as mp
 import queue
 import traceback
@@ -94,6 +95,22 @@ def _worker(scene, overlay: bool, supersample: float, slot_names, shape, tasks, 
             s.close()
 
 
+def _stop(p) -> None:
+    """Wait a while for a worker to end, then kill it; an interruption while
+    waiting kills it too before it goes on."""
+    try:
+        p.join(timeout=10)
+    finally:
+        if p.is_alive():
+            p.kill()
+            p.join()
+
+
+def _unlink(s: shared_memory.SharedMemory) -> None:
+    with contextlib.suppress(FileNotFoundError):  # already gone: nothing to give back
+        s.unlink()
+
+
 class FramePool:
     """``jobs`` processes making frames of ``scene`` (a resolved ``Scene``).
     Use as a context manager; ``frames(times)`` yields each frame (H, W, 4)
@@ -117,8 +134,11 @@ class FramePool:
         self.plan_seconds = 0.0
         try:
             self._start(scene, overlay, supersample)
-        except BaseException:
-            self.close()
+        except BaseException as e:  # the error that stopped construction is the one raised
+            try:
+                self.close()
+            except BaseException as also:
+                e.add_note(f"while giving back what the pool took: {also!r}")
             raise
 
     def _start(self, scene, overlay: bool, supersample: float) -> None:
@@ -135,8 +155,8 @@ class FramePool:
                 self._plans)  # fmt: skip
         for _ in range(self.jobs):
             p = ctx.Process(target=_worker, args=args, daemon=True)
-            self._procs.append(p)
             p.start()
+            self._procs.append(p)  # only started ones: close joins each
         if self.overlay is not None:  # planned here while the workers start
             plan = self.overlay.plan()
             self.plan_seconds = self.overlay.plan_seconds
@@ -175,31 +195,38 @@ class FramePool:
             return {i: slot}
 
     def close(self) -> None:
-        """Stop the workers and give back the shared memory and the queues."""
+        """Stop the workers and give back the shared memory and the queues.
+
+        Every step runs even when an earlier one fails or is interrupted
+        (a worker that will not stop is killed); the first such error goes
+        on once all is given back."""
         if self._closed:
             return
         self._closed = True
-        if self._procs:
+        procs, self._procs = self._procs, []
+        steps = []
+        if procs:
             if not self._plans_given:  # workers waiting for a plan: let them go
-                for _ in self._procs:
-                    self._plans.put(None)
-            for _ in self._procs:
-                self._tasks.put(None)
-            for p in self._procs:
-                p.join(timeout=10)
-                if p.is_alive():
-                    p.kill()
-                    p.join()
+                steps += [lambda: self._plans.put(None) for _ in procs]
+            steps += [lambda: self._tasks.put(None) for _ in procs]
+            steps += [lambda p=p: _stop(p) for p in procs]
         for q in self._queues:
             # what no worker read (a plan, a stop) must not keep this process
             # waiting at exit for the queue's pipe to take it
-            q.cancel_join_thread()
-            q.close()
+            steps += [q.cancel_join_thread, q.close]
+        self._queues = []
         self._views = []
         for s in self._shm:
-            s.close()
-            s.unlink()
+            steps += [s.close, lambda s=s: _unlink(s)]
         self._shm = []
+        error: BaseException | None = None
+        for step in steps:
+            try:
+                step()
+            except BaseException as e:  # the rest must still run
+                error = error or e
+        if error is not None:
+            raise error
 
     def __enter__(self) -> FramePool:
         return self

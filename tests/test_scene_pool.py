@@ -241,3 +241,91 @@ def test_plan_cache_key_tells_apart_inputs_that_plan_differently():
     assert any(not np.array_equal(a.labels[i].states, b.labels[i].states) for i in a.labels)
     assert ov.plan_key(still) != ov.plan_key(creeping)
     assert ov.plan_key(g) == ov.plan_key(replace(g))  # the same inputs: the same key
+
+
+class _Lost(Exception):
+    """The error a test injects, to see that it is the one that surfaces."""
+
+
+def _recording_pool(monkeypatch, starts_fail_at: int | None = None):
+    """The pool module with its shared memory and processes recorded (only
+    what this pool makes counts) and, optionally, the n-th ``Process.start``
+    (1-based) failing with ``_Lost``."""
+    import flight_replay.scene.pool as pool_module
+
+    made: list[str] = []
+    procs: list = []
+
+    class Recorded(pool_module.shared_memory.SharedMemory):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            if k.get("create"):
+                made.append(self.name)
+
+    monkeypatch.setattr(pool_module.shared_memory, "SharedMemory", Recorded)
+    real_context = mp.get_context
+
+    class Context:
+        def __init__(self, ctx):
+            self._ctx = ctx
+
+        def __getattr__(self, name):
+            return getattr(self._ctx, name)
+
+        def Process(self, *a, **k):
+            return Started(self._ctx.Process(*a, **k))
+
+    class Started:
+        """A process whose ``start`` is counted (and may fail); the rest is
+        the real process's."""
+
+        def __init__(self, p):
+            self._p = p
+
+        def __getattr__(self, name):
+            return getattr(self._p, name)
+
+        def start(self):
+            procs.append(self._p)
+            if starts_fail_at is not None and len(procs) == starts_fail_at:
+                raise _Lost(f"start {starts_fail_at} failed")
+            self._p.start()
+
+    monkeypatch.setattr(pool_module.mp, "get_context", lambda m: Context(real_context(m)))
+    return pool_module, made, procs
+
+
+def _nothing_left(made, procs):
+    assert made, "the pool made no shared memory: the test checks nothing"
+    assert sorted(set(made) & _shm()) == []
+    assert [p for p in procs if p._popen is not None and p.is_alive()] == []
+
+
+@pytest.mark.parametrize("fails_at", [1, 2])
+def test_pool_whose_worker_fails_to_start_raises_that_error_and_leaves_nothing(
+    tmp_path, monkeypatch, fails_at
+):
+    s = _scene(tmp_path, FRAME_SCENE)
+    pool_module, made, procs = _recording_pool(monkeypatch, fails_at)
+    with pytest.raises(_Lost, match=f"start {fails_at} failed"):
+        pool_module.FramePool(s, 3)
+    _nothing_left(made, procs)
+
+
+def test_pool_interrupted_while_closing_still_gives_everything_back(tmp_path, monkeypatch):
+    """An interruption in the first join: the other workers are still stopped
+    and the shared memory unlinked, and the interruption goes on."""
+    s = _scene(tmp_path, FRAME_SCENE)
+    pool_module, made, procs = _recording_pool(monkeypatch)
+    pool = pool_module.FramePool(s, 2)
+    first = pool._procs[0]
+
+    def join(timeout=None):
+        del first.join  # the next join is the real one
+        raise KeyboardInterrupt
+
+    first.join = join
+    with pytest.raises(KeyboardInterrupt):
+        pool.close()
+    _nothing_left(made, procs)
+    pool.close()  # again: nothing left to do, no error
