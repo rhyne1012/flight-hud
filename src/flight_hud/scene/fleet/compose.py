@@ -3,8 +3,9 @@
 Panels share the scene's time: each is rendered at its own size by its own
 ``FleetRenderer`` (its own flights, colours and camera) and copied into one
 frame with a gap between them; the annotations (one title and clock for
-the frame; a caption, counters and labels per panel; one legend) are drawn
-over the whole frame. ``FleetComposer`` offers what the frame loop needs
+the frame; a caption, counters and labels per panel; one legend, or one
+per panel when the panels' colours mean different things) are drawn over
+the whole frame. ``FleetComposer`` offers what the frame loop needs
 of a renderer (``render``, ``size``, ``director``), so ``scene/clip.py``
 renders fleet clips unchanged.
 """
@@ -45,10 +46,7 @@ class FleetComposer:
         self.director = self.renderers[0].director
         self.gap_rgb = np.array([*(np.round(hex_rgb(comp.gap_color) * 255)), 255], np.uint8)
         ann = cfg.annotations
-        legend = None
-        if ann.show:
-            legend = scene.panels[0].style.legend(ann.legend.title)
-        self.annotator = Annotator(ann, self.size, legend) if ann.show else None
+        self.annotator = Annotator(ann, self.size, scene.legends()) if ann.show else None
 
     def view(self, t: float):
         return self.renderers[0].view(t)

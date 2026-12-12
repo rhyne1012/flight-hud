@@ -151,7 +151,9 @@ class ColorOptions(_Table):
         "trim", description="colour map: " + ", ".join(COLORMAPS) + " or a list of colours"
     )
     range: tuple[float, float] | None = Field(
-        None, description="values at the two ends of the colour map (default: 2nd-98th percentile)"
+        None,
+        description="values at the two ends of the colour map (default: 2nd-98th percentile, "
+        "taken over all panels that colour the same channel the same way)",
     )
     over: Literal["time", "peak", "final", "mean"] = Field(
         "time",
@@ -297,7 +299,8 @@ class ClockOptions(_Table):
 
 
 class LegendOptions(_Table):
-    """[annotations.legend]: what the colours mean, on a dark plate."""
+    """[annotations.legend]: what the colours mean, on a dark plate (one per
+    panel when the panels' colours mean different things)."""
 
     show: bool = True  # draw the legend
     title: str = ""  # its heading (default: the colour's channel or nothing)
@@ -582,6 +585,20 @@ class FleetScene:
         scale = self.config.model_config_for(self.config.fleet.model).scale
         return camera_tracks(p, model.radius * scale, self.size[0] / self.size[1])
 
+    def legends(self) -> list:
+        """What the colours mean: one legend for the frame when every panel's
+        says the same (titles aside: the scene's legend title, else theirs
+        joined), else one per panel, drawn in that panel."""
+        from flight_hud.scene.fleet.style import agree
+
+        title = self.config.annotations.legend.title
+        each = [p.style.legend(title) for p in self.panels]
+        if all(agree(each[0], lg) for lg in each[1:]):
+            one = each[0]
+            one.title = title or " / ".join(dict.fromkeys(lg.title for lg in each if lg.title))
+            return [one]
+        return each
+
     def renderer(self, supersample: float = 2.0):
         from flight_hud.scene.fleet.compose import FleetComposer
 
@@ -740,6 +757,9 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
         ]
     else:
         panels = [_panel(cfg, "", cache)]
+    from flight_hud.scene.fleet.style import share_scales
+
+    share_scales([p.style for p in panels])
     problems = []
     for k, p in enumerate(panels):
         keys = set(p.references)

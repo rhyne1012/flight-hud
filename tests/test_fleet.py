@@ -288,3 +288,41 @@ def test_fleet_camera_sees_what_is_drawn(tmp_path):
     sub, _ = ct.poses(0, times)
     assert list(np.isfinite(sub).all(axis=-1)) == list(drawn)
     assert drawn_positions(p, times)[0, 2] == pytest.approx(cam[2])
+
+
+def _two_panels(tmp_path, base_color, second_color, legend=None):
+    a = np.array([[0.0, 0.5, 1.0], [0.0, 0.2, 0.9]])
+    f = tiny_fleet(tmp_path / "f.npz", a=a, b=a * 100)
+    data = {"tracks": {"file": str(f)}, "fleet": {"color": base_color},
+            "panel": [{}, {"fleet": {"color": second_color}}]}  # fmt: skip
+    if legend:
+        data["annotations"] = {"legend": legend}
+    return load_fleet_scene(tmp_path / "s.toml", data)
+
+
+def test_panels_of_different_scales_get_their_own_legends(tmp_path):
+    s = _two_panels(tmp_path, {"by": "channel", "channel": "a"}, {"channel": "b"})
+    lg = s.legends()
+    assert len(lg) == 2  # one shared legend would label the second panel 0 to 1
+    for p, one in zip(s.panels, lg, strict=True):
+        assert (one.low, one.high) == (p.style.low, p.style.high)
+    assert lg[1].high > 50 > lg[0].high
+
+
+def test_panels_of_one_channel_share_an_automatic_scale(tmp_path):
+    s = _two_panels(tmp_path, {"by": "channel", "channel": "a"},
+                    {"channel": "a"}, legend={"title": "a"})  # fmt: skip
+    s2 = _two_panels(tmp_path, {"by": "channel", "channel": "a", "over": "peak"},
+                     {"channel": "a"})  # fmt: skip
+    for scene in (s, s2):
+        lows = {(p.style.low, p.style.high) for p in scene.panels}
+        assert len(lows) == 1 and len(scene.legends()) == 1
+    p0, p1 = s2.panels
+    assert p0.style.colors(0.0) == pytest.approx(p1.style.colors(0.0))
+
+
+def test_same_explicit_scale_keeps_one_legend(tmp_path):
+    s = _two_panels(tmp_path, {"by": "channel", "channel": "a", "range": [0, 1]},
+                    {"channel": "b"}, legend={"title": "score"})  # fmt: skip
+    lg = s.legends()
+    assert len(lg) == 1 and lg[0].title == "score" and (lg[0].low, lg[0].high) == (0, 1)

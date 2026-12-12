@@ -715,8 +715,13 @@ annotations = { counter = [{ label = "near trim", channel = "final_score", below
 gap = 6                        # px at 1080 lines
 ```
 
-One title, clock and legend serve the frame; counters and labels are per
-panel.
+One title and clock serve the frame; counters and labels are per panel.
+Panels that colour the same channel (or field) the same way through an
+automatic range share one range, taken from all of them, so a colour means
+one value in every panel. One legend serves the frame when the panels'
+legends say the same (scale and ends, or group colours); otherwise each
+panel gets its own legend, in the same corner of that panel. Give the
+panels one `range` to compare different channels on one scale.
 
 **Cameras.** Every duel camera works on a fleet; the flights are its
 subjects by id, and `[[reference]]` entries add paths a shot can name
