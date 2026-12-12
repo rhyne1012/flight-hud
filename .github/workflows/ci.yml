@@ -1,9 +1,26 @@
 name: CI
 
+# A change that touches only the files below runs nothing: no test reads
+# them (tests do read docs/SCENE.md and docs/DIRECTING.md, so those run the
+# tests). A release always runs everything: workflow_call takes no path filter.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "README.zh-TW.md"
+      - "CHANGELOG.md"
+      - "docs/HISTORY.md"
+      - "docs/ROADMAP.md"
+      - "docs/images/**"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "README.zh-TW.md"
+      - "CHANGELOG.md"
+      - "docs/HISTORY.md"
+      - "docs/ROADMAP.md"
+      - "docs/images/**"
   workflow_call: # run by release.yml before it publishes
 
 permissions:
@@ -41,7 +58,8 @@ jobs:
       # Render the scene on llvmpipe: left to itself wgpu may take an OpenGL
       # adapter, which lacks features pygfx needs. With the name set, the scene
       # reference tests fail instead of skipping when llvmpipe is missing.
-      - run: uv run pytest
+      # One test process for each CPU of the runner (pytest-xdist).
+      - run: uv run pytest -n auto
         env:
           WGPUPY_WGPU_ADAPTER_NAME: llvmpipe
       # On a reference-image mismatch: expected | actual | changed pixels.

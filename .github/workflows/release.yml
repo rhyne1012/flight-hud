@@ -1,7 +1,8 @@
 name: Release
 
 # A pushed tag v* (for example v0.4.0) runs the tests, builds the sdist and
-# the wheel with uv, and publishes them to PyPI by trusted publishing (OIDC):
+# the wheel with uv, publishes them to PyPI by trusted publishing (OIDC), and
+# then makes the GitHub release from the version's section of CHANGELOG.md:
 # no token or secret is stored. PyPI must know this repository, this file
 # (release.yml) and the environment `pypi` as the project's trusted publisher.
 # The tag must match the version in pyproject.toml.
@@ -61,3 +62,29 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  release:
+    # The GitHub release, once PyPI has the files. Only this job may write to
+    # the repository, and only to make the release.
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the release from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## ${version}" '$0 == v {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section for ${version}"
+            exit 1
+          fi
+          printf '\nInstall: `pip install "flight-replay[scene]==%s"` · https://pypi.org/project/flight-replay/%s/\n' \
+            "${version}" "${version}" >> notes.md
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --latest \
+            --title "flight-replay ${version}" --notes-file notes.md
