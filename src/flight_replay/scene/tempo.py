@@ -37,6 +37,24 @@ no tables):
 
 At a hold, one flight time has many paces; ``pace(t, "left")`` is where
 the hold begins, ``pace(t, "right")`` where it ends.
+
+Frame times. Every way of addressing a frame comes down to one rule, so a
+frame of the clip and a single frame (``scene frame``, ``scene preview``,
+the frame pool's workers) at the same address are the same picture:
+
+- the clip's origin is ``P0 = on_grid(pace(from, "left"))``;
+- frame ``k`` is at pace ``on_grid(P0 + (k / fps) * speed)`` and video
+  time ``tau`` at ``on_grid(P0 + tau * speed)``: the same number when
+  ``tau`` is ``k / fps`` (``video_to_pace``);
+- the flight time of pace ``p`` is ``flight(p)``, on the grid (in a hold
+  exactly its ``at``);
+- flight time ``t`` addresses the first frame whose flight time is ``t``
+  (``flight_to_pace``; ``pace(t, "left")`` when none lands there).
+
+``on_grid`` rounds to the nanosecond, so a frame meant to be at 0.8 s is at
+the 0.8 a scene file writes, not at 0.7999999999999999 before a cut there,
+however it was added up or mapped back; a hold's first and last frames
+(``hold_span``) are on the grid too.
 """
 
 from __future__ import annotations
@@ -51,6 +69,15 @@ _GL_X, _GL_W = np.polynomial.legendre.leggauss(32)
 MIN_RATE = 0.02
 MAX_RATE = 50.0
 FADE_S = 0.25  # video seconds a hold's cue takes to appear and go when the hold has no ease
+TIME_DECIMALS = 9  # frame times are kept to the nanosecond
+
+
+def on_grid(x):
+    """``x`` (seconds, a number or an array) rounded to the nanosecond: the
+    one rounding every frame time goes through (see the module's notes)."""
+    if np.ndim(x):
+        return np.round(np.asarray(x, dtype=np.float64), TIME_DECIMALS)
+    return float(np.round(float(x), TIME_DECIMALS))
 
 
 def smootherstep(x: float) -> float:
@@ -193,6 +220,8 @@ class _HoldPlan:
     h1: float  # pace where it starts again
     d1: float  # pace where the departure ends
     shift: float  # pace added by the holds before this one
+    g0: float = 0.0  # h0 on the frame-time grid: the first frame of the hold
+    g1: float = 0.0  # h1 on it: the last
 
 
 @dataclass(frozen=True)
@@ -224,6 +253,7 @@ class TimeMap:
         self._piece_starts = [p.t0 for p in self._pieces]
         self._plans = self._build_holds()
         self._plan_starts = [h.a for h in self._plans]
+        self._held_starts = [h.g0 for h in self._plans]
 
     # --- the rate without holds ---------------------------------------------------
 
@@ -324,7 +354,7 @@ class TimeMap:
             a = b - e / 2 + shift
             h0 = a + e
             h1 = h0 + ln
-            plans.append(_HoldPlan(h, b, e, ln, a, h0, h1, h1 + e, shift))
+            plans.append(_HoldPlan(h, b, e, ln, a, h0, h1, h1 + e, shift, on_grid(h0), on_grid(h1)))
             shift += ln + e
             prev_end = b + e / 2
         return plans
@@ -349,35 +379,37 @@ class TimeMap:
     # --- the map ---------------------------------------------------------------------
 
     def flight(self, p):
-        """Flight time at pace ``p`` (a number or an array)."""
+        """Flight time at pace ``p`` (a number or an array), on the frame-time
+        grid (``on_grid``); in a hold exactly its ``at``."""
         if self.identity:
-            return p
+            return on_grid(p)
         if np.ndim(p):
             return np.array([self._flight(float(x)) for x in np.ravel(p)]).reshape(np.shape(p))
         return self._flight(float(p))
 
     def _flight(self, p: float) -> float:
-        w, _, k = self._warp(p)
-        if k is not None and self._plans[k].h0 <= p <= self._plans[k].h1:
+        k = self.held(p)
+        if k is not None:
             return self._plans[k].hold.at  # exactly the held moment
-        return self.base_inverse(w)
+        w, _, _ = self._warp(p)
+        return on_grid(self.base_inverse(w))
 
     def pace(self, t: float, side: str = "left") -> float:
-        """Pace at flight time ``t``; at a hold, where it begins (``left``)
-        or ends (``right``)."""
+        """Pace at flight time ``t``; at a hold, its first frame (``left``) or
+        its last (``right``) on the frame-time grid."""
         if self.identity:
             return t
         b = self.base(t)
         for h in self._plans:
             if t == h.hold.at:
-                return h.h0 if side == "left" else h.h1
+                return h.g0 if side == "left" else h.g1
             if b < h.b - h.e / 2:
                 return b + h.shift
             if b < h.b:
                 x = (b - (h.b - h.e / 2)) / h.e
                 return h.a + h.e * _solve(_fall, x)
             if b == h.b:
-                return h.h0 if side == "left" else h.h1
+                return h.g0 if side == "left" else h.g1
             if b < h.b + h.e / 2:
                 x = (b - h.b) / h.e
                 return h.h1 + h.e * _solve(_rise, x)
@@ -393,19 +425,23 @@ class TimeMap:
         """Flight seconds per pace second at pace ``p`` (0 in a hold)."""
         if self.identity:
             return 1.0
+        if self.held(p) is not None:
+            return 0.0
         _, slope, _ = self._warp(p)
         return self.base_rate(self._flight(p)) * slope
 
     def held(self, p: float) -> int | None:
-        """Index of the hold that stops the flight at pace ``p``, or None."""
-        k = bisect.bisect_right(self._plan_starts, p) - 1
-        if k >= 0 and self._plans[k].h0 <= p <= self._plans[k].h1:
+        """Index of the hold that stops the flight at pace ``p``, or None:
+        from its first frame to its last on the frame-time grid."""
+        k = bisect.bisect_right(self._held_starts, p) - 1
+        if k >= 0 and self._plans[k].g0 <= p <= self._plans[k].g1:
             return k
         return None
 
     def hold_span(self, k: int) -> tuple[float, float]:
-        """Pace where hold ``k`` stops the flight and where it starts again."""
-        return self._plans[k].h0, self._plans[k].h1
+        """Pace of hold ``k``'s first and last frame (where it stops the
+        flight and starts it again, on the frame-time grid)."""
+        return self._plans[k].g0, self._plans[k].g1
 
     # --- clips ------------------------------------------------------------------------
 
@@ -420,21 +456,38 @@ class TimeMap:
         return (b - a) / self.speed
 
     def frame_paces(self, start: float, end: float, fps: float) -> np.ndarray:
-        """Pace of each frame of a clip; with neither tempo nor holds exactly
-        the flight times ``start + k * speed / fps`` as before."""
+        """Pace of each frame of a clip from flight time ``start`` to ``end``:
+        frame ``k`` at video time ``k / fps`` (``video_to_pace``). With
+        neither tempo nor holds these are the flight times."""
         if not end > start:
             raise ValueError("the clip must end after it starts")
         a, b = self.clip_span(start, end)
         n = max(1, round((b - a) / self.speed * fps))
-        # to the nanosecond, as clip.frame_times: a frame at a cut is at the
-        # cut; the first stays exactly the clip's start
-        paces = np.round(a + np.arange(n) * self.speed / fps, 9)
-        paces[0] = a
-        return paces
+        return on_grid(on_grid(a) + (np.arange(n) / fps) * self.speed)
 
     def video_to_pace(self, tau: float, start: float) -> float:
-        """Pace at ``tau`` seconds of video into a clip starting at flight ``start``."""
-        return self.clip_span(start, start)[0] + tau * self.speed
+        """Pace at ``tau`` seconds of video into a clip starting at flight
+        ``start``: frame ``k`` of ``frame_paces`` when ``tau`` is ``k / fps``."""
+        return on_grid(on_grid(self.pace(start, "left")) + tau * self.speed)
+
+    def flight_to_pace(self, t: float, start: float, end: float, fps: float) -> float:
+        """Pace of the frame at flight time ``t`` (``scene frame --at``): the
+        first frame of the clip from ``start`` to ``end`` whose flight time is
+        ``t`` (in a hold, the first frame of the hold), so the picture is
+        that frame's; ``pace(t, "left")`` when no frame lands on ``t``."""
+        t = on_grid(t)
+        p = self.pace(t, "left")
+        if not end > start:
+            return p
+        a, b = self.clip_span(start, end)
+        a = on_grid(a)
+        n = max(1, round((b - a) / self.speed * fps))
+        k = math.floor((p - a) / self.speed * fps)
+        for j in range(max(0, k - 2), min(n, k + 3)):
+            pj = on_grid(a + (j / fps) * self.speed)
+            if self.flight(pj) == t:
+                return pj
+        return p
 
     # --- what moves with the tempo ------------------------------------------------------
 
@@ -459,19 +512,21 @@ class TimeMap:
                     w = a = 1.0
                 if w > strength:
                     strength, rate, caption, alpha = w, tp.rate, tp.caption, a
-        _, _, k = self._warp(p)
+        k = self.held(p)
+        if k is None:
+            _, _, k = self._warp(p)
         if k is not None:
             h = self._plans[k]
-            if p < h.h0:
+            if p < h.g0:
                 w = smootherstep((p - h.a) / h.e)
-            elif p <= h.h1:
+            elif p <= h.g1:
                 f = min(FADE_S * self.speed, h.h / 3)
                 w = 1.0
                 if h.e <= 0 and f > 0:
                     w = smootherstep(min(p - h.h0, h.h1 - p) / f)
             else:
                 w = 1.0 - smootherstep((p - h.h1) / h.e)
-            if p >= h.h0 and p <= h.h1:
+            if h.g0 <= p <= h.g1:
                 # in the hold the hold's own cue: the range's (if any) hands over to it
                 return Cue(max(w, strength), 0.0, k, h.hold.caption, self.caption_alpha(p, k))
             if w >= strength:
@@ -482,28 +537,36 @@ class TimeMap:
         """How visible hold ``k``'s caption is at pace ``p``: in over
         ``FADE_S`` after the stop, out over it before the restart."""
         h = self._plans[k]
-        if not h.h0 <= p <= h.h1:
+        if not h.g0 <= p <= h.g1:
             return 0.0
         f = min(FADE_S * self.speed, h.h / 3)
         if f <= 0:
             return 1.0
         return smootherstep(min(p - h.h0, h.h1 - p) / f)
 
+    def camera_moves(self, p: float) -> list[tuple[Hold, float]]:
+        """Every hold whose camera move applies at pace ``p``, and how far it
+        has gone (0 to 1): eased over the hold, back over ``release`` after.
+        A move still returning when the next hold starts its own is not cut
+        short: the camera carries both (``Director``), each continuous."""
+        out = []
+        for h in self._plans:
+            if not h.hold.moves or p < h.g0:
+                continue
+            if p <= h.g1:
+                span = h.g1 - h.g0
+                out.append((h.hold, smootherstep((p - h.g0) / span) if span > 0 else 1.0))
+                continue
+            r = h.hold.release * self.speed
+            if r > 0 and p < h.g1 + r:
+                out.append((h.hold, 1.0 - smootherstep((p - h.g1) / r)))
+        return out
+
     def camera_move(self, p: float) -> tuple[Hold, float] | None:
-        """The hold whose camera move applies at pace ``p``, and how far it
-        has gone (0 to 1): eased over the hold, back over ``release`` after."""
-        k = bisect.bisect_right([h.h0 for h in self._plans], p) - 1
-        while k >= 0 and not self._plans[k].hold.moves:
-            k -= 1
-        if k < 0:
-            return None
-        h = self._plans[k]
-        if p <= h.h1:
-            return h.hold, smootherstep((p - h.h0) / h.h) if h.h > 0 else 1.0
-        r = h.hold.release * self.speed
-        if r <= 0 or p >= h.h1 + r:
-            return None
-        return h.hold, 1.0 - smootherstep((p - h.h1) / r)
+        """The latest hold whose camera move applies at pace ``p`` and how far
+        it has gone (``camera_moves``), or None."""
+        moves = self.camera_moves(p)
+        return moves[-1] if moves else None
 
     # --- text -------------------------------------------------------------------------
 

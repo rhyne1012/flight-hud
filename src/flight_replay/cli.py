@@ -1102,7 +1102,7 @@ def scene_frame(
         if at is not None:
             if not 0.0 <= at <= s.file.duration:
                 raise ValueError(f"--at must be within 0 to {s.file.duration:.1f} s (file length)")
-            pace = tm.pace(at, "left")
+            pace = tm.flight_to_pace(at, s.start, s.end, s.fps)  # the clip's frame there
         else:
             length = s.video_s
             if not 0.0 <= video <= length:
@@ -1297,6 +1297,7 @@ def scene_preview(
     from flight_replay.preview import save_png
     from flight_replay.scene.config import Overrides
     from flight_replay.scene.sheet import render_sheet, sheet_times, strip_times
+    from flight_replay.scene.tempo import on_grid
 
     with _errors():
         _scene_extra()
@@ -1316,17 +1317,16 @@ def scene_preview(
 
             tm = TimeMap(speed=s.speed)
         p_lo, p_hi = tm.pace(lo, "left"), tm.pace(hi, "right")
-        clip0 = tm.pace(s.start, "left")
         length = tm.video_length(s.start, s.end)
 
         def pace_of(x: float, what: str) -> float:
             if video:
                 if not 0.0 <= x <= length + 1e-9:
                     raise ValueError(f"{what} needs video times within 0 to {length:.2f} s")
-                return clip0 + x * s.speed
+                return tm.video_to_pace(x, s.start)  # the frame rule (scene/tempo.py)
             if not 0.0 <= x <= s.file.duration:
                 raise ValueError(f"{what} needs times within 0 to {s.file.duration:.2f} s")
-            return tm.pace(x, "left")
+            return tm.flight_to_pace(x, s.start, s.end, s.fps)
 
         name = scene.name if scene else s.file.path.name
         unit = "s of video" if video else "s"
@@ -1351,6 +1351,7 @@ def scene_preview(
                 title += f" ({(p_hi - p_lo) / s.speed:.2f} s of video)"
             span = (lo, hi)
         fleet = getattr(s, "is_fleet", False)
+        times = [float(x) for x in on_grid(np.asarray(times, float))]  # frame times (tempo.py)
         rgba, took = render_sheet(
             s, times, panel_width, columns, overlay, supersample, title, span,
             events and not fleet,

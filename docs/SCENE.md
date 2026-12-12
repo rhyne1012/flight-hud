@@ -267,9 +267,15 @@ least as high as the lower of the two height angles, and always above the
 ground. When both views keep the world's up at the top of the picture the
 horizon stays level. A view looking straight down (`top`) has north or a
 heading as its up, so it has no look-at singularity; blending into or out of
-it turns the picture by spherical interpolation of the two orientations, the
-short way, so it never flips. The pace is smootherstep, which starts and
-ends without a jolt.
+it rolls the picture about the blend's own line of sight: each view's up is
+carried to that line of sight without rolling, and the picture turns from
+the one to the other the short way at the blend's start, then the same way
+round for the whole blend (like the bearing), so it never flips, even when
+the eye passes the compass bearing that a `top` view has as its up and the
+roll is half a turn. The way round (bearing and roll) and the move back
+that keeps aircraft in view are worked out from the views the frames show,
+at their pace, so they follow a circling camera through slow motion and
+holds. The pace is smootherstep, which starts and ends without a jolt.
 
 **Keeping the aircraft in view** (`blend_keep`, on by default). Each shot
 frames some aircraft: the one an `orbit` or `chase` looks at, the group a
@@ -363,16 +369,24 @@ runs on which:
 | Aircraft, trails (`trail` is flight seconds), shadows, cones and their colour ramp (0.1 to 0.15 s) | flight | facts of the flight; the cone's ramp marks the moment the target enters the zone, and slowing it with the flight keeps it in step with the aircraft |
 | Scoring states, AIM and HIT times, the clock | flight | the clock keeps showing flight time, so it visibly runs slow and stops in a hold |
 | Camera shots and their smoothing windows | flight | they follow the aircraft |
-| Camera blends | flight by default; `blend_clock = "video"` per shot | a blend counted in flight seconds lasts four times longer at 1/4 and stops in a hold; that is right when the blend should stay tied to the fight, wrong when it should keep its pace. `scene check` warns about a flight-time blend through slow motion or a hold |
+| Camera blends | flight by default; `blend_clock = "video"` per shot | a blend counted in flight seconds lasts four times longer at 1/4 and stops in a hold; that is right when the blend should stay tied to the fight, wrong when it should keep its pace. `scene check` warns about a flight-time blend through slow motion or a hold. Either way a blend must end before the next shot starts (counted in its own clock, with the slow motion and holds between) |
 | `orbit` and `follow` `turn_rate` | video by default; `turn_clock = "flight"` | a circling camera keeps circling through slow motion and holds (the classic use), unless told to stop with the flight |
-| A hold's `orbit` and `push` | video | they happen while the flight stands still; eased over the hold, back over `release` (a cut after the hold ends the move at once) |
+| A hold's `orbit` and `push` | video | they happen while the flight stands still; eased over the hold, back over `release` (a cut after the hold ends the move at once); a hold that starts while the last one's move returns adds its move to it, so the camera goes on from where it is |
 | Label and readout moves (`[overlay.placement] dwell`, `ease`) | video | the plan is made on a grid of pace, so a move takes 0.3 s of video in slow motion too, not 1.2 s |
 | Digits (`digit_rate`) | video | at most 4 changes a second of video; at 1/4 they may change 16 times per flight second, so slowed values read as finely as the data allows |
 | The tempo cue and captions | video | they ease in and out with the rate, and fade in a plain freeze over 0.25 s |
 
-`scene frame --at T` keeps addressing flight time (at a hold, its first
-frame); `--video V` picks a frame by its video time, which reaches the
-frames inside a hold. `scene preview` spreads its panels over the video
+`scene frame --at T` keeps addressing flight time (the clip's first frame
+at that flight time; at a hold, its first frame); `--video V` picks a frame
+by its video time, which reaches the frames inside a hold. One rule gives
+every frame its time (`TimeMap` in `scene/tempo.py`): frame k of the clip
+is at video time k / fps, its pace is the clip's start plus that times the
+speed, rounded to the nanosecond, and its flight time is the map's, also
+on the nanosecond (a hold's `at` exactly). `scene clip`, `scene frame`
+(`--video`, and `--at` through the clip's frame at that time), `scene
+preview` and the frame pool all use it, so a single frame is the clip's
+frame bit for bit, at a cut too: a frame meant to be at a cut at 0.8 s is
+at 0.8, not at 0.7999999999999999 on the shot before. `scene preview` spreads its panels over the video
 (a slowed stretch gets as many panels as it gets video), captions each
 panel with its rate (`1/4×`, the eased rate while easing) or `HOLD` and
 the seconds held, and draws the ranges (eases shaded) and holds (a
@@ -649,7 +663,10 @@ duels and says so; `flight-replay scene fleet` lists every table and
 option. The duel's tables that a fleet uses are the same: `[output]`,
 `[environment]`, `[models.NAME]` and `[[shot]]`. A fleet plays at one
 speed (`[output] speed`): `[[tempo]]` and `[[hold]]` are refused in a fleet
-scene, so its video time is its flight time over the speed.
+scene, so its video time is its flight time over the speed, and a shot's
+`blend_clock = "video"` and `turn_clock = "video"` are kept by telling them
+in flight seconds (two video seconds of blend at speed 2 are four flight
+seconds).
 The code is `scene/fleet/` (`config.py` the file, `style.py` colours and
 opacity, `renderer.py` one picture, `annotate.py` the 2D layer,
 `compose.py` panels and frame) and `source/tracks.py`.

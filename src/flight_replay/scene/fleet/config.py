@@ -813,7 +813,9 @@ def _panel(cfg: FleetSceneConfig, caption: str, cache: dict) -> FleetPanel:
     except (ValueError, KeyError) as e:
         raise SceneError(str(e.args[0] if isinstance(e, KeyError) else e)) from None
     _check_annotations(cfg, tracks)
-    shots = [Shot(s.start, s.mode, s.blend, s.keep) for s in cfg.shot]
+    # one speed, no tempo: blend_clock and turn_clock "video" told in flight seconds
+    shots = [Shot(s.start, s.mode, s.blend, s.keep, s.clock).at_one_speed(cfg.output.speed)
+             for s in cfg.shot]  # fmt: skip
     if not shots:
         from flight_replay.scene.camera import Follow
 

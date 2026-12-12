@@ -112,6 +112,8 @@ class Readouts:
         flight = (lambda p: p) if tempo is None or tempo.identity else tempo.flight
         if tempo is not None and not tempo.identity:
             dur = tempo.pace(dur, "right")
+        if tempo is not None:
+            rate = rate / tempo.speed  # per second of video -> per second of pace
 
         def held(series, scale, step, fast=4.0):
             return Held(lambda ps: _interp(flight(ps), m.t, series) / scale, dur, step,

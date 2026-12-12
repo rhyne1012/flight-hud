@@ -46,13 +46,13 @@ class BlendRate:
 
     shot: int  # index of the shot blended into
     start: float  # flight seconds
-    length: float  # flight seconds
+    length: float  # seconds of the blend's own clock (flight, or video with blend_clock)
     eye: float  # viewing distances per second
     eye_ms: float  # metres per second, at the same moment
     eye_at: float
     turn: float  # degrees per second
     turn_at: float
-    suggest: float  # blend length, flight seconds, that brings both under the limits
+    suggest: float  # blend length, in its own clock, that brings both under the limits
 
     @property
     def fast(self) -> bool:
@@ -284,18 +284,27 @@ def describe(
     for r in rates:
         if not r.fast:
             continue
+        # the blend's own clock: flight seconds, or video seconds (blend_clock)
+        video = director.shots[r.shot].clock == "video"
+        unit = "s of video" if video else "s"
         line = (
-            f"blend into {shot_name(r.shot)}, {r.start:.2f}-{r.start + r.length:.2f} s "
-            f"({r.length:g} s): eye up to {r.eye:.1f} view distances/s ({r.eye_ms:.0f} m/s) "
+            f"blend into {shot_name(r.shot)}, {r.start:.2f}-{director.blend_end(r.shot):.2f} s "
+            f"({r.length:g} {unit}): eye up to {r.eye:.1f} view distances/s ({r.eye_ms:.0f} m/s) "
             f"at {r.eye_at:.2f} s, view turns up to {r.turn:.0f} deg/s at {r.turn_at:.2f} s "
             f"(comfortable: {eye_limit:g} /s, {turn_limit:g} deg/s); a blend of about "
-            f"{r.suggest:.1f} s stays under both"
+            f"{r.suggest:.1f} {unit} stays under both"
         )
-        if shot_end is not None and r.suggest > shot_end(r.shot) - r.start + 1e-9:
-            line += (
-                f", longer than the shot ({shot_end(r.shot) - r.start:.2f} s): start it "
-                "earlier or choose views closer to each other"
-            )
+        if shot_end is not None:
+            end = shot_end(r.shot)
+            room = end - r.start
+            if video:
+                tm = director.tempo
+                room = (tm.pace(end, "left") - tm.pace(r.start, "left")) / tm.speed
+            if r.suggest > room + 1e-9:
+                line += (
+                    f", longer than the shot ({room:.2f} {unit}): start it "
+                    "earlier or choose views closer to each other"
+                )
         lines.append(line)
     for x in lost:
         who = names.get(x.key, x.key)
