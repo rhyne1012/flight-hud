@@ -62,6 +62,7 @@ ANGLES = (0.0, 30.0, 60.0, 120.0, 150.0, 180.0, 210.0, 240.0, 300.0, 330.0)  # d
 STEP_S = 0.1
 SWITCH_COST = 150.0
 TURN_COST = 450.0  # more per 180 degrees a label turns round its aircraft
+PATH_COST = 0.5  # with a speed limit: more per ref px a label's box travels moving
 TURN_EASE_DEG = 30.0  # a label turning further than this eases for longer
 READOUT_EASE_ALONG = 0.12  # a readout moving further along the line eases longer
 SIDE_EASE = 4.0  # a box changing sides fully eases this many times longer
@@ -87,6 +88,25 @@ def unit_vector(angle_deg) -> np.ndarray:
 def smootherstep(s: float) -> float:
     s = min(max(s, 0.0), 1.0)
     return s * s * s * (s * (s * 6 - 15) + 10)
+
+
+def cruise(x, r):
+    """Share of a move done at share ``x`` of its time when its speed rises
+    smoothly (along a smoothstep) over the first share ``r`` of the time,
+    stays steady and falls again over the last ``r`` (``r`` at most 0.5:
+    then it never cruises). The speed's peak is ``1 / (1 - r)`` times the
+    mean; speed and acceleration never jump."""
+    x = np.clip(np.asarray(x, float), 0.0, 1.0)
+    r = np.clip(np.asarray(r, float), 1e-6, 0.5)
+    peak = 1.0 / (1.0 - r)
+
+    def ramp(y):  # how far the ramp has gone at share y of it, times r
+        y = np.clip(y, 0.0, 1.0)
+        return r * (y**3 - y**4 / 2)
+
+    middle = peak * (r / 2 + (x - r))
+    return np.where(x < r, peak * ramp(x / r),
+                    np.where(x > 1 - r, 1 - peak * ramp((1 - x) / r), middle))  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -616,6 +636,31 @@ def sweep_costs(
     return out
 
 
+def path_lengths(g: Geometry, fine: Candidates) -> np.ndarray:
+    """(T, K, K): how far (ref px) a label's box goes moving from one
+    candidate place to another at each step, turning the short way round its
+    aircraft at the longer of the two leader lengths (along ``fine``, the
+    candidates at ``SWEEP_ANGLES``), then out or in to the new length."""
+    lengths = list(g.lengths)
+    t_n, f_n, l_n = len(g.times), len(SWEEP_ANGLES), len(lengths)
+    corner = fine.boxes[..., :2].reshape(t_n, f_n, l_n, 2)
+    seg = np.linalg.norm(np.roll(corner, -1, axis=1) - corner, axis=-1)  # f to f + 1: (T, F, L)
+    seg = np.nan_to_num(seg)
+    both = ARCS & np.roll(ARCS, -1, axis=2)  # (A, A, F): the arc goes from f to f + 1
+    arc = np.einsum("tfl,pqf->tpql", seg, both.astype(float))  # (T, A, A, L)
+    k = len(ANGLES) * l_n
+    ang = np.repeat(np.arange(len(ANGLES)), l_n)
+    ln = np.tile(np.arange(l_n), len(ANGLES))
+    longer = np.maximum(ln[:, None], ln[None, :])
+    out = arc[:, ang[:, None], ang[None, :], longer]  # (T, K, K)
+    at = np.array([SWEEP_ANGLES.index(a) for a in ANGLES])[ang]  # each candidate's sweep angle
+    step = corner[:, at[None, :], ln[:, None]] - corner[:, at[None, :], ln[None, :]]
+    radial = np.nan_to_num(np.linalg.norm(step, axis=-1))
+    out = out + radial  # (T, from, to): out or in at the new angle
+    out[:, np.arange(k), np.arange(k)] = 0.0
+    return out
+
+
 def readout_candidates(g: Geometry) -> np.ndarray:
     """(T, K, 4) boxes along ``READOUT_PARAMS`` (NaN where there is no readout)."""
     line = g.readout_line
@@ -679,13 +724,15 @@ def viterbi(
 
 def enforce_dwell(
     path: np.ndarray, costs: np.ndarray, times: np.ndarray, dwell: float, free: np.ndarray,
-    move: Callable[[int, int], float] | None = None,
+    move: Callable[[int, int, int], float] | None = None, after_cut: bool = False,
 ) -> np.ndarray:  # fmt: skip
     """Give every stay shorter than ``dwell`` (not at the ends of the flight,
     not ended by a cut, and not where both neighbours would cover something)
-    to the cheaper of its neighbours. With ``move``
-    (the easing time from one state to another), a stay must also leave
-    room for the move out of it: ``dwell`` + move."""
+    to the cheaper of its neighbours. With ``move`` (how long the move from
+    one state to another due at a step takes), a stay must also leave room
+    for the move out of it: ``dwell`` + move, so an element rests at least
+    ``dwell`` between arriving and setting off again. ``after_cut``: a
+    stay that begins at a cut is held to that too (else it is left alone)."""
     path = path.copy()
     for _ in range(len(path)):
         runs = _runs(path)
@@ -693,9 +740,9 @@ def enforce_dwell(
         for n, (s, e) in enumerate(runs):
             if n == 0 or n == len(runs) - 1:
                 continue
-            if free[s] or (e < len(path) and free[e]):
+            if (free[s] and not after_cut) or (e < len(path) and free[e]):
                 continue
-            need = dwell + (move(int(path[s]), int(path[e])) if move is not None else 0.0)
+            need = dwell + (move(int(path[s]), int(path[e]), e) if move is not None else 0.0)
             if times[e] - times[s] >= need - 1e-9:
                 continue
             before, after = path[s - 1], path[e]
@@ -730,6 +777,11 @@ class Track:
     ease: float
     angular: bool  # first parameter is an angle (eased the short way)
     cuts: list[float] = field(default_factory=list)
+    # how long the move due at each step takes, worked out from what it sweeps
+    # (``_Planner.move_time``); NaN or None: ``duration`` alone
+    move_s: np.ndarray | None = None
+    # seconds a move takes to gather speed and to lose it (``cruise``); 0: smootherstep
+    ramp: float = 0.0
 
     def duration(self, here: np.ndarray, there: np.ndarray) -> float:
         """How long a move eases: ``ease``, longer for a label turning far
@@ -788,7 +840,11 @@ class Track:
         there = self.params[self.states[nxc]]
         valid = (nx < t_n) & ~self.free[nxc] & (self.ease > 0)
         due = self.times[nxc]
-        begin = due - self.durations(here, there)
+        length = self.durations(here, there)
+        if self.move_s is not None:
+            known = self.move_s[nxc]
+            length = np.where(np.isfinite(known), known, length)
+        begin = due - length
         cuts = np.sort(np.asarray(self.cuts, float))
         if len(cuts):
             j = np.searchsorted(cuts, ts + 1e-9, side="right") - 1
@@ -800,7 +856,7 @@ class Track:
         moving = valid & (ts >= begin) & (due > begin)
         span = np.where(moving, due - begin, 1.0)
         s = np.clip(np.where(moving, (ts - begin) / span, 0.0), 0.0, 1.0)
-        s = s * s * s * (s * (s * 6 - 15) + 10)
+        s = cruise(s, self.ramp / span) if self.ramp > 0 else s * s * s * (s * (s * 6 - 15) + 10)
         out = here + (there - here) * s[:, None]
         if self.angular:
             turn = (there[:, 0] - here[:, 0] + 180.0) % 360.0 - 180.0
@@ -820,16 +876,24 @@ class Plan:
     readout: Track | None
     repairs: int = 0  # moves made dearer after the check between steps
     faults: int = 0  # moves still passing over something after the last repair
+    drawn: Drawn | None = None  # where blocks are drawn (correction = "steady")
 
 
 class _Planner:
     """The state of one planning run (see ``plan``)."""
 
-    def __init__(self, g: Geometry, dwell: float, ease: float, cuts: Sequence[float]) -> None:
+    def __init__(
+        self, g: Geometry, dwell: float, ease: float, cuts: Sequence[float],
+        switch: float = SWITCH_COST, speed: float = 0.0, ramp: float = 0.0,
+    ) -> None:  # fmt: skip
         self.g = g
         self.dwell = dwell
         self.ease = ease
         self.cuts = list(cuts)
+        self.switch = switch
+        self.speed = speed  # fastest move, ref px per second of pace (0: no limit)
+        self.ramp = ramp if speed > 0 else 0.0  # a move's speeding up and slowing down, s
+        self._move_times: dict = {}
         self.keys = sorted(g.specs)
         t_n = len(g.times)
         self.label_params = label_params(ANGLES, g.lengths)
@@ -841,6 +905,9 @@ class _Planner:
         self.fine = {i: label_candidates(g, i, SWEEP_ANGLES) for i in self.keys}
         self.fixed = {i: fixed_clash(g, i, self.cands[i]) for i in self.keys}
         self.fixed_fine = {i: fixed_clash(g, i, self.fine[i]) for i in self.keys}
+        # with a speed limit a long way takes long: moves are dearer the further they go
+        self.paths_px = {i: PATH_COST * path_lengths(g, self.fine[i]) if speed > 0 else 0.0
+                         for i in self.keys}  # fmt: skip
         self.taste = {i: _label_taste(g, i, self.cands[i]) for i in self.keys}
         # a label at rest stays off the line of sight (it may cross it moving)
         self.on_line = {
@@ -863,19 +930,56 @@ class _Planner:
         self.eased: dict[int, Placed] = {}
         self.eased_readout: np.ndarray | None = None
 
-    def track(self, key, path: np.ndarray) -> Track:
+    def track(self, key, path: np.ndarray, timed: bool = True) -> Track:
+        """The element's track along ``path``; ``timed``: with each move's
+        length from what it sweeps (``move_time``)."""
         g = self.g
+        move_s = None
+        if timed and self.speed > 0:
+            move_s = np.full(len(path), np.nan)
+            for n in np.nonzero(np.diff(path))[0] + 1:
+                if not g.free[n]:
+                    move_s[n] = self.move_time(key, int(path[n - 1]), int(path[n]), int(n))
         if key == "readout":
-            return Track(g.times, path, READOUT_PARAMS, g.free, self.ease, False, self.cuts)
-        return Track(g.times, path, self.label_params, g.free, self.ease, True, self.cuts)
+            return Track(g.times, path, READOUT_PARAMS, g.free, self.ease, False, self.cuts,
+                         move_s, self.ramp)  # fmt: skip
+        return Track(g.times, path, self.label_params, g.free, self.ease, True, self.cuts, move_s,
+                     self.ramp)  # fmt: skip
 
-    def label_move(self, a: int, b: int) -> float:
-        shape = self.track(0, np.zeros(1, int))
-        return shape.duration(self.label_params[a], self.label_params[b]) - self.ease
+    def move_time(self, key, a: int, b: int, n: int) -> float:
+        """How long element ``key``'s move from state a to b, due at step n,
+        takes: its easing time (``Track.duration``), and with a speed limit at
+        least long enough that the box (as drawn at step n) never moves
+        faster than ``speed`` along the way: with ``cruise``'s profile, its
+        greatest pace along the path (px per share of the move) over
+        ``speed``, plus a ``ramp`` (or twice that over ``speed`` for a move
+        too short to cruise)."""
+        params = READOUT_PARAMS if key == "readout" else self.label_params
+        shape = self.track(key, np.zeros(1, int), timed=False)
+        here, there = params[a], params[b]
+        base = shape.duration(here, there)
+        if self.speed <= 0 or a == b:
+            return base
+        memo = (key, a, b, n)
+        if memo not in self._move_times:
+            s = np.linspace(0.0, 1.0, 33)
+            p = here + (there - here) * s[:, None]
+            if key != "readout":
+                p[:, 0] = here[0] + ((there[0] - here[0] + 180.0) % 360.0 - 180.0) * s
+                box = self._labels_at(key, p, np.full(len(s), n), np.zeros(len(s)))[0]
+            else:
+                box = self._readouts_at(p, np.full(len(s), n), np.zeros(len(s)))
+            corner = box[:, :2]
+            need = base
+            if np.isfinite(corner).all():
+                pace = float(np.linalg.norm(np.diff(corner, axis=0), axis=1).max()) * (len(s) - 1)
+                cruising = pace / self.speed
+                need = max(base, cruising + self.ramp if cruising >= self.ramp else 2 * cruising)
+            self._move_times[memo] = need
+        return self._move_times[memo]
 
-    def readout_move(self, a: int, b: int) -> float:
-        shape = self.track("readout", np.zeros(1, int))
-        return shape.duration(READOUT_PARAMS[a], READOUT_PARAMS[b]) - self.ease
+    def label_move(self, i: int):
+        return lambda a, b, n: self.move_time(i, a, b, n)
 
     def others(self, skip: int | None) -> list[Placed]:
         return [p for j, p in self.eased.items() if j != skip]
@@ -892,8 +996,10 @@ class _Planner:
             sweep[~shown] = 0.0
             self.costs[i], self.sweeps[i] = costs, sweep
         costs = self.costs[i]
-        path = viterbi(costs, SWITCH_COST, g.free, self.turns, self.sweeps[i] + self.extra[i])
-        self.paths[i] = enforce_dwell(path, costs, g.times, self.dwell, g.free, self.label_move)
+        path = viterbi(costs, self.switch, g.free, self.turns,
+                       self.sweeps[i] + self.extra[i] + self.paths_px[i])  # fmt: skip
+        self.paths[i] = enforce_dwell(path, costs, g.times, self.dwell, g.free, self.label_move(i),
+                                      self.speed > 0)  # fmt: skip
         self.eased[i] = self.label_eased(i, self.paths[i])
 
     def plan_readout(self, recompute: bool = True) -> None:
@@ -903,9 +1009,9 @@ class _Planner:
             costs[~np.isfinite(g.readout_line[:, 0, 0])] = 0.0
             self.costs["readout"] = costs
         costs = self.costs["readout"]
-        path = viterbi(costs, SWITCH_COST, g.free, sweep=self.extra_readout)
+        path = viterbi(costs, self.switch, g.free, sweep=self.extra_readout)
         self.readout_path = enforce_dwell(path, costs, g.times, self.dwell, g.free,
-                                          self.readout_move)  # fmt: skip
+                                          self.label_move("readout"), self.speed > 0)  # fmt: skip
         self.eased_readout = self.readout_eased(self.readout_path)
 
     def label_eased(self, i: int, path: np.ndarray) -> Placed:
@@ -1027,14 +1133,21 @@ class _Planner:
 
 def plan(
     g: Geometry,
-    dwell: float = 0.5,
+    dwell: float = 0.2,
     ease: float = 0.3,
     cuts: Sequence[float] = (),
     rounds: int = 2,
     repair: int = REPAIR_ROUNDS,
+    switch: float = SWITCH_COST,
+    speed: float = 0.0,
+    ramp: float = 0.0,
 ) -> Plan:
-    """Plan every label and the readout over the grid of ``g``."""
-    p = _Planner(g, dwell, ease, cuts)
+    """Plan every label and the readout over the grid of ``g``: each rests
+    at least ``dwell`` after arriving, moves in at least ``ease`` and, with
+    a ``speed`` (ref px per second of pace), slowly enough never to pass it;
+    a move costs ``switch`` and more for a longer turn. With a speed, moves
+    gather and lose speed over ``ramp`` seconds (``cruise``)."""
+    p = _Planner(g, dwell, ease, cuts, switch, speed, ramp)
     for _ in range(rounds):
         for i in p.keys:
             p.plan_label(i)
@@ -1205,3 +1318,283 @@ def _apart(out: dict, keys: list, gap: float, safe: Rect) -> bool:
             out[k2] = b - whole * (1 - share)
             moved = True
     return moved
+
+
+# --- the drawn path -----------------------------------------------------------------------
+
+GLIDE_DEVIATE = 1.0  # cost per ref px a block is from its planned place, per step
+GLIDE_MOVE = 3.0  # cost per ref px a block moves
+GLIDE_JUMP = 4000.0  # cost of not holding a block's screen position at a cut (cut = "hold")
+GLIDE_AIRCRAFT = 3.0  # covering an aircraft is this many times worse than another fault
+GLIDE_OUT = 60.0  # cost per ref px an offset would take a block out of the safe area
+GLIDE_LINE_STEP = 6.0  # ref px between the points that stand for the line of sight
+GLIDE_PAD = 8.0
+# ref px more kept round other boxes, squares, the title and the line of sight: room
+# for the smoothing of the way found and for the grid's cells
+GLIDE_SLACK = 6.0  # ref px kept between a block and an aircraft's outline or another box
+GLIDE_MARGIN = 240.0  # ref px the search reaches beyond the places the plan uses
+GLIDE_SMOOTH = 3.0  # steps: the sigma of the Gaussian that smooths the path found
+# the nine ways a block may go from one step to the next: stay, or one cell either way
+GLIDE_WAYS = np.array([(dy, dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)])
+
+
+@dataclass(frozen=True)
+class OffsetGrid:
+    """Offsets of a box's top-left corner from where it hangs (ref px), on
+    a grid of ``cell``: x0 + i * cell, y0 + j * cell."""
+
+    x0: float
+    y0: float
+    cell: float
+    nx: int
+    ny: int
+
+    @classmethod
+    def around(cls, offsets: np.ndarray, cell: float, margin: float = GLIDE_MARGIN):
+        """A grid holding ``offsets`` (M, 2; NaN ignored) and ``margin`` round them."""
+        ok = np.isfinite(offsets).all(axis=1)
+        lo = offsets[ok].min(axis=0) - margin
+        hi = offsets[ok].max(axis=0) + margin
+        n = np.ceil((hi - lo) / cell).astype(int) + 1
+        return cls(float(lo[0]), float(lo[1]), float(cell), int(n[0]), int(n[1]))
+
+    def xy(self, ij: np.ndarray) -> np.ndarray:
+        """Offsets (M, 2) of cells (M, 2) given as (row j, column i)."""
+        ij = np.asarray(ij, float)
+        return np.stack([self.x0 + ij[:, 1] * self.cell, self.y0 + ij[:, 0] * self.cell], -1)
+
+    def cell_of(self, offset) -> np.ndarray:
+        """The (row, column) nearest to an offset (2,)."""
+        return np.array([round((offset[1] - self.y0) / self.cell),
+                         round((offset[0] - self.x0) / self.cell)])  # fmt: skip
+
+
+def glide_costs(
+    grid: OffsetGrid, ref: np.ndarray, size: np.ndarray, target: np.ndarray, points: Sequence,
+    rects: Sequence, safe: Rect, line: np.ndarray | None = None,
+) -> np.ndarray:  # fmt: skip
+    """(ny, nx): what it costs to draw a box of ``size`` (w, h) hanging from
+    ``ref`` at each offset of ``grid``: ``GLIDE_DEVIATE`` per px from the
+    ``target`` offset, ``GLIDE_OUT`` per px an offset would take it out of
+    the ``safe`` area, and a fault (``HARD``, more the more is covered) for
+    covering, where the box is drawn (pushed inside the safe area), an
+    aircraft's outline (``points``, (N, 2) each, padded by ``GLIDE_PAD``;
+    ``GLIDE_AIRCRAFT`` times worse), one of ``rects`` (other boxes, the title
+    and clock, designator squares) or the ``line`` of sight (points along
+    it, (M, 2)), these padded by ``GLIDE_SLACK``."""
+    xs = grid.x0 + grid.cell * np.arange(grid.nx)
+    ys = grid.y0 + grid.cell * np.arange(grid.ny)
+    w, h = float(size[0]), float(size[1])
+    cost = GLIDE_DEVIATE * np.hypot(ys[:, None] - target[1], xs[None, :] - target[0])
+    # an offset that would take the box out of the safe area costs by how far;
+    # the box is drawn pushed inside (as Overlay.placed draws it), and what it
+    # covers is reckoned there
+    bx = ref[0] + xs
+    by = ref[1] + ys
+    out_x = np.clip(safe[0] - bx, 0.0, None) + np.clip(bx + w - safe[2], 0.0, None)
+    out_y = np.clip(safe[1] - by, 0.0, None) + np.clip(by + h - safe[3], 0.0, None)
+    cost += GLIDE_OUT * (out_y[:, None] + out_x[None, :])
+    bx = np.clip(bx, safe[0], max(safe[0], safe[2] - w))
+    by = np.clip(by, safe[1], max(safe[1], safe[3] - h))
+    for r in rects:
+        r = (r[0] - GLIDE_SLACK, r[1] - GLIDE_SLACK, r[2] + GLIDE_SLACK, r[3] + GLIDE_SLACK)
+        wx = np.clip(np.minimum(bx + w, r[2]) - np.maximum(bx, r[0]), 0.0, None)
+        wy = np.clip(np.minimum(by + h, r[3]) - np.maximum(by, r[1]), 0.0, None)
+        area = wy[:, None] * wx[None, :]
+        cost += np.where(area > 0, HARD, 0.0) + 0.6 * area
+    sets = [(p, GLIDE_AIRCRAFT * HARD, COVER_COST, GLIDE_PAD) for p in points]
+    if line is not None:
+        sets.append((line, HARD, 0.0, GLIDE_SLACK))
+    for pts, fault, each, pad in sets:
+        q = np.asarray(pts, float)
+        if not len(q):
+            continue
+        # a box at cell (j, i) covers q when bx[i] - pad < qx < bx[i] + w + pad (and so in y);
+        # bx and by never decrease, so the cells covering q are a block of rows and columns
+        ilo = np.searchsorted(bx, q[:, 0] - w - pad, side="right")
+        ihi = np.searchsorted(bx, q[:, 0] + pad, side="left")
+        jlo = np.searchsorted(by, q[:, 1] - h - pad, side="right")
+        jhi = np.searchsorted(by, q[:, 1] + pad, side="left")
+        ok = (ilo < ihi) & (jlo < jhi)
+        if not ok.any():
+            continue
+        diff = np.zeros((grid.ny + 1, grid.nx + 1))
+        ilo, ihi, jlo, jhi = ilo[ok], ihi[ok], jlo[ok], jhi[ok]
+        np.add.at(diff, (jlo, ilo), 1.0)
+        np.add.at(diff, (jlo, ihi), -1.0)
+        np.add.at(diff, (jhi, ilo), -1.0)
+        np.add.at(diff, (jhi, ihi), 1.0)
+        count = diff.cumsum(axis=0).cumsum(axis=1)[: grid.ny, : grid.nx]
+        cost += np.where(count > 0.5, fault, 0.0) + each * count
+    return cost
+
+
+def glide(
+    grid: OffsetGrid, costs: Callable[[int], np.ndarray | None], n: int, start: np.ndarray,
+    hold: Sequence,
+) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """The cheapest way for a block through ``n`` steps on ``grid``: at each
+    step it stays or moves one cell (straight or diagonal), paying
+    ``costs(k)`` (None: not drawn at step k) and ``GLIDE_MOVE`` per px moved,
+    so it goes round what it must not cover, sets off early enough to be
+    clear in time, and moves no faster than a cell's diagonal per step.
+
+    ``start[k]``: a cut, where it may begin anywhere at no cost, except
+    where ``hold[k]`` gives the cell shift (rows, columns) that keeps its
+    screen position across the cut: it then stays there (shifted) unless
+    beginning elsewhere saves ``GLIDE_JUMP``.
+
+    Returns the offsets (n, 2) (NaN where not drawn) and, per step, whether
+    it began afresh there (a cut it did not hold across, or appearing)."""
+    ny, nx = grid.ny, grid.nx
+    move = GLIDE_MOVE * grid.cell * np.hypot(*GLIDE_WAYS.T)
+    back: list = [None] * n
+    best = np.full(n, -1, np.int64)  # the cheapest cell at each step, so far
+    value = None
+    for k in range(n):
+        c = costs(k)
+        if c is None:
+            value = None
+            continue
+        if value is None:
+            back[k] = ("new",)
+            value = c.copy()
+        elif start[k]:
+            first = int(np.argmin(value))
+            fresh = value.flat[first] + (GLIDE_JUMP if hold[k] is not None else 0.0)
+            if hold[k] is None:
+                back[k] = ("jump", first, None)
+                value = c + fresh
+            else:
+                dy, dx = hold[k]
+                kept = np.full((ny, nx), np.inf)
+                dy, dx = int(np.clip(dy, -ny, ny)), int(np.clip(dx, -nx, nx))  # off the grid: none
+                src_y = slice(max(0, -dy), min(ny, ny - dy))
+                dst_y = slice(max(0, dy), min(ny, ny + dy))
+                src_x = slice(max(0, -dx), min(nx, nx - dx))
+                dst_x = slice(max(0, dx), min(nx, nx + dx))
+                kept[dst_y, dst_x] = value[src_y, src_x]
+                held = kept <= fresh
+                back[k] = ("jump", first, (held, dy, dx))
+                value = np.where(held, kept, fresh) + c
+        else:
+            padded = np.pad(value, 1, constant_values=np.inf)
+            options = np.stack([padded[1 + dy : 1 + dy + ny, 1 + dx : 1 + dx + nx] + m
+                                for (dy, dx), m in zip(GLIDE_WAYS, move, strict=True)])  # fmt: skip
+            way = np.argmin(options, axis=0)
+            back[k] = way.astype(np.uint8)
+            value = np.take_along_axis(options, way[None], 0)[0] + c
+        value = value - value.min()
+        best[k] = int(np.argmin(value))
+    out = np.full((n, 2), np.nan)
+    fresh_at = np.zeros(n, bool)
+    k = n - 1
+    while k >= 0:
+        if back[k] is None:
+            k -= 1
+            continue
+        j, i = divmod(int(best[k]), nx)  # the end of a run: its cheapest cell
+        while True:
+            out[k] = grid.xy(np.array([[j, i]]))[0]
+            b = back[k]
+            if isinstance(b, np.ndarray):
+                dy, dx = GLIDE_WAYS[b[j, i]]
+                j, i = j + dy, i + dx
+            elif b[0] == "jump":
+                kept = b[2]
+                if kept is not None and kept[0][j, i]:
+                    j, i = j - kept[1], i - kept[2]
+                else:
+                    j, i = divmod(b[1], nx)
+                    fresh_at[k] = True
+            else:  # "new": the run begins here
+                fresh_at[k] = True
+                k -= 1
+                break
+            k -= 1
+    return out, fresh_at
+
+
+def _fall(n: int, steps: float) -> np.ndarray:
+    """(n,): 1 falling smoothly (smootherstep) to 0 over ``steps`` steps."""
+    x = np.clip(1.0 - np.arange(n) / max(steps, 1e-9), 0.0, 1.0)
+    return x * x * x * (x * (x * 6 - 15) + 10)
+
+
+def smooth_runs(path: np.ndarray, fresh: np.ndarray, sigma: float = GLIDE_SMOOTH) -> np.ndarray:
+    """``path`` (n, 2; NaN where not drawn) smoothed in time with a Gaussian
+    of ``sigma`` steps within each run (between a fresh beginning, a gap, and
+    the next), so a block's way from cell to cell eases and the steps of the
+    grid do not show. Each run keeps its first and last offsets."""
+    out = path.copy()
+    n = len(path)
+    radius = math.ceil(3 * sigma)
+    if sigma <= 0 or radius == 0:
+        return out
+    kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    kernel /= kernel.sum()
+    ok = np.isfinite(path).all(axis=1)
+    k = 0
+    while k < n:
+        if not ok[k]:
+            k += 1
+            continue
+        e = k + 1
+        while e < n and ok[e] and not fresh[e]:
+            e += 1
+        run = path[k:e]
+        # beyond its ends the run goes on as it went (mirrored through its end), so a
+        # block gliding at an end is not slowed there
+        m = len(run) - 1
+        head = 2 * run[0] - run[np.minimum(np.arange(radius, 0, -1), m)]
+        tail = 2 * run[-1] - run[np.maximum(m - np.arange(1, radius + 1), 0)]
+        padded = np.concatenate([head, run, tail])
+        smooth = np.stack([np.convolve(padded[:, d], kernel, mode="valid") for d in (0, 1)], -1)
+        # the run's ends stay where they were found (a block held across a cut stays
+        # put): what smoothing moved them by dies away over twice ``radius`` steps
+        fall = _fall(e - k, 2 * radius)[:, None]
+        smooth += (run[0] - smooth[0]) * fall + (run[-1] - smooth[-1]) * fall[::-1]
+        out[k:e] = smooth
+        k = e
+    return out
+
+
+@dataclass
+class Drawn:
+    """Where each block (label key, or "readout") is drawn, worked out over the
+    whole file on a fine grid of pace (``Overlay.drawn``): the offset of its
+    box's top-left corner from where it hangs (a label's leader anchor, the
+    middle of the readout's line), and the cuts at which it fades."""
+
+    times: np.ndarray  # (K,) pace
+    after_cut: np.ndarray  # (K,) bool: the first step of a shot after a cut
+    offsets: dict  # key -> (K, 2), NaN where it is not drawn
+    fades: dict  # key -> list of cut paces at which the block fades out and in
+    fade: float  # pace seconds of fading out, and again in
+
+    def offset(self, key, p: float) -> np.ndarray | None:
+        """The offset at pace ``p``, linear between the grid's steps (never
+        across a cut); None where the grid has none."""
+        off = self.offsets.get(key)
+        if off is None:
+            return None
+        n = len(self.times)
+        k = int(np.clip(np.searchsorted(self.times, p + 1e-9, side="right") - 1, 0, n - 1))
+        a = off[k]
+        if k + 1 < n and not self.after_cut[k + 1]:
+            b = off[k + 1]
+            if np.isfinite(a).all() and np.isfinite(b).all():
+                w = min(max((p - self.times[k]) / (self.times[k + 1] - self.times[k]), 0.0), 1.0)
+                return a + (b - a) * w
+            if not np.isfinite(a).all() and np.isfinite(b).all():
+                return b.copy()
+        return a.copy() if np.isfinite(a).all() else None
+
+    def alpha(self, key, p: float) -> float:
+        """Opacity of the block at pace ``p``: 1 but around the cuts it fades at."""
+        out = 1.0
+        for c in self.fades.get(key, ()):
+            if c - self.fade < p + 1e-9 < c + self.fade:
+                s = (c - p) / self.fade if p + 1e-9 < c else (p - c) / self.fade
+                out *= smootherstep(s)
+        return out

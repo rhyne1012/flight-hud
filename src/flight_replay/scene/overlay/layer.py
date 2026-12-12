@@ -59,11 +59,20 @@ from flight_replay.scene.overlay.look import (
 )
 from flight_replay.scene.overlay.measure import Craft, Measures
 from flight_replay.scene.overlay.placement import (
+    GLIDE_LINE_STEP,
+    GLIDE_SMOOTH,
+    SETTLE_GAP,
+    Drawn,
     Geometry,
+    OffsetGrid,
     Plan,
+    _fall,
+    _inside,
     clip_line,
     edge_anchor,
     free_steps,
+    glide,
+    glide_costs,
     label_box,
     leader,
     los_segment,
@@ -73,6 +82,7 @@ from flight_replay.scene.overlay.placement import (
     reach,
     readout_box,
     settle,
+    smooth_runs,
     unit_vector,
 )
 from flight_replay.scene.overlay.state import Readouts, shooters, units
@@ -85,6 +95,9 @@ BLOCK_LEADERS = (70.0, 110.0, 150.0)  # block and outline labels: leader lengths
 TRAIL_STEP_S = 0.1  # trail line sample spacing
 AVOID_S = 2.0  # seconds of trail that labels keep off
 CUT_TILE = 32  # px: the trails are cut by the aircraft and the plates tile by tile
+DRAWN_STEP_S = 1 / 30  # video seconds between the steps of the drawn path (``Overlay.drawn``)
+CUT_EPS = 1e-6  # pace seconds: the drawn path's last step before a cut is this much before it
+ACCEL_S = 0.3  # video seconds a planned move takes to gather its full speed (and to lose it)
 
 
 @dataclass(frozen=True)
@@ -100,6 +113,7 @@ class Prepared:
     readout: tuple[str, str] | None  # range and closure text
     contents: dict  # aircraft -> Content of its label
     trails: list  # Overlay._trail_marks
+    alphas: dict | None = None  # block (aircraft, "readout") -> opacity below 1 (a cut's fade)
 
 
 @dataclass(frozen=True)
@@ -384,17 +398,30 @@ class Overlay:
         pl = self.config.placement
         return pl.dwell * self.tempo.speed, pl.ease * self.tempo.speed
 
+    def plan_options(self) -> dict:
+        """``plan``'s options from ``[overlay.placement]``, in pace: times
+        ``[output] speed``, speeds divided by it."""
+        pl = self.config.placement
+        dwell, ease = self._plan_times()
+        return {"dwell": dwell, "ease": ease, "cuts": self.cuts, "switch": pl.switch_cost,
+                "speed": pl.max_speed / self.tempo.speed,
+                "ramp": ACCEL_S * self.tempo.speed}  # fmt: skip
+
     def plan_key(self, g: Geometry) -> str:
         """What a plan depends on: the geometry, the placement options and the
         planner's own code."""
         import hashlib
         import inspect
 
-        from flight_replay.scene.overlay import placement
+        from flight_replay.scene.overlay import layer, placement
 
         h = hashlib.sha256()
-        h.update(f"plan 2 {inspect.getsource(placement)}".encode())
-        h.update(repr((*self._plan_times(), tuple(self.cuts))).encode())
+        h.update(f"plan 3 {inspect.getsource(placement)}".encode())
+        h.update(inspect.getsource(layer).encode())  # the drawn path is worked out here
+        opts = self.plan_options()
+        h.update(repr((sorted((k, v) for k, v in opts.items() if k != "cuts"), tuple(self.cuts),
+                       self.config.placement.model_dump_json(), self.tempo.speed,
+                       self.pace_duration)).encode())  # fmt: skip
         for a in g.arrays():  # exactly: any difference may change the plan
             a = np.ascontiguousarray(a, np.float64)
             h.update(repr(a.shape).encode())
@@ -421,7 +448,9 @@ class Overlay:
                 except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
                     self._plan = None
             if self._plan is None:
-                self._plan = plan(g, *self._plan_times(), self.cuts)
+                self._plan = plan(g, **self.plan_options())
+                if pl.correction == "steady":
+                    self._plan.drawn = self.drawn(self._plan)
                 if path is not None:
                     from flight_replay.outputs import write_atomic
 
@@ -431,13 +460,13 @@ class Overlay:
             self.plan_seconds = time.perf_counter() - t0
         return self._plan
 
-    def placed(self, t: float, on: list[OnScreen], pace: float | None = None):
-        """Label boxes, leaders and the readout box at flight time ``t`` and
-        pace ``pace`` (default ``t``) (ref px), settled inside the safe area,
-        off the title and clock and off each other."""
-        pace = t if pace is None else pace
-        pl = self.plan()
-        labels = {}
+    # --- where blocks are drawn ---------------------------------------------------------
+
+    def _raw(self, t: float, pace: float, on: list[OnScreen], pl: Plan) -> dict:
+        """Each block where the plan puts it at flight time ``t`` and pace
+        ``pace``, before any correction (ref px): key -> (box, where it hangs
+        from, bar on the left)."""
+        out = {}
         gap = self.config.label.gap
         for i, track in pl.labels.items():
             if i >= len(on) or not on[i].visible or not self._labelled(on[i].xy):
@@ -448,8 +477,7 @@ class Overlay:
             spec = self.label.spec(self._label_content(i, t))
             box, _, _ = label_box(anchor, reach(on[i].points, anchor, u), angle, length, spec,
                                   gap)  # fmt: skip
-            labels[i] = (box, anchor, float(u[0]) >= 0)
-        rbox = None
+            out[i] = (np.array(box), anchor, float(u[0]) >= 0)
         if pl.readout is not None and self._has_readout():
             a, b = on[self.pair[0]], on[self.pair[1]]
             if a.visible and b.visible:
@@ -457,17 +485,155 @@ class Overlay:
                 if line is not None:
                     along, level = pl.readout.at(pace)
                     rbox = readout_box(line[0], line[1], along, level, self.readout.size)
-        boxes = {i: np.array(v[0]) for i, v in labels.items()}
-        if rbox is not None:
-            boxes["readout"] = np.array(rbox)
-        seg = None
-        if self.pair is not None and self.config.line_of_sight.show:
-            seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
-        resting = [i for i in labels if not pl.labels[i].evaluate([pace])[1][0]]
+                    out["readout"] = (np.array(rbox), (line[0] + line[1]) / 2, False)
+        return out
+
+    def drawn(self, pl: Plan) -> Drawn:
+        """Where every block is drawn over the whole file, worked out once
+        before drawing on a grid of 1/30 s of video (plus the moment before
+        each cut), so a frame depends on its time alone.
+
+        For each block in turn (twice round, each seeing where the others
+        are drawn) ``glide`` finds the cheapest way through the grid of its
+        offsets from where it hangs: near the place the plan gives it, never
+        over an aircraft, another block, a designator square or the title
+        and clock, nor out of the safe area where it can help it, and moving
+        at most ``max_speed``. Knowing what comes, it sets off in time to go
+        round what would cover it. The way found is smoothed (``smooth_runs``)
+        so the block eases from cell to cell.
+
+        At a cut, with ``cut = "hold"``, a block keeps its screen position
+        unless that is dear (``GLIDE_JUMP``: something under it there, or a
+        long way back to its place) and glides on from there; a block that
+        does not hold fades (``fade``), or jumps (``jump``).
+
+        The grid is of pace, independent of the frame rate and size, and
+        uses the reference projector, as the plan does."""
+        cfg = self.config.placement
+        speed_out = self.tempo.speed
+        step = DRAWN_STEP_S * speed_out
+        end = self.pace_duration
+        cuts = [c for c in self.cuts if 0 < c < end]
+        grid_t = np.arange(0.0, end, step)
+        for c in cuts:  # a cut replaces the grid's steps beside it
+            grid_t = grid_t[np.abs(grid_t - c) >= 0.5 * step]
+        times = np.unique(np.concatenate([grid_t, [end], cuts, [c - CUT_EPS for c in cuts]]))
+        times = times[(times >= 0) & (times <= end)]
+        n = len(times)
+        after_cut = np.zeros(n, bool)
+        for c in cuts:
+            after_cut[np.searchsorted(times, c)] = True
+        p = self.plan_projector
+        flight = np.asarray(self.tempo.flight(times), float)
+        views = [self.projector.view(float(t)) for t in times]
+        xy, pts, radius = p.arrays(flight, views)
+        keys = [*sorted(pl.labels), *(["readout"] if pl.readout is not None else [])]
+        target = {k: np.full((n, 2), np.nan) for k in keys}
+        refs = {k: np.full((n, 2), np.nan) for k in keys}
+        sizes = {k: np.full((n, 2), np.nan) for k in keys}
+        points, squares, lines = [], [], []
+        for k in range(n):
+            on = []
+            for a in range(len(self.members)):
+                ok = np.isfinite(xy[a, k]).all()
+                pts_a = pts[a, k][np.isfinite(pts[a, k]).all(axis=1)] if ok else np.zeros((0, 2))
+                on.append(OnScreen(self.members[a].key, xy[a, k], 1.0 if ok else math.nan, pts_a,
+                                   float(radius[a, k]) if ok else 0.0))  # fmt: skip
+            t = float(flight[k])
+            for key, (box, ref, _) in self._raw(t, float(times[k]), on, pl).items():
+                target[key][k] = box[:2] - ref
+                refs[key][k] = ref
+                sizes[key][k] = box[2:] - box[:2]
+            points.append([o.points for o in on if o.visible])
+            seg = None
+            if self.pair is not None and self.config.line_of_sight.show:
+                seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
+            if seg is not None:
+                m = max(2, math.ceil(float(np.linalg.norm(seg[1] - seg[0])) / GLIDE_LINE_STEP) + 1)
+                seg = seg[0] + np.linspace(0.0, 1.0, m)[:, None] * (seg[1] - seg[0])
+            lines.append(seg)
+            squares.append([_grow(q, 1.0) for q in self.squares(t, on)])
+        cell = cfg.max_speed * DRAWN_STEP_S / math.sqrt(2)  # a diagonal step at full speed
+        keepouts = [tuple(r) for r in self.keepouts]
+        offsets = {k: target[k].copy() for k in keys}
+        fresh = {k: np.zeros(n, bool) for k in keys}
+        for _ in range(2):
+            for key in keys:
+                if not np.isfinite(target[key]).any():
+                    continue
+                grid = OffsetGrid.around(target[key], cell)
+                others = [refs[o] + offsets[o] for o in keys if o != key]
+                other_sizes = [sizes[o] for o in keys if o != key]
+                hold = [None] * n
+                rest = {}  # the shift that holds a block, less the cells it takes on the grid
+                if cfg.cut == "hold":
+                    for k in np.nonzero(after_cut)[0]:
+                        before, now = refs[key][k - 1], refs[key][k]
+                        if np.isfinite(before).all() and np.isfinite(now).all():
+                            d = (before - now) / cell
+                            hold[k] = (round(d[1]), round(d[0]))
+                            rest[k] = (d - np.round(d)) * cell
+
+                def costs(k, key=key, grid=grid, others=others, other_sizes=other_sizes):
+                    if not np.isfinite(target[key][k]).all():
+                        return None
+                    # a square that comes or goes between steps is kept clear at both
+                    near = [k]
+                    if k > 0 and not after_cut[k]:
+                        near.append(k - 1)
+                    if k + 1 < n and not after_cut[k + 1]:
+                        near.append(k + 1)
+                    rects = keepouts + [q for j in near for q in squares[j]]
+                    for o, sz in zip(others, other_sizes, strict=True):
+                        if np.isfinite(o[k]).all():  # where the other box is drawn
+                            b = _inside(np.concatenate([o[k], o[k] + sz[k]]), self.safe)
+                            rects.append(_grow(tuple(b), SETTLE_GAP))
+                    return glide_costs(grid, refs[key][k], sizes[key][k], target[key][k],
+                                       points[k], rects, self.safe,
+                                       None if key == "readout" else lines[k])  # fmt: skip
+
+                found, fresh[key] = glide(grid, costs, n, after_cut, hold)
+                offsets[key] = smooth_runs(found, fresh[key] | after_cut)
+                for k, r in rest.items():  # a held block keeps its screen position exactly
+                    if not fresh[key][k]:
+                        e = k + 1
+                        while e < n and not after_cut[e] and np.isfinite(found[e]).all():
+                            e += 1
+                        offsets[key][k:e] += r * _fall(e - k, GLIDE_SMOOTH * 6)[:, None]
+        fades: dict = {k: [] for k in keys}
+        if cfg.cut != "jump":
+            for key in keys:
+                for k in np.nonzero(after_cut & fresh[key])[0]:
+                    fades[key].append(float(times[k]))
+        return Drawn(times, after_cut, offsets, fades, cfg.fade * speed_out)
+
+    def placed(self, t: float, on: list[OnScreen], pace: float | None = None):
+        """Label boxes, leaders and the readout box at flight time ``t`` and
+        pace ``pace`` (default ``t``) (ref px), settled inside the safe area,
+        off the title and clock and off each other."""
+        pace = t if pace is None else pace
+        pl = self.plan()
+        gap = self.config.label.gap
+        raw = self._raw(t, pace, on, pl)
+        labels = {k: (v[0], v[1], v[2]) for k, v in raw.items() if k != "readout"}
+        rbox = raw["readout"][0] if "readout" in raw else None
         squares = self.squares(t, on)
-        settled = settle(boxes, self.safe, self.keepouts, squares=squares,
-                         aircraft=[o.points for o in on if o.visible], line=seg,
-                         off_line=resting)  # fmt: skip
+        if pl.drawn is not None:  # correction = "steady": where the drawn path has it
+            settled = {}
+            for key, (box, ref, _) in raw.items():
+                off = pl.drawn.offset(key, pace)
+                if off is not None:
+                    box = np.concatenate([ref + off, ref + off + (box[2:] - box[:2])])
+                settled[key] = _inside(box, self.safe)
+        else:  # correction = "shortest": each frame on its own
+            boxes = {key: v[0] for key, v in raw.items()}
+            seg = None
+            if self.pair is not None and self.config.line_of_sight.show:
+                seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
+            resting = [i for i in labels if not pl.labels[i].evaluate([pace])[1][0]]
+            settled = settle(boxes, self.safe, self.keepouts, squares=squares,
+                             aircraft=[o.points for o in on if o.visible], line=seg,
+                             off_line=resting)  # fmt: skip
         # the leader is drawn to the box where it is drawn, settled
         for i, (_, anchor, bar_left) in labels.items():
             start, end = leader(anchor, on[i].points, settled[i], gap,
@@ -476,6 +642,15 @@ class Overlay:
         if rbox is not None:
             rbox = tuple(float(v) for v in settled["readout"])
         return labels, rbox
+
+    def alphas(self, pace: float, keys) -> dict:
+        """Opacity of each block of ``keys`` at ``pace`` that is fading at a
+        cut (the others are opaque)."""
+        drawn = self.plan().drawn
+        if drawn is None:
+            return {}
+        out = {k: drawn.alpha(k, pace) for k in keys}
+        return {k: a for k, a in out.items() if a < 1.0}
 
     def squares(self, t: float, on: list[OnScreen]) -> list[tuple]:
         """The designator squares drawn at ``t`` (ref px)."""
@@ -521,7 +696,9 @@ class Overlay:
             readout = (self.readouts.range_text(p), self.readouts.closure_text(p))
         contents = {i: self.content(i, t, p) for i in labels} if cfg.label.show else {}
         trails = self._trail_marks(t, view) if cfg.trail.style in ("dots", "line", "ribbon") else []
-        return Prepared(t, p, labels, rbox, seg, targets, readout, contents, trails)
+        keys = [*labels, *(["readout"] if rbox is not None else [])]
+        alphas = self.alphas(p, keys)
+        return Prepared(t, p, labels, rbox, seg, targets, readout, contents, trails, alphas)
 
     def paint(self, frame: np.ndarray, p: Prepared, coverage: np.ndarray | None = None):
         """Draw what ``prepare`` worked out over ``frame`` (H, W, 4) uint8 RGBA."""
@@ -544,13 +721,16 @@ class Overlay:
         for target in p.targets:
             draw_designator(pen, u, target.xy, target.radius, cfg.designator.pad)
         pen.flush()
-        if p.rbox is not None:
-            self.readout.draw(pen, u, p.rbox, *p.readout)
-            pen.flush()
-        for i, (box, start, end, bar_left) in p.labels.items():
-            if i in p.contents:
-                self.label.draw(pen, u, box, bar_left, start, end, p.contents[i])
+        alphas = p.alphas or {}
+        if p.rbox is not None and alphas.get("readout", 1.0) > 0:
+            with pen.opacity(alphas.get("readout", 1.0)):
+                self.readout.draw(pen, u, p.rbox, *p.readout)
                 pen.flush()
+        for i, (box, start, end, bar_left) in p.labels.items():
+            if i in p.contents and alphas.get(i, 1.0) > 0:
+                with pen.opacity(alphas.get(i, 1.0)):
+                    self.label.draw(pen, u, box, bar_left, start, end, p.contents[i])
+                    pen.flush()
         x0, y0, x1, _ = self.safe
         if cfg.title.show and not self.title.empty:
             self.title.draw(pen, u, x0, y0)
