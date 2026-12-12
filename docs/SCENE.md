@@ -1,7 +1,9 @@
 # 3D replay scene: plan
 
-Status: stage S1 built and S2 in progress on the branch `scene-3d` (the scene
-file, camera shots and several models are built; ground shadows are not). Read together with
+Status: on the branch `scene-3d`, stages S1, S2 and S3 are built (the scene
+file, camera shots, several models, ground shadows, the 2D layer and the
+scoring cone in 3D) and S6 in a first version; S4 and S5 are not built.
+Read together with
 [ARCHITECTURE.md](ARCHITECTURE.md). The project keeps its name for now; a
 rename is decided once the scene has proven itself.
 
@@ -124,7 +126,7 @@ the nose and which points up.
 
 ## 4. Stages
 
-### S1: minimum scene (now)
+### S1: minimum scene (built)
 
 One aircraft from an ACMI file, its trail, ground, sky and haze, an orbit
 camera; a PNG and an MP4; rendering speed measured.
@@ -138,7 +140,7 @@ STEP conversion as a command (`flight-hud model`, built): made once and
 reused while the file, the options and the converter stay the same. The
 scene file (TOML, built, see below): aircraft, models, colours, display
 scale, environment, camera shots over time, playback speed. Several aircraft
-and several models (built). Ground shadow (not yet).
+and several models (built). Ground shadows (built, see "Shadows" below).
 
 ## Scene file
 
@@ -337,9 +339,9 @@ scene kilometres wide.
 The 2D information layer over the rendered frame, from the look the owner
 chose among three studied directions (mock-ups in the working files):
 direction B, "ATC data block", with the title of direction C. Details in
-"Overlay" below. Not built yet: the scoring cone in 3D (a separate branch,
-`scene/cone.py`; the rule functions of `overlay/rules.py` are kept small to
-merge with it), user channels in labels.
+"Overlay" below. The scoring cone in 3D is built too (`scene/cone.py`, see
+"Scoring cone and sun"). Not built yet: user channels in labels and the
+head-to-head strip (`[overlay.strip]` is listed but refuses `show = true`).
 
 ### S4: picture in picture
 
