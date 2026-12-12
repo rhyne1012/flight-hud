@@ -236,8 +236,14 @@ bearing and height angle, distance chosen for the frame's shape and field of
 view, padded by each aircraft's drawn size), `chase` (behind and above one
 aircraft, turning with its heading or track), `fixed` (stands at a ground
 point given in metres north and east of the origin, looks at one aircraft or
-the centre of several, optional zoom to keep them in frame) and `top`
-(straight down, north or heading up, framed like `fit`). Rendering is
+the centre of several, optional zoom to keep them in frame, also straight
+overhead) and `top` (straight down, north or heading up, framed like `fit`).
+Where the ground stops a `fit` camera (a low or negative height angle), the
+eye moves out along the ground until the aircraft are in frame less the
+margin again. When none of the aircraft a shot frames has a position (a
+fleet's aircraft that are not drawn), the shot holds its view of the
+nearest time when one has; zoom and framing leave such aircraft out.
+Rendering is
 offline, so `fit`, `chase`, `fixed` and `top` look ahead: what they follow
 is smoothed by a zero-phase low-pass over `smooth` seconds (a Hann-weighted
 mean centred on the frame's time), and a distance or field of view that must
@@ -248,8 +254,9 @@ frame equals the clip's frame at that time. A mode is a small class in
 and options with a comment each.
 
 **Blends.** The target moves in a straight line; the eye moves about it in
-spherical coordinates (bearing the short way, height angle linearly,
-distance geometrically), so it never passes through the target and stays at
+spherical coordinates (bearing the short way at the blend's start, then
+the same way round for the whole blend even when moving shots come to stand
+opposite each other; height angle linearly; distance geometrically), so it never passes through the target and stays at
 least as high as the lower of the two height angles, and always above the
 ground. When both views keep the world's up at the top of the picture the
 horizon stays level. A view looking straight down (`top`) has north or a
@@ -261,7 +268,11 @@ ends without a jolt.
 **Keeping the aircraft in view** (`blend_keep`, on by default). Each shot
 frames some aircraft: the one an `orbit` or `chase` looks at, the group a
 `fit`, `top` or `fixed` keeps in frame. During a blend the union of both
-shots' aircraft is kept inside the frame less a margin of 0.25: one framed
+shots' aircraft is kept inside the frame less a margin (the shots' own
+`margin`, going from the first's to the second's; 0.25 for modes without
+one), and never asked to be in frame more than the shots themselves have
+it at that moment (eased between the two), so a blend between two equal
+views is that view: one framed
 by both shots throughout, one of the first shot only over the first half
 of the blend (then it may leave as the view arrives at the second shot),
 one of the second shot only from the middle on. Joining or leaving is
