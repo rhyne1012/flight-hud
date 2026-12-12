@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 ### Duel overlay
 
@@ -27,8 +27,7 @@
 
 ### Removed
 
-What the rename to flight-replay kept for the 0.4 releases is gone, so the
-next release is 0.5.0.
+What the rename to flight-replay kept for the 0.4 releases is gone.
 
 - The `flight-hud` command is no longer installed; use `flight-replay`.
   Upgrading removes the script, so there is nothing left to print a note:
