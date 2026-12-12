@@ -22,8 +22,11 @@
   A third, approved by the user on 2026-12-12: an animation of the HUD drawn
   from the anchor log `tests/anchors/stab-30s` over the synthetic sky and
   ground (`docs/images/hud.webp`) is shown in the README. It replaces the
-  GIF of the first exception, which is no longer in the repository; the
-  still of the first exception stays.
+  GIF of the first exception in the README; the still of the first
+  exception stays.
+  The four GIFs of release 0.4.0 stay in `docs/images/` although the README
+  no longer shows them: the 0.4.0 page on PyPI links to them on `main`.
+  Remove them once a later release's page has replaced it.
   Anchor logs (`tests/anchors/`, approved by the user on 2026-12-11) are the
   only flight logs in the repository: a few tens of seconds cut with
   `scripts/make_anchor.py`, which keeps no latitude, longitude, GPS or home
