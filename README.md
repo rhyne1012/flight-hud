@@ -6,10 +6,10 @@ Turn flight data into video that reads at a glance.
 
 ![A directed cut of a simulated one-on-one: over the attacker's shoulder through its scoring at a quarter speed, the camera rising to the view from above and coming back down behind the attacker, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
-*A simulated one-on-one, directed from a short scene file: a side view,
-over A's shoulder through its scoring at a quarter speed, a cut to the
-view from above, back in close at double speed, and the win held while
-the camera turns round it.*
+*A simulated one-on-one, directed from a short scene file: over A's
+shoulder through its scoring at a quarter speed, up to the view from
+above and back down in one camera move each, and the win held while the
+camera turns round it.*
 
 `flight-replay` draws instruments over onboard footage from a PX4 log,
 replays a one-on-one fight in 3D from an ACMI file, and shows hundreds of
@@ -66,8 +66,8 @@ plate between them gives range and closure.*
 
 ![Over the attacker's shoulder through its first pass, then the camera rising to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
-*4.6 s around A's scoring: over A's shoulder, then a cut to the view from
-above after the second pass.*
+*5.5 s around A's scoring: over A's shoulder, then the camera rises to
+the view from above.*
 
 ![Close-up at the win: the cone round B with its rim, the box round the aircraft being scored on, AIM 1.0 s boxed in A's data block, range and closure](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 

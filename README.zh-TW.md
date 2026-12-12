@@ -6,8 +6,8 @@
 
 ![模擬一對一纏鬥之導演剪輯：自攻擊方肩後以四分之一速度呈現其計分過程，攝影機連續上升至俯視，再下降回到攻擊方後方，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
-*依一份簡短場景檔導演之模擬一對一纏鬥：側面視角；A 肩後視角下以四分之一速度呈現其計分過程；
-切至俯視；以兩倍速度回到近距離；最後定格於勝負瞬間，攝影機同時環繞該機。*
+*依一份簡短場景檔導演之模擬一對一纏鬥：A 肩後視角下以四分之一速度呈現其計分過程；
+攝影機連續上升至俯視，再連續下降回到 A 後方；最後定格於勝負瞬間，攝影機同時環繞該機。*
 
 `flight-replay` 依據 PX4 飛行紀錄，於機上影片疊加儀表；依據 ACMI 檔，以三維方式重播一對一纏鬥；
 並可同時呈現數百架次模擬飛行。本工具為輕量之命令列程式，於無桌面環境之 Linux 即可執行。
@@ -54,7 +54,7 @@ uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 1
 
 ![越過攻擊方肩後拍攝其首次進入計分，隨後攝影機連續上升至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
-*A 計分前後 4.6 秒：越過 A 之肩後拍攝，第二次交會後切換為俯視。*
+*A 計分前後 5.5 秒：越過 A 之肩後拍攝，隨後攝影機連續上升至俯視。*
 
 ![勝負判定瞬間之特寫：籠罩 B 之計分錐及其邊緣、受鎖定飛機周圍之方框、A 資料框中加框之 AIM 1.0 s、距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 
