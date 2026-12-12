@@ -444,7 +444,7 @@ def test_counters_say_which_flights_they_count(tmp_path):
 
 def test_fleet_clip_frames_equal_standalone_frames(gpu, tmp_path, fleet_file):
     """The clip's frame path (submit, collect) gives the composer's frame."""
-    from flight_hud.scene.clip import render_frame_into
+    from flight_replay.scene.clip import render_frame_into
 
     data = scene_data(fleet_file, panel=[{"caption": "one"}, {"caption": "two"}])
     s = load_fleet_scene(tmp_path / "s.toml", data)
@@ -457,7 +457,7 @@ def test_fleet_clip_frames_equal_standalone_frames(gpu, tmp_path, fleet_file):
 
 def test_fleet_scene_renders_a_clip(gpu, tmp_path, fleet_file):
     """The whole clip path on a fleet scene, in this process and in the pool."""
-    from flight_hud.scene.clip import render_scene_clip
+    from flight_replay.scene.clip import render_scene_clip
 
     data = scene_data(fleet_file)
     data["output"] = {**data.get("output", {}), "start": 1.0, "end": 1.3, "fps": 10}

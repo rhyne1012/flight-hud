@@ -12,7 +12,7 @@ short text file, and an AI agent (or a person) writes it, checks it,
 previews it and renders it with a few commands. The look follows aviation
 displays, not games.
 
-![A simulated one-on-one in 3D: the attacker's scoring cone around the other aircraft, a data block beside each aircraft, range and closure between them](docs/images/duel.jpg)
+![A simulated one-on-one in 3D: the attacker's scoring cone around the other aircraft, a data block beside each aircraft, range and closure between them](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
 
 *A simulated one-on-one at the moment A scores: A's cone (10° off the
 nose, 20 to 40 m) holds B; each aircraft carries a data block, and the
@@ -28,11 +28,11 @@ heading, and the controller's commands next to the measured values. The
 lens, the camera mounting and the time offset between video and log are
 found from the picture itself.
 
-![The HUD over the onboard video of a real flight, in a left bank, with a chart of commanded against actual roll and pitch](docs/images/real-flight.jpg)
+![The HUD over the onboard video of a real flight, in a left bank, with a chart of commanded against actual roll and pitch](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
 *A real flight, banked 34° to the left (log 214 s). The same flight's data
-over a synthetic background: [GIF](docs/images/real-flight-data.gif); each
-part of the HUD labelled: [anatomy](docs/images/anatomy.jpg).*
+over a synthetic background: [GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif); each
+part of the HUD labelled: [anatomy](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg).*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # once per camera and mounting
@@ -51,12 +51,12 @@ over the shoulder, from above), a data block per aircraft, range and
 closure, scoring cones that turn colour when the target is inside, and the
 winner when one aircraft has held the other long enough.
 
-![Over the attacker's shoulder through its scoring, the second pass and a cut to the view from above](docs/images/duel-scoring.gif)
+![Over the attacker's shoulder through its scoring, the second pass and a cut to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
 
 *4.6 s around A's scoring: over A's shoulder, then a cut to the view from
 above after the second pass.*
 
-![Close-up at the win: the cone round B with its rim, the box round the aircraft being scored on, AIM 1.0 s boxed in A's data block, range and closure](docs/images/duel-details.jpg)
+![Close-up at the win: the cone round B with its rim, the box round the aircraft being scored on, AIM 1.0 s boxed in A's data block, range and closure](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 
 *The details at the win: the cone and the box round the aircraft being
 scored on; AIM (time on target) and HIT (time being targeted) in each data
@@ -115,13 +115,13 @@ in local metres: every flight drawn with its own aircraft and trail,
 coloured by a channel of the data, counted on screen, and laid out in a
 grid or in lanes so that each one shows only its own deviation.
 
-![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](docs/images/fleet.gif)
+![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
 
-![Ten groups of ten flights in lanes, with a count of flights near trim under each lane](docs/images/fleet.jpg)
+![Ten groups of ten flights in lanes, with a count of flights near trim under each lane](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 
 `[[panel]]` puts runs side by side at the same moment, on one colour scale:
 
-![The same hundred airframes flown two ways, side by side: mostly red on the left, mostly green on the right](docs/images/compare.jpg)
+![The same hundred airframes flown two ways, side by side: mostly red on the left, mostly green on the right](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/compare.jpg)
 
 A fleet scene is a scene file with a `[tracks]` table (`runs.npz` from
 `scripts/make_fleet.py`):

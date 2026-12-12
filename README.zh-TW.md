@@ -9,7 +9,7 @@
 本工具不提供互動式編輯器：場景為一份簡短之文字檔，由 AI 代理（或使用者）撰寫，
 再以數個指令檢查、預覽並輸出。畫面風格取法航空顯示器，而非電子遊戲。
 
-![模擬一對一纏鬥之三維畫面：攻擊方之計分錐籠罩另一架飛機，各機旁有資料框，兩機之間標示距離與接近率](docs/images/duel.jpg)
+![模擬一對一纏鬥之三維畫面：攻擊方之計分錐籠罩另一架飛機，各機旁有資料框，兩機之間標示距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
 
 *模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
 各機附有資料框，兩機之間之標牌顯示距離與接近率。*
@@ -22,10 +22,10 @@
 航向，以及控制器命令值與實測值之對照。鏡頭參數、相機安裝角度及影片與紀錄檔之時間差，
 皆由畫面本身推算。
 
-![HUD 疊加於真實飛行之機上影片，向左壓坡度，下方為滾轉與俯仰之命令值對實際值圖表](docs/images/real-flight.jpg)
+![HUD 疊加於真實飛行之機上影片，向左壓坡度，下方為滾轉與俯仰之命令值對實際值圖表](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
 *真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。同一趟飛行之資料繪於合成背景：
-[GIF](docs/images/real-flight-data.gif)；HUD 各部位之標示：[圖解](docs/images/anatomy.jpg)。*
+[GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif)；HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # 每組相機與安裝方式一次
@@ -42,11 +42,11 @@ flight-replay hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml 
 輸入 ACMI 檔，輸出經過導演之影片：由選定之攝影機（側視、越肩、俯視）分鏡拍攝，
 每架飛機附資料框，標示距離與接近率；目標進入計分錐時錐體變色，一方持續鎖定對方達規定時間即判定勝方。
 
-![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](docs/images/duel-scoring.gif)
+![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
 
 *A 計分前後 4.6 秒：越過 A 之肩後拍攝，第二次交會後切換為俯視。*
 
-![勝負判定瞬間之特寫：籠罩 B 之計分錐及其邊緣、受鎖定飛機周圍之方框、A 資料框中加框之 AIM 1.0 s、距離與接近率](docs/images/duel-details.jpg)
+![勝負判定瞬間之特寫：籠罩 B 之計分錐及其邊緣、受鎖定飛機周圍之方框、A 資料框中加框之 AIM 1.0 s、距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 
 *判定勝負時之細節：計分錐，以及受鎖定飛機周圍之方框；各資料框之 AIM（鎖定對方之時間）
 與 HIT（遭對方鎖定之時間），決定勝負時加框標示；R 為距離，VC 為接近率。*
@@ -100,13 +100,13 @@ flight-replay scene clip --scene duel.toml -o duel.mp4
 蒙地卡羅模擬、訓練回合或參數掃描之結果，以局部公尺座標之軌跡檔輸入：每架次皆繪出飛機與尾跡，
 依資料中之某一通道著色並於畫面上計數，且可排列為網格或分道，使每架次僅呈現其自身之偏差。
 
-![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](docs/images/fleet.gif)
+![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
 
-![十組各十架次之飛行分道排列，每道下方計數接近配平之架次](docs/images/fleet.jpg)
+![十組各十架次之飛行分道排列，每道下方計數接近配平之架次](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 
 `[[panel]]` 可將多組結果於同一時刻並排呈現，並使用同一色階：
 
-![同一批一百架機體以兩種方式飛行之並排比較：左側多為紅色，右側多為綠色](docs/images/compare.jpg)
+![同一批一百架機體以兩種方式飛行之並排比較：左側多為紅色，右側多為綠色](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/compare.jpg)
 
 含有 `[tracks]` 表之場景檔即為機隊場景（`runs.npz` 由 `scripts/make_fleet.py` 產生）：
 

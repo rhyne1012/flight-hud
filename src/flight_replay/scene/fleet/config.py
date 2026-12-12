@@ -568,7 +568,7 @@ class FleetScene:
 
     def frame_times(self) -> np.ndarray:
         """Scene times of the clip's frames (a fleet scene has no tempo yet)."""
-        from flight_hud.scene.clip import frame_times
+        from flight_replay.scene.clip import frame_times
 
         return frame_times(self.start, self.end, self.fps, self.speed)
 
