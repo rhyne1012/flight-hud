@@ -4,15 +4,15 @@
 
 [English](README.md)
 
+![模擬一對一纏鬥之導演剪輯：側面視角、攻擊方肩後視角下以四分之一速度呈現其計分過程、切至俯視、以兩倍速度回到近距離，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+
+*依一份簡短場景檔導演之模擬一對一纏鬥：側面視角；A 肩後視角下以四分之一速度呈現其計分過程；
+切至俯視；以兩倍速度回到近距離；最後定格於勝負瞬間，攝影機同時環繞該機。*
+
 `flight-replay` 依據 PX4 飛行紀錄，於機上影片疊加儀表；依據 ACMI 檔，以三維方式重播一對一纏鬥；
 並可同時呈現數百架次模擬飛行。本工具為輕量之命令列程式，於無桌面環境之 Linux 即可執行。
 本工具不提供互動式編輯器：場景為一份簡短之文字檔，由 AI 代理（或使用者）撰寫，
 再以數個指令檢查、預覽並輸出。畫面風格取法航空顯示器，而非電子遊戲。
-
-![模擬一對一纏鬥之三維畫面：攻擊方之計分錐籠罩另一架飛機，各機旁有資料框，兩機之間標示距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
-
-*模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
-各機附有資料框，兩機之間之標牌顯示距離與接近率。*
 
 ## 三種用途
 
@@ -41,6 +41,11 @@ flight-replay hud render flight.ulg a.mp4 b.mp4 -c camera.toml --sync sync.toml 
 
 輸入 ACMI 檔，輸出經過導演之影片：由選定之攝影機（側視、越肩、俯視）分鏡拍攝，
 每架飛機附資料框，標示距離與接近率；目標進入計分錐時錐體變色，一方持續鎖定對方達規定時間即判定勝方。
+
+![模擬一對一纏鬥之三維畫面：攻擊方之計分錐籠罩另一架飛機，各機旁有資料框，兩機之間標示距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
+
+*模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
+各機附有資料框，兩機之間之標牌顯示距離與接近率。*
 
 ![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
 
@@ -92,8 +97,21 @@ look = "rim"
 flight-replay scene clip --scene duel.toml -o duel.mp4
 ```
 
-慢動作功能正在加入：`[[tempo]]` 區段可於關鍵時刻前後放慢飛行，`[[hold]]` 可凍結某一瞬間，
-期間攝影機仍可移動（見 [docs/SCENE.md](docs/SCENE.md)，英文）。
+慢動作與定格僅需再加數行：下例將 A 之計分過程放慢為四分之一速度，並將勝負瞬間定格 2 秒，
+期間攝影機環繞 A（見 [docs/SCENE.md](docs/SCENE.md)「Slow motion and holds」，英文）：
+
+```toml
+[[tempo]]                      # A's scoring at a quarter speed
+from = 17.95
+to = 18.85
+rate = 0.25
+
+[[hold]]                       # the win frozen, the camera turning round A
+at = 18.85
+hold = 2.0
+orbit = 40
+caption = "A wins"
+```
 
 ### 3. 同時呈現大量模擬飛行
 

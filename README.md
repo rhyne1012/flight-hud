@@ -4,6 +4,13 @@ Turn flight data into video that reads at a glance.
 
 [繁體中文](README.zh-TW.md)
 
+![A directed cut of a simulated one-on-one: a side view, over the attacker's shoulder through its scoring at a quarter speed, a cut to the view from above, back in close at double speed, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+
+*A simulated one-on-one, directed from a short scene file: a side view,
+over A's shoulder through its scoring at a quarter speed, a cut to the
+view from above, back in close at double speed, and the win held while
+the camera turns round it.*
+
 `flight-replay` draws instruments over onboard footage from a PX4 log,
 replays a one-on-one fight in 3D from an ACMI file, and shows hundreds of
 simulated flights at once. It is a lightweight command-line tool that runs
@@ -11,12 +18,6 @@ on Linux without a desktop. There is no interactive editor: a scene is a
 short text file, and an AI agent (or a person) writes it, checks it,
 previews it and renders it with a few commands. The look follows aviation
 displays, not games.
-
-![A simulated one-on-one in 3D: the attacker's scoring cone around the other aircraft, a data block beside each aircraft, range and closure between them](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
-
-*A simulated one-on-one at the moment A scores: A's cone (10° off the
-nose, 20 to 40 m) holds B; each aircraft carries a data block, and the
-plate between them gives range and closure.*
 
 ## Three uses
 
@@ -50,6 +51,12 @@ An ACMI file in, a directed clip out: shots from chosen cameras (side view,
 over the shoulder, from above), a data block per aircraft, range and
 closure, scoring cones that turn colour when the target is inside, and the
 winner when one aircraft has held the other long enough.
+
+![A simulated one-on-one in 3D: the attacker's scoring cone around the other aircraft, a data block beside each aircraft, range and closure between them](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel.jpg)
+
+*A simulated one-on-one at the moment A scores: A's cone (10° off the
+nose, 20 to 40 m) holds B; each aircraft carries a data block, and the
+plate between them gives range and closure.*
 
 ![Over the attacker's shoulder through its scoring, the second pass and a cut to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
 
@@ -104,9 +111,22 @@ look = "rim"
 flight-replay scene clip --scene duel.toml -o duel.mp4
 ```
 
-Slow motion is being added: `[[tempo]]` ranges slow the flight down around
-a moment and `[[hold]]` freezes one, with the camera still moving
-([docs/SCENE.md](docs/SCENE.md)).
+Slow motion and holds are a few lines more: this slows A's scoring to a
+quarter and freezes the win for 2 s while the camera turns round A
+([docs/SCENE.md](docs/SCENE.md), "Slow motion and holds"):
+
+```toml
+[[tempo]]                      # A's scoring at a quarter speed
+from = 17.95
+to = 18.85
+rate = 0.25
+
+[[hold]]                       # the win frozen, the camera turning round A
+at = 18.85
+hold = 2.0
+orbit = 40
+caption = "A wins"
+```
 
 ### 3. Many simulated flights at once
 
