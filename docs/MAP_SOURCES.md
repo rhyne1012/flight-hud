@@ -1,8 +1,8 @@
 # Map tile sources
 
 What each candidate tile source allows, as read on 2026-12-10 from the pages
-linked below. `flight-hud` downloads the tiles for one flight's area once
-(`flight-hud tiles`), keeps them in a local cache and renders them into a
+linked below. `flight-replay` downloads the tiles for one flight's area once
+(`flight-replay hud tiles`), keeps them in a local cache and renders them into a
 video that may be published. A source is a built-in preset only if its terms
 allow all three. Terms change: read them again before relying on a source,
 and update this file when they change.

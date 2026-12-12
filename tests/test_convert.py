@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flight_hud.scene import convert  # must import without the CAD packages
+from flight_replay.scene import convert  # must import without the CAD packages
 
 pytest.importorskip("OCP")
 pytest.importorskip("fast_simplification")
@@ -314,7 +314,7 @@ def test_colors_kept_and_none_added(tmp_path):
     from OCP.TDocStd import TDocStd_Document
     from OCP.XCAFDoc import XCAFDoc_ColorSurf, XCAFDoc_DocumentTool
 
-    from flight_hud.scene.model import load_model
+    from flight_replay.scene.model import load_model
 
     doc = TDocStd_Document(TCollection_ExtendedString("test"))
     shapes = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
@@ -407,7 +407,7 @@ def test_missing_packages_give_one_clear_error(tmp_path):
         """
         import sys
         sys.modules["OCP"] = None  # import OCP now fails
-        from flight_hud.scene import convert
+        from flight_replay.scene import convert
         for call in (
             lambda: convert.list_parts("x.step"),
             lambda: convert.convert_step("x.step", "x.glb"),
@@ -416,7 +416,7 @@ def test_missing_packages_give_one_clear_error(tmp_path):
             try:
                 call()
             except convert.CadDependencyError as e:
-                assert "flight-hud[cad]" in str(e) and "OCP" in str(e), e
+                assert "flight-replay[cad]" in str(e) and "OCP" in str(e), e
             else:
                 raise AssertionError("no error")
         print("ok")
@@ -433,10 +433,10 @@ def test_missing_packages_give_one_clear_error(tmp_path):
 def test_cli_model_parts_and_convert(step_mm, tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
-    from flight_hud.scene.model import load_model
+    from flight_replay.cli import app
+    from flight_replay.scene.model import load_model
 
-    monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path / "data"))
     runner = CliRunner()
     r = runner.invoke(app, ["model", "parts", str(step_mm)])
     assert r.exit_code == 0, r.output

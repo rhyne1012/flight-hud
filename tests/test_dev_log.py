@@ -1,6 +1,6 @@
 """Checks against a real flight log, kept outside the repository.
 
-Set FLIGHT_HUD_DEV_ULOG to the path of a .ulg file to run them; they are
+Set FLIGHT_REPLAY_DEV_ULOG to the path of a .ulg file to run them; they are
 skipped otherwise (and always in CI).
 """
 
@@ -9,12 +9,12 @@ import os
 import numpy as np
 import pytest
 
-from flight_hud.source.report import build_report
-from flight_hud.source.ulog import load_ulog
-from flight_hud.timeline import build_flight, resolve_profile
+from flight_replay.source.report import build_report
+from flight_replay.source.ulog import load_ulog
+from flight_replay.timeline import build_flight, resolve_profile
 
-DEV_ULOG = os.environ.get("FLIGHT_HUD_DEV_ULOG")
-pytestmark = pytest.mark.skipif(not DEV_ULOG, reason="FLIGHT_HUD_DEV_ULOG not set")
+DEV_ULOG = os.environ.get("FLIGHT_REPLAY_DEV_ULOG")
+pytestmark = pytest.mark.skipif(not DEV_ULOG, reason="FLIGHT_REPLAY_DEV_ULOG not set")
 
 
 @pytest.fixture(scope="module")

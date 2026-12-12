@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from flight_hud.source.ulog import decode_release, load_ulog, stock_topics
+from flight_replay.source.ulog import decode_release, load_ulog, stock_topics
 from tests.conftest import DURATION_S
 
 

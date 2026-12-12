@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 import numpy as np
 import pytest
 
-from flight_hud.channels.registry import Kind
-from flight_hud.source.acmi import (
+from flight_replay.channels.registry import Kind
+from flight_replay.source.acmi import (
     AcmiError,
     load_acmi,
     local_ned,

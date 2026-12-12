@@ -1,13 +1,13 @@
 # ACMI input contract
 
 > **Draft proposal, for discussion.** This describes what the 3D scene
-> (`flight-hud scene ...`) reads from an ACMI file today, what it works out
+> (`flight-replay scene ...`) reads from an ACMI file today, what it works out
 > itself when a property is missing, and what a simulator writing ACMI files
 > for it should write. Nothing in the "Recommended output" section is fixed
 > yet; parts marked *proposal* are not read by the tool today.
 
 The format is Tacview's ACMI 2.2 text format. The reader is
-`src/flight_hud/source/acmi.py`; the scene uses its channels through
+`src/flight_replay/source/acmi.py`; the scene uses its channels through
 `scene/poses.py` (positions and attitudes), `scene/overlay/measure.py`
 (readouts), `scene/scoring.py` (the duel's scoring, which the overlay, the
 cones and `scene/events.py` read) and `scene/events.py`.
@@ -212,15 +212,15 @@ The recommended output (section 3) is led by what this tool needs, and a
 simulator can write whatever it is asked for. Later the same quantities
 should come from real flights logged by PX4, so each is checked here
 against what PX4 logs. The sources are those of the repository's own ULog
-reader: the stock profile `src/flight_hud/channels/profiles/px4.toml`
+reader: the stock profile `src/flight_replay/channels/profiles/px4.toml`
 (PX4 1.14 to 1.18; the first listed source present in a log wins) and the
-derivations of `src/flight_hud/channels/derive.py`. `source/ulog.py`
+derivations of `src/flight_replay/channels/derive.py`. `source/ulog.py`
 reads the container only; `source/px4_topics.txt` lists topic names, not
 fields. "To be verified" marks a topic that the repository does not map:
 named because `px4_topics.txt` lists it, its field and meaning not yet
 checked against a log.
 
-| ACMI property | flight-hud channel | uORB topic and field | Notes |
+| ACMI property | flight-replay channel | uORB topic and field | Notes |
 |---|---|---|---|
 | `T=` longitude, latitude | `lon`, `lat` | `vehicle_global_position.lon`, `.lat` | degrees; the estimator's fused position |
 | `T=` altitude | `alt.amsl` | `vehicle_global_position.alt` | m above mean sea level |

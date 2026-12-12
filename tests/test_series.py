@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from flight_hud.channels.registry import CHANNELS
-from flight_hud.channels.series import Series, interpolate, slerp
+from flight_replay.channels.registry import CHANNELS
+from flight_replay.channels.series import Series, interpolate, slerp
 
 
 def build(name, t, v):

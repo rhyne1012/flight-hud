@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.video.encode import Encoder, FfmpegError, check_nvenc, codec_args
+from flight_replay.cli import app
+from flight_replay.video.encode import Encoder, FfmpegError, check_nvenc, codec_args
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 runner = CliRunner()
@@ -116,7 +116,7 @@ def test_clip_command(flight_log, tmp_path, jobs):
     out = tmp_path / f"clip{jobs}.mp4"
     result = runner.invoke(
         app,
-        ["clip", flight_log, "--from", "11", "--to", "11.5", "--fps", "10",
+        ["hud", "clip", flight_log, "--from", "11", "--to", "11.5", "--fps", "10",
          "--size", "160x90", "--jobs", jobs, "-o", str(out)],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -129,7 +129,7 @@ def test_clip_with_nvenc(flight_log, tmp_path):
     out = tmp_path / "clip.mp4"
     result = runner.invoke(
         app,
-        ["clip", flight_log, "--from", "11", "--to", "11.5", "--fps", "10",
+        ["hud", "clip", flight_log, "--from", "11", "--to", "11.5", "--fps", "10",
          "--size", "256x144", "--jobs", "2", "--encoder", "nvenc", "-o", str(out)],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -139,16 +139,16 @@ def test_clip_with_nvenc(flight_log, tmp_path):
 
 def test_clip_range_is_checked(flight_log, tmp_path):
     result = runner.invoke(
-        app, ["clip", flight_log, "--from", "5", "--to", "99", "-o", str(tmp_path / "c.mp4")]
+        app, ["hud", "clip", flight_log, "--from", "5", "--to", "99", "-o", str(tmp_path / "c.mp4")]
     )
     assert result.exit_code == 2 and "log length" in result.output
 
 
 def test_clip_without_background_is_composited_over_black(flight_log):
-    from flight_hud.hud.layout import load_layout
-    from flight_hud.hud.renderer import Hud
-    from flight_hud.timeline import load_flight
-    from flight_hud.video.render import SyntheticSource
+    from flight_replay.hud.layout import load_layout
+    from flight_replay.hud.renderer import Hud
+    from flight_replay.timeline import load_flight
+    from flight_replay.video.render import SyntheticSource
 
     flight, hud = load_flight(flight_log), Hud(load_layout(), 320, 180)
     source = SyntheticSource(10.0, 10.0, None)

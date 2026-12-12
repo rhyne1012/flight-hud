@@ -15,10 +15,10 @@ import math
 import numpy as np
 import pytest
 
-from flight_hud.scene.overlay.config import OverlayConfig
-from flight_hud.scene.overlay.hold import Held, counter, hold
-from flight_hud.scene.overlay.measure import KT_MS, Craft, Measures, load_factor
-from flight_hud.scene.overlay.state import (
+from flight_replay.scene.overlay.config import OverlayConfig
+from flight_replay.scene.overlay.hold import Held, counter, hold
+from flight_replay.scene.overlay.measure import KT_MS, Craft, Measures, load_factor
+from flight_replay.scene.overlay.state import (
     AMBER,
     GREEN,
     MINUS,
@@ -27,7 +27,7 @@ from flight_hud.scene.overlay.state import (
     signed,
     units,
 )
-from flight_hud.scene.scoring import ScoringRule, in_zone, nose_axis, off_angle
+from flight_replay.scene.scoring import ScoringRule, in_zone, nose_axis, off_angle
 
 G = 9.80665
 BLUE = (0, 114, 178, 255)
@@ -233,7 +233,7 @@ def test_states_and_bar_colours():
 def test_hit_row_follows_the_opponent_scoring():
     """Time against an aircraft is the opponent's time on target: shown while
     above zero, amber (state.hit) only while it grows."""
-    from flight_hud.scene.overlay.state import Readouts
+    from flight_replay.scene.overlay.state import Readouts
 
     m = chase_measures()
     r = Readouts(m, units("aviation", "m"))
@@ -252,11 +252,11 @@ def duel_scene(config: OverlayConfig | None = None, size=(960, 540), seconds=10.
     ``Shot``s; a shot without blend is a cut), and their overlay (no
     renderer: the projector works from the tracks alone)."""
     pytest.importorskip("trimesh")
-    from flight_hud.scene.camera import Director, Fit, Tracks
-    from flight_hud.scene.model import placeholder_model
-    from flight_hud.scene.overlay import Member, Overlay
-    from flight_hud.scene.renderer import Aircraft
-    from flight_hud.scene.screen import Projector
+    from flight_replay.scene.camera import Director, Fit, Tracks
+    from flight_replay.scene.model import placeholder_model
+    from flight_replay.scene.overlay import Member, Overlay
+    from flight_replay.scene.renderer import Aircraft
+    from flight_replay.scene.screen import Projector
     from tests.test_scene_reference import circling_flight
 
     model = placeholder_model(2.0)
@@ -290,7 +290,7 @@ def directed_shots():
     view, a cut to a chase of A (B leaves and re-enters the frame), a blend
     to a top view through the merge, a cut to a chase of B, a blend back to
     a side view."""
-    from flight_hud.scene.camera import Chase, Fit, Shot, Top
+    from flight_replay.scene.camera import Chase, Fit, Shot, Top
 
     return [
         Shot(0.0, Fit(bearing=200.0, elevation=25.0, margin=0.25)),
@@ -306,7 +306,7 @@ def placement_faults(ov, times) -> list[tuple[float, object, str]]:
     or the readout outside the safe area, over the title or clock, over
     another label or the readout, over an aircraft or a designator square;
     a label at rest over the line of sight (moving, it may cross it)."""
-    from flight_hud.scene.overlay.placement import (
+    from flight_replay.scene.overlay.placement import (
         los_segment,
         outside,
         points_in,
@@ -349,7 +349,7 @@ def duel():
 
 
 def _boxes_at(ov, t):
-    from flight_hud.scene.overlay.layer import scaled
+    from flight_replay.scene.overlay.layer import scaled
 
     on = [scaled(o, 1 / ov.u) for o in ov.projector.at(t)]
     labels, rbox = ov.placed(t, on)
@@ -396,7 +396,7 @@ def test_offscreen_label_at_the_frame_edge():
     """In a chase of A, B leaves the frame: with ``offscreen = "edge"`` its
     label stays inside the safe area with its leader pointing to where B
     is; with "hide" it has none."""
-    from flight_hud.scene.camera import Chase, Shot
+    from flight_replay.scene.camera import Chase, Shot
 
     shots = [Shot(0.0, Chase(target="101", range=22.0, elevation=15.0, fov=40.0))]
     seen = {}
@@ -448,7 +448,7 @@ def test_frame_depends_on_its_time_alone():
     frame drawn or one of a clip's frames drawn in order (no state)."""
     _, ov_clip = duel_scene()
     _, ov_one = duel_scene()
-    from flight_hud.scene.clip import frame_times
+    from flight_replay.scene.clip import frame_times
 
     times = frame_times(0.0, 6.0, 10, 1.0)
     blank = np.zeros((540, 960, 4), np.uint8)
@@ -478,7 +478,7 @@ def test_overlay_options_switch_elements_off():
 def test_label_rows_and_hit_option():
     """The state row (AIM, HIT) adds height only while there is something to show,
     and ``hit = false`` drops HIT."""
-    from flight_hud.scene.overlay.elements import Content
+    from flight_replay.scene.overlay.elements import Content
 
     _, ov = duel_scene()
     lab = ov.label
@@ -511,8 +511,8 @@ def test_label_role_and_leader_options_do_what_they_say():
 
 
 def test_clock_text():
-    from flight_hud.scene.overlay.elements import Clock
-    from flight_hud.scene.overlay.look import clock_look
+    from flight_replay.scene.overlay.elements import Clock
+    from flight_replay.scene.overlay.look import clock_look
 
     c = Clock(clock_look("shadow", "BarlowSemiCondensed-Medium.ttf"), 30.0, 1)
     assert c.text(7.56) == "00:07.5"
@@ -532,7 +532,7 @@ def test_config_errors_name_the_key():
 
 
 def test_every_overlay_option_is_listed_with_help():
-    from flight_hud.scene.overlay.config import describe_overlay
+    from flight_replay.scene.overlay.config import describe_overlay
 
     items = describe_overlay()
     tables = {i["table"] for i in items}
@@ -546,7 +546,7 @@ def test_every_overlay_option_is_listed_with_help():
 def test_cli_lists_overlay_options():
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
+    from flight_replay.cli import app
 
     out = CliRunner().invoke(app, ["scene", "overlay"])
     assert out.exit_code == 0
@@ -555,7 +555,7 @@ def test_cli_lists_overlay_options():
 
 def test_chinese_title_draws():
     """A title in Chinese is drawn with the bundled Noto Sans TC subset."""
-    from flight_hud.hud.typeset import Face
+    from flight_replay.hud.typeset import Face
 
     face = Face("BarlowSemiCondensed-Medium.ttf", 30.0)
     runs, width = face.runs("空戰 duel 2")
@@ -566,7 +566,7 @@ def test_chinese_title_draws():
 def test_viterbi_moves_freely_at_a_cut():
     """At a cut (a shot change without a blend) any place may follow any
     other at no cost; elsewhere a move costs the switch."""
-    from flight_hud.scene.overlay.placement import viterbi
+    from flight_replay.scene.overlay.placement import viterbi
 
     costs = np.array([[0.0, 5.0, 9.0], [0.0, 5.0, 9.0], [9.0, 9.0, 0.0], [9.0, 9.0, 0.0]])
     stay = viterbi(costs, 100.0, np.zeros(4, bool))

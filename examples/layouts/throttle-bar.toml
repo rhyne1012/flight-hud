@@ -1,7 +1,7 @@
 # Example layout: a few built-in instruments plus one from an extension.
-# Built-in elements are listed with `flight-hud elements`; this layout's
+# Built-in elements are listed with `flight-replay hud elements`; this layout's
 # extension adds `throttle_bar` to that list:
-#   flight-hud elements --layout examples/layouts/throttle-bar.toml
+#   flight-replay hud elements --layout examples/layouts/throttle-bar.toml
 #
 # Extensions are Python files run when the layout is loaded: use only files
 # you trust. Paths are relative to this layout file.

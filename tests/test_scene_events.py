@@ -1,4 +1,4 @@
-"""`flight-hud scene events`: facts of a fight against hand-built tracks.
+"""`flight-replay scene events`: facts of a fight against hand-built tracks.
 
 The tracks are written as ACMI text from local metres (on the scene's
 sphere, as simulators do), so every expected time and range is worked out
@@ -15,10 +15,10 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.scene.config import Overrides, load_scene
-from flight_hud.scene.events import crossings, events_text, fight_events, from_scene, runs, turns
-from flight_hud.scene.frames import EARTH_RADIUS_M
+from flight_replay.cli import app
+from flight_replay.scene.config import Overrides, load_scene
+from flight_replay.scene.events import crossings, events_text, fight_events, from_scene, runs, turns
+from flight_replay.scene.frames import EARTH_RADIUS_M
 
 LAT0, LON0 = 10.0, 20.0
 RATE_HZ = 20
@@ -219,7 +219,7 @@ def test_worked_example_of_directing(tmp_path):
     import runpy
     import tomllib
 
-    from flight_hud.scene.config import parse_scene
+    from flight_replay.scene.config import parse_scene
 
     script = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "make_duel_acmi.py"))
     acmi = script["write"](tmp_path / "duel.acmi")

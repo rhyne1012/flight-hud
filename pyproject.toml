@@ -1,11 +1,31 @@
 [project]
-name = "flight-hud"
-version = "0.3.0"
-description = "HUD overlay for flight videos from PX4 ULog"
+name = "flight-replay"
+version = "0.1.0"
+description = "Flight replays: instruments over onboard footage from a PX4 log, a 3D replay of a fight from an ACMI file, many simulated flights from tracks"
 readme = "README.md"
 license = "BSD-3-Clause"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/flight_replay/hud/fonts/OFL*.txt"]
 requires-python = ">=3.11"
+authors = [{ name = "rhyne1012" }]
+keywords = [
+    "px4", "ulog", "hud", "flight-log", "video-overlay", "acmi", "tacview",
+    "3d-replay", "uav", "drone", "flight-test",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
     "numpy>=1.26",
     "pyulog>=1.1",
@@ -24,7 +44,7 @@ scene = [
     "rendercanvas>=3.1,<4",
     "trimesh>=4.4",
 ]
-# Making an aircraft mesh from CAD (STEP), once per model: `flight-hud model`.
+# Making an aircraft mesh from CAD (STEP), once per model: `flight-replay model`.
 # The CAD kernel is large (about 440 MB installed).
 cad = [
     "cadquery-ocp-novtk>=8.0.1,<9",
@@ -32,21 +52,36 @@ cad = [
     "trimesh>=4.4",
 ]
 
+[project.urls]
+Homepage = "https://github.com/rhyne1012/flight-replay"
+Documentation = "https://github.com/rhyne1012/flight-replay#readme"
+Source = "https://github.com/rhyne1012/flight-replay"
+Issues = "https://github.com/rhyne1012/flight-replay/issues"
+Changelog = "https://github.com/rhyne1012/flight-replay/blob/main/CHANGELOG.md"
+
 [project.scripts]
-flight-hud = "flight_hud.cli:main"
+flight-replay = "flight_replay.cli:main"
+# The former name, kept for one release: prints a note and runs the same app.
+flight-hud = "flight_replay.cli:main_old_name"
 
 [build-system]
 requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/flight_hud"]
+packages = ["src/flight_replay"]
+
+# The sdist carries the sources, tests, scripts and documents; the README's
+# pictures stay on GitHub (the page links them there), as do the repository's
+# working rules and workflows.
+[tool.hatch.build.targets.sdist]
+exclude = ["/docs/images", "/CLAUDE.md", "/.github", "/.python-version"]
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
-    "flight-hud[scene]",
+    "flight-replay[scene]",
 ]
 
 [tool.ruff]

@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
 
-from flight_hud.channels.derive import derive, quat_to_euler
-from flight_hud.channels.registry import CHANNELS
-from flight_hud.channels.series import Series
+from flight_replay.channels.derive import derive, quat_to_euler
+from flight_replay.channels.registry import CHANNELS
+from flight_replay.channels.series import Series
 from tests.conftest import euler_to_quat
 
 

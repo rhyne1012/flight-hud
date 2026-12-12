@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.hud.elements.base import UNIT_SYSTEMS, Frame
-from flight_hud.hud.elements.chart import nice_range
-from flight_hud.hud.elements.text import _with_units
-from flight_hud.hud.layout import Layout, LayoutError, builtin_layouts, load_layout
-from flight_hud.hud.renderer import Hud
-from flight_hud.timeline import load_flight
+from flight_replay.cli import app
+from flight_replay.hud.elements.base import UNIT_SYSTEMS, Frame
+from flight_replay.hud.elements.chart import nice_range
+from flight_replay.hud.elements.text import _with_units
+from flight_replay.hud.layout import Layout, LayoutError, builtin_layouts, load_layout
+from flight_replay.hud.renderer import Hud
+from flight_replay.timeline import load_flight
 
 runner = CliRunner()
 W, H = 640, 360
@@ -22,7 +22,7 @@ def flight(flight_log):
 
 
 def test_bundled_font():
-    from flight_hud.hud.style import StyleConfig, load_typeface
+    from flight_replay.hud.style import StyleConfig, load_typeface
 
     assert load_typeface(StyleConfig().font).getFamilyName() == "B612"
 
@@ -164,7 +164,7 @@ def test_aoa_chart_draws_the_vane_or_says_no_data(flight_log, tmp_path):
 def test_frame_and_sheet_commands(flight_log, tmp_path):
     out = tmp_path / "f.png"
     result = runner.invoke(
-        app, ["frame", flight_log, "--at", "12", "-o", str(out), "--size", "640x360"]
+        app, ["hud", "frame", flight_log, "--at", "12", "-o", str(out), "--size", "640x360"]
     )
     assert result.exit_code == 0, result.output
     assert out.stat().st_size > 1000
@@ -172,6 +172,7 @@ def test_frame_and_sheet_commands(flight_log, tmp_path):
     result = runner.invoke(
         app,
         [
+            "hud",
             "sheet",
             flight_log,
             "--times",
@@ -204,13 +205,13 @@ def test_frame_and_sheet_commands(flight_log, tmp_path):
     ],
 )
 def test_frame_errors(flight_log, tmp_path, args, message):
-    result = runner.invoke(app, ["frame", flight_log, "-o", str(tmp_path / "x.png"), *args])
+    result = runner.invoke(app, ["hud", "frame", flight_log, "-o", str(tmp_path / "x.png"), *args])
     assert result.exit_code == 2
     assert message in result.output
 
 
 def test_projection_puts_horizon_through_centre_when_level():
-    from flight_hud.hud.projection import Camera, View
+    from flight_replay.hud.projection import Camera, View
 
     cam = Camera(W, H, hfov_deg=90)
     view = View(cam, np.array([1.0, 0.0, 0.0, 0.0]))

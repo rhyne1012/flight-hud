@@ -26,7 +26,7 @@ import numpy as np
 def heavy_model(path: Path) -> int:
     import trimesh
 
-    from flight_hud.scene.model import merged, placeholder_model
+    from flight_replay.scene.model import merged, placeholder_model
 
     part = merged(placeholder_model(2.0))
     mesh = trimesh.Trimesh(part.positions, part.indices, process=False)
@@ -42,7 +42,7 @@ def main() -> None:
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--frames", type=int, default=30)
     a = ap.parse_args()
-    from flight_hud.scene.fleet.config import load_fleet_scene
+    from flight_replay.scene.fleet.config import load_fleet_scene
 
     make = runpy.run_path(str(Path(__file__).parent / "make_fleet.py"))
     tmp = Path(tempfile.mkdtemp(prefix="bench_fleet_"))

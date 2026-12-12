@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -22,12 +21,13 @@ import skia
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from flight_hud.hud.layout import ElementConfig, Layout, load_layout  # noqa: E402
-from flight_hud.hud.projection import earth_direction  # noqa: E402
-from flight_hud.hud.renderer import Hud  # noqa: E402
-from flight_hud.hud.style import load_typeface  # noqa: E402
-from flight_hud.preview import contact_sheet, to_image  # noqa: E402
-from flight_hud.timeline import load_flight  # noqa: E402
+from flight_replay.cache import data_dir  # noqa: E402
+from flight_replay.hud.layout import ElementConfig, Layout, load_layout  # noqa: E402
+from flight_replay.hud.projection import earth_direction  # noqa: E402
+from flight_replay.hud.renderer import Hud  # noqa: E402
+from flight_replay.hud.style import load_typeface  # noqa: E402
+from flight_replay.preview import contact_sheet, to_image  # noqa: E402
+from flight_replay.timeline import load_flight  # noqa: E402
 from tests.demo_flight import simulate  # noqa: E402
 from tests.ulogwriter import write_ulog  # noqa: E402
 
@@ -298,7 +298,7 @@ def map_sheet(flight, t: float) -> np.ndarray:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--log-dir", type=Path, default=os.environ.get("FLIGHT_HUD_DATA"))
+    parser.add_argument("--log-dir", type=Path, default=data_dir())
     args = parser.parse_args()
     log_dir = args.log_dir or Path(tempfile.mkdtemp())
     log = write_ulog(Path(log_dir) / "synthetic-demo.ulg", simulate())

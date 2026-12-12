@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from flight_hud.channels.mapping import (
+from flight_replay.channels.mapping import (
     Profile,
     ProfileError,
     apply_profile,
@@ -9,7 +9,7 @@ from flight_hud.channels.mapping import (
     merge,
     stock_profile,
 )
-from flight_hud.source.ulog import load_ulog
+from flight_replay.source.ulog import load_ulog
 
 
 def write(tmp_path, text, name="user.toml"):

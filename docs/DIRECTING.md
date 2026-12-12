@@ -16,7 +16,7 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
                                           +---------------------------------+
 ```
 
-1. **Facts.** `flight-hud scene events FIGHT.acmi` (or the scene file):
+1. **Facts.** `flight-replay scene events FIGHT.acmi` (or the scene file):
    duration, every scoring interval and who scores, time on target and the
    winner with the time of the win, closest approach, when the range
    crosses the zone's limits, merges, who is behind whom, each aircraft's
@@ -24,10 +24,10 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
 2. **Shots.** Mark the moments that matter (scoring, the win, merges, an
    aircraft getting behind the other) and give each a camera that shows it.
    Change shots between moments, not during them. Write the `[[shot]]`
-   tables (`flight-hud scene cameras` lists every option).
-3. **Check.** `flight-hud scene check duel.toml`, no GPU, a few seconds.
+   tables (`flight-replay scene cameras` lists every option).
+3. **Check.** `flight-replay scene check duel.toml`, no GPU, a few seconds.
    Fix every warning or know why you keep it (below).
-4. **Look.** `flight-hud scene preview --scene duel.toml -o sheet.png`,
+4. **Look.** `flight-replay scene preview --scene duel.toml -o sheet.png`,
    then open the PNG and look at it. 12 panels by default; `--at
    3.9,7.2,12.85` puts panels at the moments from step 1; `--strip 9.2
    --every 0.15` shows consecutive frames to judge a blend or a label
@@ -35,7 +35,7 @@ scene events  ->  write [[shot]]s  ->  scene check  ->  scene preview  ->  fix  
    start-up and the first frame's shader compilation; the overlay's plan
    takes about 1 s and is kept in the cache for the next run).
 5. **Fix** what you saw and go back to 3. Two or three rounds are normal.
-6. **Clip.** `flight-hud scene clip --scene duel.toml -o duel.mp4`
+6. **Clip.** `flight-replay scene clip --scene duel.toml -o duel.mp4`
    (`--jobs N`: processes making frames side by side, 4 by default; see
    "Know the machine").
 
@@ -145,8 +145,8 @@ Options worth knowing:
 to nose, then A chases B round a left turn and wins.
 
 ```
-uv run python scripts/make_duel_acmi.py $FLIGHT_HUD_DATA/work/example/duel.acmi
-uv run flight-hud scene events $FLIGHT_HUD_DATA/work/example/duel.acmi
+uv run python scripts/make_duel_acmi.py $FLIGHT_REPLAY_DATA/work/example/duel.acmi
+uv run flight-replay scene events $FLIGHT_REPLAY_DATA/work/example/duel.acmi
 ```
 
 The facts that matter (abridged):
@@ -233,8 +233,8 @@ aircraft as small marks 240 m apart: acceptable for an approach, or start
 the clip later with `[output] from = 2`. Then:
 
 ```
-uv run flight-hud scene preview --scene duel.toml -o sheet.png
-uv run flight-hud scene clip --scene duel.toml -o duel.mp4
+uv run flight-replay scene preview --scene duel.toml -o sheet.png
+uv run flight-replay scene clip --scene duel.toml -o duel.mp4
 ```
 
 ## Tempo: slow motion and holds

@@ -7,7 +7,7 @@ to build/reference-diff/.
 
 After a deliberate change to the look, regenerate and look at the result:
 
-    FLIGHT_HUD_UPDATE_REFERENCE=1 uv run pytest tests/test_reference.py
+    FLIGHT_REPLAY_UPDATE_REFERENCE=1 uv run pytest tests/test_reference.py
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from flight_hud.hud.layout import load_layout
-from flight_hud.hud.renderer import Hud
-from flight_hud.timeline import load_flight
+from flight_replay.hud.layout import load_layout
+from flight_replay.hud.renderer import Hud
+from flight_replay.timeline import load_flight
 from tests.demo_flight import simulate
 from tests.reference_images import REFERENCE, reference_or_update, write_diff
 from tests.ulogwriter import write_ulog
@@ -63,5 +63,5 @@ def test_reference_image(demo_flight, scene):
         out = write_diff(scene, expected, actual, changed)
         pytest.fail(
             f"{scene}: {changed.sum()} pixels changed ({changed.mean():.2%}); see {out}. "
-            "If the change is intended, regenerate with FLIGHT_HUD_UPDATE_REFERENCE=1."
+            "If the change is intended, regenerate with FLIGHT_REPLAY_UPDATE_REFERENCE=1."
         )

@@ -26,12 +26,12 @@
 - Use this project's own environment (`uv sync`, `uv run ...`). Do not borrow
   another project's environment.
 - Regenerable working files (inputs copied for development, caches, renders)
-  live outside the repository, in the directory named by `FLIGHT_HUD_DATA`.
+  live outside the repository, in the directory named by `FLIGHT_REPLAY_DATA`.
 - HUD elements draw only through `hud/draw.py` helpers so that every stroke
   and glyph has an outline.
 - Every instrument must stay selectable and extendable (the user's rule):
   each element is optional in the layout; variants of an instrument are
   options of one element, and unchosen variants are kept; every option has a
-  help comment so `flight-hud elements` lists it; new element types can be
-  added as extensions. See ARCHITECTURE "Adding an element".
+  help comment so `flight-replay hud elements` lists it; new element types
+  can be added as extensions. See ARCHITECTURE "Adding an element".
 - Do not copy code from other overlay tools.

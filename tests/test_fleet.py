@@ -9,16 +9,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flight_hud.scene.config import SceneError
-from flight_hud.scene.fleet.config import (
+from flight_replay.scene.config import SceneError
+from flight_replay.scene.fleet.config import (
     ColorOptions,
     ShowOptions,
     describe_fleet,
     load_fleet_scene,
     peek,
 )
-from flight_hud.scene.fleet.style import FleetStyle, colormap, hex_rgb
-from flight_hud.source.tracks import load_tracks
+from flight_replay.scene.fleet.style import FleetStyle, colormap, hex_rgb
+from flight_replay.source.tracks import load_tracks
 
 ROOT = Path(__file__).resolve().parents[1]
 FLEET_REFERENCE = ROOT / "tests" / "reference" / "scene"
@@ -180,7 +180,7 @@ def scene_data(fleet_file, **over):
 
 
 def test_fleet_renders_with_few_draw_calls(gpu, tmp_path, fleet_file):
-    from flight_hud.scene.fleet.renderer import ALPHA_STEP, COLOR_STEPS, is_drawn
+    from flight_replay.scene.fleet.renderer import ALPHA_STEP, COLOR_STEPS, is_drawn
 
     show = {"below_ground": "show", "after_end": "hold"}
     one = load_fleet_scene(tmp_path / "s.toml", scene_data(
@@ -259,7 +259,7 @@ def test_fleet_reference_image(gpu, tmp_path, fleet_file):
 
 
 def test_grid_ground_texture_has_lines():
-    from flight_hud.scene.environment import Grid, grid_texture, grid_uv
+    from flight_replay.scene.environment import Grid, grid_texture, grid_uv
 
     g = Grid(minor=10.0, major=50.0)
     tex = grid_texture(g, px=250)
@@ -274,7 +274,7 @@ def test_simplified_model_meets_the_budget():
     pytest.importorskip("trimesh")
     import trimesh
 
-    from flight_hud.scene.model import Model, Part, merged, placeholder_model, simplified
+    from flight_replay.scene.model import Model, Part, merged, placeholder_model, simplified
 
     base = placeholder_model(2.0)
     part = merged(base)
@@ -313,7 +313,7 @@ def tiny_fleet(path: Path, **extra) -> Path:
 
 
 def test_fleet_camera_sees_what_is_drawn(tmp_path):
-    from flight_hud.scene.fleet.renderer import camera_tracks, drawn_positions
+    from flight_replay.scene.fleet.renderer import camera_tracks, drawn_positions
 
     f = tiny_fleet(tmp_path / "f.npz", vis=np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]))
     s = load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(f)},
@@ -405,7 +405,7 @@ def test_panels_keep_their_own_model_and_shape(tmp_path):
 def test_scene_check_reads_every_panel(tmp_path):
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
+    from flight_replay.cli import app
 
     pytest.importorskip("trimesh")
     f = tiny_fleet(tmp_path / "f.npz")
@@ -423,7 +423,7 @@ def test_scene_check_reads_every_panel(tmp_path):
 
 
 def test_counters_say_which_flights_they_count(tmp_path):
-    from flight_hud.scene.fleet.annotate import counted
+    from flight_replay.scene.fleet.annotate import counted
 
     f = tiny_fleet(tmp_path / "f.npz", score=np.full((2, 3), 0.5),
                    vis=np.array([[1.0] * 3, [0.0] * 3]))  # fmt: skip

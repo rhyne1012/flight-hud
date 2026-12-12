@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from flight_hud.video.fit import nelder_mead, robust_lsq
+from flight_replay.video.fit import nelder_mead, robust_lsq
 
 
 def test_robust_lsq_ignores_outliers():

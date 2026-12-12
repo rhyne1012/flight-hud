@@ -1,5 +1,5 @@
-"""`flight-hud scene preview` (contact sheet) and the shot warnings of
-`flight-hud scene check`. Layout and captions without a GPU where possible;
+"""`flight-replay scene preview` (contact sheet) and the shot warnings of
+`flight-replay scene check`. Layout and captions without a GPU where possible;
 rendering with the ``gpu`` fixture at small sizes."""
 
 from __future__ import annotations
@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from flight_hud.cli import app
-from flight_hud.scene.camera import Chase, Director, Fit, Shot, Top
-from flight_hud.scene.sheet import (
+from flight_replay.cli import app
+from flight_replay.scene.camera import Chase, Director, Fit, Shot, Top
+from flight_replay.scene.sheet import (
     GAP,
     PanelInfo,
     compose,
@@ -112,8 +112,8 @@ def test_compose_layout_and_caption_colours():
 
 
 def test_render_sheet(gpu, tmp_path):
-    from flight_hud.scene.config import load_scene
-    from flight_hud.scene.sheet import render_sheet
+    from flight_replay.scene.config import load_scene
+    from flight_replay.scene.sheet import render_sheet
 
     write_acmi(tmp_path / "duel.acmi")
     (tmp_path / "s.toml").write_text(SCENE)
@@ -170,7 +170,7 @@ def test_cli_scene_check_warns_about_shots(tmp_path):
 
 
 def test_event_marks_lane():
-    from flight_hud.scene.sheet import Mark, event_marks, header_height
+    from flight_replay.scene.sheet import Mark, event_marks, header_height
 
     ev = {
         "aircraft": [{"key": "101", "name": "A"}, {"key": "102", "name": "B"}],
@@ -198,7 +198,7 @@ def test_event_marks_lane():
 
 
 def test_changes_in_scoring_are_warned():
-    from flight_hud.scene.shotcheck import changes_in_scoring
+    from flight_replay.scene.shotcheck import changes_in_scoring
 
     ev = {
         "aircraft": [{"key": "101", "name": "A"}],
@@ -220,9 +220,9 @@ def test_frame_pool_gives_the_frames_of_one_process(gpu, tmp_path):
     """``scene clip --jobs N``: frames made by worker processes (each with its
     own renderer and overlay, the plan made once) equal those made in order
     by one process, through the cuts and the blend."""
-    from flight_hud.scene.clip import frame_times, render_frame
-    from flight_hud.scene.config import load_scene
-    from flight_hud.scene.pool import FramePool
+    from flight_replay.scene.clip import frame_times, render_frame
+    from flight_replay.scene.config import load_scene
+    from flight_replay.scene.pool import FramePool
 
     write_acmi(tmp_path / "duel.acmi")
     (tmp_path / "s.toml").write_text(

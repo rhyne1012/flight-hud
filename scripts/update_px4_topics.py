@@ -1,4 +1,4 @@
-"""Regenerate src/flight_hud/source/px4_topics.txt from PX4 source trees.
+"""Regenerate src/flight_replay/source/px4_topics.txt from PX4 source trees.
 
 Usage: python scripts/update_px4_topics.py PX4_TREE [PX4_TREE ...]
 
@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "src/flight_hud/source/px4_topics.txt"
+OUT = Path(__file__).resolve().parents[1] / "src/flight_replay/source/px4_topics.txt"
 
 
 def topics_in(tree: Path) -> set[str]:

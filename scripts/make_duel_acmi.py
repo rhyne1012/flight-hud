@@ -66,7 +66,7 @@ def write(path: Path) -> Path:
         "0,ReferenceTime=2026-01-01T00:00:00Z",
         f"0,ReferenceLongitude={LON0}",
         f"0,ReferenceLatitude={LAT0}",
-        "0,Title=Synthetic duel (flight-hud example)",
+        "0,Title=Synthetic duel (flight-replay example)",
     ]
     static = {"101": ",Name=Glider,CallSign=A,Color=Blue,Pilot=Pursuit",
               "102": ",Name=Glider,CallSign=B,Color=Red,Pilot=Evader"}  # fmt: skip

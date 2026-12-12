@@ -10,14 +10,14 @@ import pytest
 pytest.importorskip("pygfx")
 pytest.importorskip("trimesh")
 
-from flight_hud.channels.derive import derive
-from flight_hud.channels.registry import CHANNELS
-from flight_hud.channels.series import Series
-from flight_hud.hud.background import PALETTES
-from flight_hud.hud.projection import euler_to_dcm
-from flight_hud.scene import environment as env
-from flight_hud.scene.camera import Orbit
-from flight_hud.scene.frames import (
+from flight_replay.channels.derive import derive
+from flight_replay.channels.registry import CHANNELS
+from flight_replay.channels.series import Series
+from flight_replay.hud.background import PALETTES
+from flight_replay.hud.projection import euler_to_dcm
+from flight_replay.scene import environment as env
+from flight_replay.scene.camera import Orbit
+from flight_replay.scene.frames import (
     EARTH_RADIUS_M,
     geodetic_to_ned,
     model_to_body,
@@ -26,13 +26,13 @@ from flight_hud.scene.frames import (
     quat_to_dcm_many,
     srgb_to_linear,
 )
-from flight_hud.scene.model import placeholder_model, vertex_normals
-from flight_hud.source.ulog import LogInfo
-from flight_hud.timeline import FlightData
+from flight_replay.scene.model import placeholder_model, vertex_normals
+from flight_replay.source.ulog import LogInfo
+from flight_replay.timeline import FlightData
 
 
 def test_cached_texture_round_trip(scene_cache, monkeypatch, tmp_path):
-    monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path))  # its own, empty cache
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path))  # its own, empty cache
     env.cached_texture.cache_clear()
     pal = PALETTES["dusk"]
     first = env.cached_texture("sky", pal)
@@ -173,7 +173,7 @@ def test_library_fov_is_exact():
     """The formula for pygfx's fov gives the vertical angle its projection matrix has."""
     import pygfx as gfx
 
-    from flight_hud.scene.renderer import library_fov
+    from flight_replay.scene.renderer import library_fov
 
     for size in [(320, 180), (180, 320), (1000, 1000)]:
         for view in [size, size[::-1]]:  # also when the frame's shape differs from the camera's
@@ -190,8 +190,8 @@ def test_overlay_projects_with_the_field_of_view_and_near_plane_drawn():
     uses what is drawn, and both clip at the same near distance."""
     import pygfx as gfx
 
-    from flight_hud.scene.renderer import library_fov
-    from flight_hud.scene.screen import drawn_fov
+    from flight_replay.scene.renderer import library_fov
+    from flight_replay.scene.screen import drawn_fov
 
     for size in [(180, 320), (320, 180), (1280, 160)]:
         aspect = size[0] / size[1]
@@ -205,7 +205,7 @@ def test_overlay_projects_with_the_field_of_view_and_near_plane_drawn():
     assert drawn_fov(40.0, 9 / 16) == 40.0
     import inspect
 
-    from flight_hud.scene import renderer
+    from flight_replay.scene import renderer
 
     assert "depth_range=(NEAR_M," in inspect.getsource(renderer.SceneRenderer.__init__)
 
@@ -223,7 +223,7 @@ def _magenta(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def test_render_frame(gpu):
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     flight = straight_flight(heading_deg=90.0, alt=60.0)
     ac = Aircraft(flight, placeholder_model(2.0), color="#ff2020", scale=4.0, trail_s=0)
@@ -249,7 +249,7 @@ def test_render_frame(gpu):
 @pytest.mark.parametrize("size", [(320, 180), (180, 320)])
 def test_field_of_view_is_vertical(gpu, size):
     """From above, the 8 m span at 40 m is as long as the vertical angle says."""
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     ac = Aircraft(straight_flight(), placeholder_model(2.0), color="#ff2020", scale=4.0, trail_s=0)
     cam = Orbit(range_m=40.0, bearing=180.0, elevation=89.9, fov=40.0)
@@ -260,7 +260,7 @@ def test_field_of_view_is_vertical(gpu, size):
 
 
 def test_trail_lies_behind(gpu):
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
 
     ac = Aircraft(straight_flight(), placeholder_model(2.0), color="#ff2020", trail_s=3.0)
     cam = Orbit(range_m=60.0, bearing=180.0, elevation=0.0)
@@ -270,10 +270,10 @@ def test_trail_lies_behind(gpu):
 
 
 def test_render_clip(gpu, tmp_path):
-    from flight_hud.scene.clip import render_clip
-    from flight_hud.scene.renderer import Aircraft, SceneRenderer
-    from flight_hud.video.encode import ffmpeg_path
-    from flight_hud.video.probe import probe
+    from flight_replay.scene.clip import render_clip
+    from flight_replay.scene.renderer import Aircraft, SceneRenderer
+    from flight_replay.video.encode import ffmpeg_path
+    from flight_replay.video.probe import probe
 
     try:
         ffmpeg_path()
@@ -311,8 +311,8 @@ def _acmi(path: Path) -> Path:
 def test_cli_scene_frame_and_clip(gpu, tmp_path):
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
-    from flight_hud.video.probe import probe
+    from flight_replay.cli import app
+    from flight_replay.video.probe import probe
 
     runner = CliRunner()
     acmi = _acmi(tmp_path / "duel.acmi")
@@ -332,7 +332,7 @@ def test_cli_scene_frame_and_clip(gpu, tmp_path):
 def test_cli_scene_errors(scene_cache, tmp_path):
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
+    from flight_replay.cli import app
 
     runner = CliRunner()
     acmi = _acmi(tmp_path / "duel.acmi")
@@ -353,7 +353,7 @@ def test_cli_scene_errors(scene_cache, tmp_path):
 def _pair():
     """A red aircraft flying east and a magenta one 40 m north of it flying west;
     they pass each other at 1.75 s."""
-    from flight_hud.scene.renderer import Aircraft
+    from flight_replay.scene.renderer import Aircraft
 
     model = placeholder_model(2.0)
     return [
@@ -381,8 +381,8 @@ def _check_blobs(img, view, aircraft, t, size, margin):
 
 @pytest.mark.parametrize("size", [(320, 180), (180, 320)])
 def test_fit_frame_shows_both_aircraft(gpu, size):
-    from flight_hud.scene.camera import Fit
-    from flight_hud.scene.renderer import SceneRenderer
+    from flight_replay.scene.camera import Fit
+    from flight_replay.scene.renderer import SceneRenderer
 
     aircraft = _pair()
     cam = Fit(bearing=200.0, elevation=25.0, margin=0.25)
@@ -392,8 +392,8 @@ def test_fit_frame_shows_both_aircraft(gpu, size):
 
 
 def test_top_frame_is_north_up(gpu):
-    from flight_hud.scene.camera import Top
-    from flight_hud.scene.renderer import SceneRenderer
+    from flight_replay.scene.camera import Top
+    from flight_replay.scene.renderer import SceneRenderer
 
     aircraft = _pair()
     r = SceneRenderer(aircraft, (0.0, 0.0, 0.0), size=(320, 240), camera=Top(margin=0.3),
@@ -409,8 +409,8 @@ def test_top_frame_is_north_up(gpu):
 def test_blend_frame_matches_the_projection(gpu):
     """Half-way through a blend into a top view, the renderer and the view's
     projection still agree (the turned up vector reaches the GPU camera)."""
-    from flight_hud.scene.camera import Director, Fit, Shot, Top
-    from flight_hud.scene.renderer import SceneRenderer
+    from flight_replay.scene.camera import Director, Fit, Shot, Top
+    from flight_replay.scene.renderer import SceneRenderer
 
     aircraft = _pair()
     d = Director([Shot(0.0, Fit(bearing=20.0, margin=0.4)), Shot(1.0, Top(margin=0.4), 2.0)])
@@ -421,7 +421,7 @@ def test_blend_frame_matches_the_projection(gpu):
 def test_cli_scene_file(gpu, tmp_path):
     from typer.testing import CliRunner
 
-    from flight_hud.cli import app
+    from flight_replay.cli import app
 
     runner = CliRunner()
     _acmi(tmp_path / "duel.acmi")
@@ -436,7 +436,7 @@ def test_cli_scene_file(gpu, tmp_path):
     r = runner.invoke(app, ["scene", "frame", "--scene", str(scene), "--at", "5", "-o", str(png)])
     assert r.exit_code == 0, r.output
     assert "shot 2, chase, 50% blended from shot 1" in r.output
-    from flight_hud.video.encode import ffmpeg_path
+    from flight_replay.video.encode import ffmpeg_path
 
     try:
         ffmpeg_path()

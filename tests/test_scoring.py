@@ -6,10 +6,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from flight_hud.scene.config import SceneError, parse_scene
-from flight_hud.scene.events import _duel
-from flight_hud.scene.overlay.measure import Craft, Measures
-from flight_hud.scene.scoring import (
+from flight_replay.scene.config import SceneError, parse_scene
+from flight_replay.scene.events import _duel
+from flight_replay.scene.overlay.measure import Craft, Measures
+from flight_replay.scene.scoring import (
     ScoringRule,
     ScoringTimeline,
     grid,
@@ -100,7 +100,7 @@ def test_win_inside_a_grid_step():
 def test_overlay_and_cone_agree_without_scoring_channels():
     """Without user.Scoring and user.ScoreTime both read the computed
     timeline: scoring from the start, won at 1 s."""
-    from flight_hud.scene.cone import scoring_level
+    from flight_replay.scene.cone import scoring_level
 
     crafts = _crafts(2.0)
     s = _timeline(crafts, 2.0)
@@ -153,7 +153,7 @@ def test_cone_target_is_the_chosen_opponent():
     """Three aircraft, the pair is A and C: A's cone follows C (60 m ahead),
     not the closer B (25 m), and B's cone stays idle."""
     pytest.importorskip("pygfx")
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     crafts = _crafts(3.0, layout=(("A", 0.0), ("B", 25.0), ("C", 60.0)))
     s = _timeline(crafts, 3.0, pair=(0, 2), rule=ScoringRule(max_range_m=70.0))
@@ -170,7 +170,7 @@ def test_cones_alone_compute_scoring_without_channels():
     """A renderer's cones without a scene timeline still score by the rule
     when the file has no scoring channels."""
     pytest.importorskip("pygfx")
-    from flight_hud.scene.cone import attach_cones
+    from flight_replay.scene.cone import attach_cones
 
     crafts = _crafts(3.0)
     for c in crafts:
@@ -215,7 +215,7 @@ def test_aliases_that_disagree_are_an_error():
 
 
 def test_no_overlay_keeps_the_rule():
-    from flight_hud.scene.config import Overrides, apply_overrides
+    from flight_replay.scene.config import Overrides, apply_overrides
 
     data = {"overlay": {"scoring": {"max_range": 60.0}}}
     config = parse_scene(apply_overrides(data, Overrides(no_overlay=True)))

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from flight_hud.source.tracks import (
+from flight_replay.source.tracks import (
     TrackError,
     continuous,
     grid_offsets,
@@ -194,7 +194,7 @@ def test_same_clock_keeps_its_grid(tmp_path):
 
 
 def test_exact_samples_at_a_flights_end_are_not_nan():
-    from flight_hud.source.tracks import TrackSet
+    from flight_replay.source.tracks import TrackSet
 
     t = np.array([0.0, 1.0, 2.0])
     pos = np.array([[[0.0, 0, -10], [1.0, 0, -10], [np.nan] * 3]])
@@ -210,7 +210,7 @@ def test_exact_samples_at_a_flights_end_are_not_nan():
 
 
 def test_a_single_sample_track_set_can_be_sampled():
-    from flight_hud.source.tracks import TrackSet
+    from flight_replay.source.tracks import TrackSet
 
     tr = TrackSet(np.array([3.0]), np.array([[[1.0, 2, -3]]]), np.array([[[1.0, 0, 0, 0]]]),
                   ["a"], {"s": np.array([[4.0]])})  # fmt: skip
