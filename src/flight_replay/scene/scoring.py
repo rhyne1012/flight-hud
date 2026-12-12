@@ -90,10 +90,15 @@ def grid(duration: float, grid_s: float = GRID_S) -> np.ndarray:
 
 def resolve_pair(keys: Sequence[str], chosen: Sequence[str] | None) -> tuple[int, int] | None:
     """The duel's two aircraft by their place in ``keys``: the chosen ACMI ids,
-    else the first two (None with fewer than two)."""
+    else the first two (None with fewer than two). The scene file, the
+    command line and callers alike: ValueError unless the chosen are two
+    different aircraft of ``keys``."""
     keys = list(keys)
     if chosen is None:
         return (0, 1) if len(keys) >= 2 else None
+    chosen = [str(k) for k in chosen]
+    if len(chosen) != 2 or chosen[0] == chosen[1]:
+        raise ValueError(f"pair: give two different ACMI ids, got {', '.join(chosen) or 'none'}")
     missing = [k for k in chosen if k not in keys]
     if missing:
         raise ValueError(f"pair: no aircraft {', '.join(missing)}; aircraft: {', '.join(keys)}")

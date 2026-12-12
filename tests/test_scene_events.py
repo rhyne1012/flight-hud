@@ -211,6 +211,8 @@ def test_cli_scene_events(tmp_path):
     assert "readouts  (where" in r.output and "g: computed from the trajectory" in r.output
     r = runner.invoke(app, ["scene", "events", str(acmi), "--pair", "101"])
     assert r.exit_code == 2 and "--pair needs two" in r.output
+    r = runner.invoke(app, ["scene", "events", str(acmi), "--pair", "101,101"])
+    assert r.exit_code == 2 and "two different" in r.output, r.output
 
 
 def test_worked_example_of_directing(tmp_path):

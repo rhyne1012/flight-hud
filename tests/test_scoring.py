@@ -56,6 +56,10 @@ def test_pair_resolution():
     assert resolve_pair(["1"], None) is None
     with pytest.raises(ValueError, match="no aircraft 9"):
         resolve_pair(["1", "2"], ["1", "9"])
+    with pytest.raises(ValueError, match="two different"):
+        resolve_pair(["1", "2"], ["1", "1"])
+    with pytest.raises(ValueError, match="two different"):
+        resolve_pair(["1", "2"], ["1"])
 
 
 # --- the end of the recording ---------------------------------------------------------
