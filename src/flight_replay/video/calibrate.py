@@ -120,6 +120,18 @@ def save_camera(path: str | Path, cam: CameraFile, note: str = "") -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+def camera_files(path: str | Path) -> list[Path]:
+    """The files loading the camera file ``path`` reads: the file and the
+    mask it names (for the output guard; a file that cannot be read names
+    nothing more)."""
+    path = Path(path)
+    try:
+        mask = tomllib.loads(path.read_text()).get("mask")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return [path]
+    return [path, path.parent / mask] if isinstance(mask, str) and mask else [path]
+
+
 def load_camera(path: str | Path) -> CameraFile:
     path = Path(path)
     try:

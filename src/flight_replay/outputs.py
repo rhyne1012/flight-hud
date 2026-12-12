@@ -3,6 +3,10 @@
 A command refuses, before any work, an output that is (or links to) one of the
 files it reads, and an output whose extension does not fit what it writes: a
 mistyped ``-o`` must never replace a flight log, a scene file or footage.
+The inputs include the files an input names: a camera file's mask
+(``calibrate.camera_files``), a layout's extensions (``layout.layout_files``),
+a model file's buffers, textures and material libraries
+(``model.model_files``).
 Pictures are written to a hidden file beside the output and moved into place
 when complete (``write_picture``), as the video encoder does.
 """
@@ -24,7 +28,9 @@ KINDS: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
-def _same(a: Path, b: Path) -> bool:
+def same_file(a: str | Path, b: str | Path) -> bool:
+    """Whether two names are one file: links, hard links and relative paths too."""
+    a, b = Path(a), Path(b)
     try:
         if a.exists() and b.exists():
             return os.path.samefile(a, b)
@@ -50,7 +56,7 @@ def check_output(
         if p is None:
             continue
         p = Path(p)
-        if _same(out, p):
+        if same_file(out, p):
             raise ValueError(
                 f"{flag} {out} is {label} ({p}), which this command reads: writing {what} "
                 "there would destroy it; choose another file"
