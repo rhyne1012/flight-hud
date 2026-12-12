@@ -61,6 +61,9 @@ name, with the 3D replay scene added. Install with
   file, ACMI or track file, model) and an output whose extension does not
   fit what it writes, naming both. Pictures, CSV tables and videos are
   written beside the output and moved into place when complete.
+- The clip commands (`hud clip`, `scene clip`) encode with NVENC where one
+  test frame encodes with it and with x264 otherwise (`--encoder auto`, the
+  default), and print which; `--encoder x264` or `nvenc` chooses.
 
 ### Changes from flight-hud 0.3.0
 
@@ -75,5 +78,7 @@ name, with the 3D replay scene added. Install with
   folder can be deleted).
 - The import package is `flight_replay` (HUD element extensions import
   from `flight_replay.hud.elements.base`).
+- `hud clip` defaults to `--encoder auto` (it was x264); `hud render`
+  still defaults to x264.
 - Help is plain text (no boxes), so names in brackets such as `[tracks]`
   show as written.
