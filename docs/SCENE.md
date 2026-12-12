@@ -395,7 +395,8 @@ diamond with the length) under the timeline; with `--video`, `--at` and
 
 **How slow motion shows** (`[overlay.tempo]`, options of one element; all
 kept): `readout` (the rate next to the clock, in its face: `1/4×`,
-`FREEZE` in a hold), `boxed` (and a white box round the clock while
+`FREEZE` in a hold; in `color`, cyan by default, which nothing else in
+the picture uses), `boxed` (and a white box round the clock while
 slowed, as a flight display boxes a changed value), `bars` (and thin dark
 bars easing in at the top and bottom of the picture), `desaturate` (and
 ground and sky lose part of their colour; the aircraft and the overlay

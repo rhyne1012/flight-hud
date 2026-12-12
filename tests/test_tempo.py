@@ -631,3 +631,17 @@ def test_a_cut_ends_only_the_moves_of_holds_before_it():
     a, b = base.eye - base.target, v.eye - v.target
     turned = math.degrees(math.atan2(b[1], b[0]) - math.atan2(a[1], a[0]))
     assert (turned + 180.0) % 360.0 - 180.0 == pytest.approx(-40.0)
+
+
+def test_rate_readout_colour_is_an_option():
+    """The rate is cyan unless the scene says otherwise; a bad colour is refused."""
+    import pytest
+    from pydantic import ValidationError
+
+    from flight_replay.scene.overlay.config import TempoOptions
+    from flight_replay.scene.overlay.elements import rgba
+
+    assert rgba(TempoOptions().color)[:3] == (0x4F, 0xE3, 0xF0)
+    assert rgba(TempoOptions(color="#fff").color)[:3] == (255, 255, 255)
+    with pytest.raises(ValidationError):
+        TempoOptions(color="cyan")

@@ -87,6 +87,14 @@ class TempoOptions(_Opts):
     readout: bool = True  # the rate next to the clock (all styles but none)
     format: Literal["fraction", "decimal"] = "fraction"  # rate as 1/4 or as 0.25, with a times sign
     hold_text: str = "FREEZE"  # the readout during a hold
+    color: str = Field(
+        "#4FE3F0",
+        pattern=r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+        description=(
+            "colour of the rate readout, #RRGGBB: cyan, which nothing else in the picture "
+            "uses, so it reads as its own kind of information (#FFFFFF for the clock's white)"
+        ),
+    )
     cap: float = Field(24.0, gt=4, le=200)  # cap height of the readout, px at 1080 lines
     amount: float = Field(1.0, ge=0, le=2)  # picture treatment's strength at full cue (1: as made)
     captions: bool = True  # show the caption lines of [[tempo]] and [[hold]] tables

@@ -38,7 +38,7 @@ import numpy as np
 
 from flight_replay.hud.draw import Pen, Rect, Shadow
 from flight_replay.hud.typeset import Face
-from flight_replay.scene.overlay.elements import scale_rect
+from flight_replay.scene.overlay.elements import rgba, scale_rect
 from flight_replay.scene.overlay.look import PLATE
 from flight_replay.scene.tempo import TimeMap, rate_text
 
@@ -182,8 +182,10 @@ class TempoCue:
             if self.readout:
                 text = self.o.hold_text if cue.rate == 0 else rate_text(cue.rate, self.o.format)
                 right = self._readout_right(x1, clock_shown)
-                pen.write(right * u, self._baseline(y0) * u, text,
-                          self.face.with_cap(self.face.cap * u), _alpha(WHITE, k), "right",
+                rgb = rgba(self.o.color)[:3]
+                face = self.face.with_cap(self.face.cap * u)
+                bl = self._baseline(y0)
+                pen.write(right * u, bl * u, text, face, _alpha(rgb, k), "right",
                           outline=self.look.outline * u, edge=(0, 0, 0, round(200 * k)),
                           shadow=self._shadow(u, k))  # fmt: skip
             if self.o.style == "boxed" and clock_shown:
