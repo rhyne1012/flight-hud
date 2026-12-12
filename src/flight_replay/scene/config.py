@@ -1213,8 +1213,16 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
     for i, h in enumerate(config.hold):
         if h.at > dur + 1e-9:
             problems.append(f"hold[{i}].at: {h.at:g} s is after the end of the file ({dur:.2f} s)")
+    from flight_replay.scene.tempo import TimeMap
+
+    try:  # (a wrong tempo or hold table is reported by the config itself)
+        tm = TimeMap([tp.as_tempo() for tp in config.tempo], [h.as_hold() for h in config.hold],
+                     out.speed)  # fmt: skip
+    except ValueError:
+        tm = TimeMap(speed=out.speed)
     for i, s in enumerate(shots):
         until = shots[i + 1].start if i + 1 < len(shots) else dur
+        video_s = (tm.pace(until, "left") - tm.pace(s.start, "left")) / tm.speed
         if s.start >= dur:
             problems.append(
                 f"shot {i + 1} (shot[{i}].from): {s.start:g} s is not before the end of the "
@@ -1225,6 +1233,14 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
             problems.append(
                 f"shot {i + 1} (shot[{i}].blend): {s.blend:g} s is longer than the shot "
                 f"({until - s.start:.2f} s); make it shorter or the shot longer"
+            )
+        elif until <= dur and s.clock == "video" and s.blend > video_s + 1e-9:
+            # the next shot would blend from this one's own view, not from where
+            # the camera is in mid-blend: the picture would jump
+            problems.append(
+                f"shot {i + 1} (shot[{i}].blend): {s.blend:g} s of video is longer than the "
+                f"shot ({video_s:.2f} s of video with its slow motion and holds); make it "
+                "shorter or the shot longer"
             )
         for key in s.camera.aircraft_keys():
             if key in shown_keys:

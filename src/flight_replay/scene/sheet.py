@@ -376,10 +376,12 @@ def render_sheet(
     infos = panel_infos(director, times)
     # on the timeline the last shot runs to the file's end (panels may lie past the clip's)
     ends = [s.start for s in scene.shots[1:]] + [scene.file.duration]
+    # a blend's length on the timeline in flight seconds (one of video may be shorter or longer)
     shots = [
-        (s.start if i else min(s.start, 0.0), s.blend, ends[i], s.camera.name)
+        (s.start if i else min(s.start, 0.0), director.blend_end(i) - s.start if i else 0.0,
+         ends[i], s.camera.name)
         for i, s in enumerate(scene.shots)
-    ]
+    ]  # fmt: skip
     marks: list[Mark] = []
     if events:
         from flight_replay.scene.events import fight_events, from_scene
