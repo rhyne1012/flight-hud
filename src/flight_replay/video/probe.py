@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from flight_replay.video.encode import FfmpegError
+from flight_replay.video.encode import FfmpegError, ffmpeg_failure
 
 
 def ffprobe_path() -> str:
@@ -69,7 +69,7 @@ def probe(path: str | Path) -> VideoInfo:
     ]  # fmt: skip
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        raise FfmpegError(f"ffprobe could not read {path}: {result.stderr.strip()}")
+        raise ffmpeg_failure(f"ffprobe could not read {path}", result.stderr)
     data = json.loads(result.stdout)
     streams = data.get("streams", [])
     video = [x for x in streams if x.get("codec_type") == "video"]

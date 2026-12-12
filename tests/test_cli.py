@@ -114,10 +114,10 @@ def test_command_layout():
     help_text = runner.invoke(app, ["--help"]).output
     for name in ("hud", "scene", "model", "inspect", "export", "channels"):
         assert name in help_text
-    assert "│ calibrate " not in help_text  # the old top-level forms are hidden
+    assert "  calibrate " not in help_text  # the old top-level forms are hidden
     hud_help = runner.invoke(app, ["hud", "--help"]).output
     for name in ("frame", "sheet", "clip", "sync", "calibrate", "check", "render", "tiles"):
-        assert f"│ {name} " in hud_help
+        assert f"\n  {name} " in hud_help
 
 
 def test_old_hud_commands_still_work_with_a_note():

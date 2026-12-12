@@ -19,12 +19,19 @@ def to_image(rgba: np.ndarray) -> skia.Image:
 
 
 def save_png(rgba: np.ndarray, path: str | Path) -> Path:
+    """Write a picture: JPEG when the name ends in .jpg or .jpeg, else PNG. It is
+    written beside ``path`` first and moved into place when complete."""
+    from flight_replay.outputs import write_atomic
+
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    to_image(rgba).save(str(path), skia.kPNG)
-    if not path.is_file():
-        raise OSError(f"could not write {path}")
-    return path
+    jpeg = path.suffix.lower() in (".jpg", ".jpeg")
+    image = to_image(rgba)
+    if jpeg:  # JPEG has no alpha: put the picture on black
+        image = to_image(np.dstack([rgba[..., :3], np.full(rgba.shape[:2], 255, np.uint8)]))
+    data = image.encodeToData(skia.kJPEG if jpeg else skia.kPNG, 92 if jpeg else 100)
+    if data is None:
+        raise OSError(f"could not encode the picture for {path}")
+    return write_atomic(path, bytes(data))
 
 
 def render_frame(
@@ -84,10 +91,10 @@ def contact_sheet(
 
 
 def default_jobs() -> int:
-    """Worker processes for clips: about three quarters of the CPUs."""
-    import os
+    """Worker processes for clips: about three quarters of the usable CPUs."""
+    from flight_replay.machine import usable_cpus
 
-    return max(1, (os.cpu_count() or 2) * 3 // 4 - 1)
+    return max(1, usable_cpus() * 3 // 4 - 1)
 
 
 def render_clip(

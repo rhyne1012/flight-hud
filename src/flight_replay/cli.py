@@ -24,9 +24,14 @@ from flight_replay.source.ulog import load_ulog
 from flight_replay.timeline import build_flight, load_flight, resolve_profile
 from flight_replay.video.encode import FfmpegError
 
+# Help text is plain text: names in brackets ([tracks], [[tempo]]) are table
+# names, not markup (Rich markup would swallow them).
+MARKUP = None
+
 app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,
+    rich_markup_mode=MARKUP,
     help="Flight replays. `hud`: instruments drawn over onboard footage from a PX4 log. "
     "`scene`: a 3D replay of a fight from an ACMI file, or of many simulated flights from "
     "tracks. `inspect`, `export` and `channels` read a PX4 log; `model` makes an aircraft "
@@ -34,6 +39,7 @@ app = typer.Typer(
 )
 hud_app = typer.Typer(
     no_args_is_help=True,
+    rich_markup_mode=MARKUP,
     help="The instrument overlay (HUD): frames and clips from a PX4 log over a synthetic "
     "background, and the overlay over onboard footage (sync, calibrate, check, render). "
     "`hud elements` lists the instruments and their options.",
@@ -84,6 +90,23 @@ def _layout(path: Path | None, units: str | None, camera: Path | None = None):
     if cam_file is not None:
         layout = layout.model_copy(update={"camera": cam_file.camera})
     return layout
+
+
+def _out(out: Path, kind: str, inputs, flag: str = "--out") -> Path:
+    """The output, refused when it is one of the inputs or its extension does not
+    fit what is written (``outputs.check_output``)."""
+    from flight_replay.outputs import check_output
+
+    return check_output(out, kind, inputs, flag)
+
+
+def _log_inputs(log, profile=None, layout=None, camera=None, videos=(), sync=None) -> list:
+    """What a HUD command reads, as (what, path) pairs for ``_out``."""
+    return [
+        ("the flight log", log), *(("a mapping profile", p) for p in profile or []),
+        ("the layout file", layout), ("the camera file", camera), ("the sync file", sync),
+        *(("the footage", v) for v in videos),
+    ]  # fmt: skip
 
 
 def _background(name: str) -> str | None:
@@ -145,6 +168,8 @@ def export(
 ) -> None:
     """Write channels sampled at a fixed rate to CSV, for checking against other tools."""
     with _errors():
+        if out is not None:
+            _out(out, "csv", _log_inputs(log, profile))
         flight = load_flight(log, profile or [])
         if channels:
             names = [c.strip() for c in channels.split(",") if c.strip()]
@@ -186,15 +211,25 @@ def export(
                 columns.append(v)
 
     label_index = dict(label_columns)
-    stream = out.open("w", newline="") if out else sys.stdout
+    if out:
+        from flight_replay.outputs import partial_path
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        partial = partial_path(out)  # moved over ``out`` once complete
+    stream = partial.open("w", newline="") if out else sys.stdout
     try:
         writer = csv.writer(stream)
         writer.writerow(header)
         for row in range(len(times)):
             writer.writerow(_cell(columns[i][row], label_index.get(i)) for i in range(len(columns)))
-    finally:
+    except BaseException:
         if out:
             stream.close()
+            partial.unlink(missing_ok=True)
+        raise
+    if out:
+        stream.close()
+        partial.replace(out)
     if out:
         typer.echo(f"{len(times)} rows, {len(header) - 1} columns written to {out}", err=True)
 
@@ -275,6 +310,7 @@ def frame(
     from flight_replay.preview import render_frame, save_png
 
     with _errors():
+        _out(out, "picture", _log_inputs(log, profile, layout))
         flight = load_flight(log, profile or [])
         rgba = render_frame(
             flight, _layout(layout, units), at, _size(size), _background(background)
@@ -304,6 +340,7 @@ def sheet(
     from flight_replay.preview import contact_sheet, save_png
 
     with _errors():
+        _out(out, "picture", _log_inputs(log, profile, layout))
         flight = load_flight(log, profile or [])
         ts = [float(x) for x in times.split(",") if x.strip()]
         for t in ts:
@@ -333,15 +370,15 @@ def clip(
     fps: Annotated[float, typer.Option(min=1, max=240, help="Frames per second.")] = 50.0,
     encoder: EncoderOpt = "x264",
     preset: PresetOpt = None,
-    jobs: Annotated[
-        int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
-    ] = None,
+    jobs: JobsOpt = None,
 ) -> None:
     """Render a short HUD video over a synthetic background (H.264 MP4)."""
+    from flight_replay.machine import jobs_note
     from flight_replay.preview import render_clip
     from flight_replay.video.encode import codec_args, ffmpeg_path
 
     with _errors():
+        _out(out, "video", _log_inputs(log, profile, layout))
         ffmpeg_path()
         codec_args(encoder, preset)
         flight = load_flight(log, profile or [])
@@ -349,6 +386,8 @@ def clip(
             raise ValueError(
                 f"--from/--to must satisfy 0 <= from < to <= {flight.duration:.1f} s (log length)"
             )
+        jobs = _jobs(jobs)
+        _say(jobs_note(jobs))
         n = render_clip(
             log, profile or [], _layout(layout, units), start, end, out, _size(size),
             _background(background), fps, jobs,
@@ -390,7 +429,14 @@ PresetOpt = Annotated[
     ),
 ]
 JobsOpt = Annotated[
-    int | None, typer.Option(min=1, help="Worker processes (default: about 3/4 of the CPUs).")
+    int | None,
+    typer.Option(
+        min=1,
+        help="Worker processes making frames side by side (default: about 3/4 of the CPUs "
+        "this process may use). Each keeps about one CPU core busy. The first line printed "
+        "names the jobs, the usable CPUs and the load average: on a busy machine (load "
+        "average near the usable CPU count) fewer jobs are as fast.",
+    ),
 ]
 
 
@@ -448,6 +494,7 @@ def sync(
     from flight_replay.video.sync import SyncError, align, save_sync, scan
 
     with _errors():
+        _out(out, "toml", _log_inputs(log, profile, camera=camera, videos=videos))
         try:
             flight = load_flight(log, profile or [])
             footage = Footage(videos)
@@ -510,6 +557,13 @@ def calibrate(
     with _errors():
         if lens not in ("fisheye", "pinhole"):
             raise ValueError("--lens must be fisheye or pinhole")
+        reads = _log_inputs(log, profile, layout, videos=videos)
+        _out(out, "toml", reads)
+        sync_path = _out(sync_out or out.parent / "sync.toml", "toml", reads, "--sync")
+        sheet_path = _out(out.with_suffix(".check.png"), "picture", reads, "the check sheet")
+        _out(out.with_suffix(".mask.png"), "picture", reads, "the mask")
+        if out.resolve() == sync_path.resolve():
+            raise ValueError(f"--out and --sync are both {out}: give them different files")
         try:
             flight = load_flight(log, profile or [])
             footage = Footage(videos)
@@ -517,10 +571,8 @@ def calibrate(
         except (CalibrationError, SyncError) as e:
             raise ValueError(str(e)) from None
         save_camera(out, cal.camera, note=f"From {', '.join(v.name for v in videos)}.")
-        sync_path = sync_out or out.parent / "sync.toml"
         save_sync(cal.sync, sync_path, log.name)
         lay = load_layout(layout).model_copy(update={"camera": cal.camera.camera})
-        sheet_path = out.with_suffix(".check.png")
         save_png(
             check_sheet(footage, flight, lay, cal.sync, check_times(footage, flight, cal.sync)),
             sheet_path,
@@ -571,6 +623,7 @@ def check(
     from flight_replay.video.probe import Footage
 
     with _errors():
+        _out(out, "picture", _log_inputs(log, profile, layout, camera, videos, sync_path))
         flight = load_flight(log, profile or [])
         footage = Footage(videos)
         s = _sync_for(videos, sync_path, offset)
@@ -624,12 +677,14 @@ def render(
     jobs: JobsOpt = None,
 ) -> None:
     """Render the HUD over the footage as an H.264 MP4."""
+    from flight_replay.machine import jobs_note
     from flight_replay.video.check import overlap
     from flight_replay.video.encode import codec_args
     from flight_replay.video.probe import Footage
     from flight_replay.video.render import frame_range, plan_output, render_video
 
     with _errors():
+        _out(out, "video", _log_inputs(log, profile, layout, camera, videos, sync_path))
         codec_args(encoder, preset)
         flight = load_flight(log, profile or [])
         footage = Footage(videos)
@@ -646,8 +701,10 @@ def render(
             footage.size, footage.fps, (k1 - k0) / footage.fps, width, quality, size_mb, has_sound
         )
         _say(f"{k1 - k0} frames, {plan.describe(encoder)}")
+        jobs = _jobs(jobs)
+        _say(jobs_note(jobs))
         n = render_video(
-            footage, log, profile or [], lay, s, t0, t1, out, plan, has_sound, _jobs(jobs),
+            footage, log, profile or [], lay, s, t0, t1, out, plan, has_sound, jobs,
             progress=lambda i, n: _say(f"frame {i}/{n}"), preset=preset, encoder=encoder,
         )  # fmt: skip
     size = out.stat().st_size / 1e6
@@ -728,10 +785,11 @@ def get_tiles(
 
 scene_app = typer.Typer(
     no_args_is_help=True,
+    rich_markup_mode=MARKUP,
     help="3D replay from an outside camera: aircraft, trails, ground and sky. A scene is "
     "described by one TOML file (--scene; see docs/SCENE.md) or by options alone. Options "
     "given on the command line override the scene file, which overrides the built-in "
-    "defaults. Rendering needs the extra flight-replay\\[scene] and a GPU (or a software Vulkan "
+    "defaults. Rendering needs the extra flight-replay[scene] and a GPU (or a software Vulkan "
     "driver); `scene check` and `scene cameras` need no GPU.",
 )
 app.add_typer(scene_app, name="scene")
@@ -898,6 +956,20 @@ def _load_fleet(scene: Path, o):
     return load_fleet_scene(scene, data)
 
 
+def _scene_inputs(scene_path: Path | None, s, acmi: Path | None = None, model=None) -> list:
+    """What a scene command reads, as (what, path) pairs for ``_out``: the scene
+    file, the ACMI or track files and the model files."""
+    items = [("the scene file", scene_path), ("the ACMI file", acmi), ("the model file", model)]
+    if getattr(s, "is_fleet", False):
+        configs = [p.config for p in s.panels]
+        items += [("the track file", c.tracks.file) for c in configs]
+    else:
+        configs = [s.config]
+        items.append(("the ACMI file", s.file.path))
+    items += [("a model file", m.file) for c in configs for m in c.models.values() if m.file]
+    return items
+
+
 def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
                elevation, fov, turn_rate, ground, background, size, no_overlay=False,
                **output):  # fmt: skip
@@ -970,6 +1042,7 @@ def scene_frame(
                 elevation, fov, turn_rate, ground, background, size, no_overlay,
             ),
         )  # fmt: skip
+        _out(out, "picture", _scene_inputs(scene, s, acmi, model))
         tm = s.tempo
         if (at is None) == (video is None):
             raise ValueError("give the frame's time with either --at (flight) or --video")
@@ -1069,6 +1142,7 @@ def scene_clip(
                 start=start, end=end, speed=speed, fps=fps,
             ),
         )  # fmt: skip
+        _out(out, "video", _scene_inputs(scene, s, acmi, model))
         from flight_replay.scene.clip import render_scene_clip
         from flight_replay.scene.pool import default_jobs, jobs_note
 
@@ -1150,7 +1224,7 @@ def scene_preview(
     ] = 480,
     columns: Annotated[int, typer.Option(min=1, help="Panels per row.")] = 4,
     overlay: Annotated[
-        bool, typer.Option("--overlay/--no-overlay", help="Draw the scene file's \\[overlay].")
+        bool, typer.Option("--overlay/--no-overlay", help="Draw the scene file's [overlay].")
     ] = True,
     supersample: Annotated[
         float, typer.Option(min=0.5, max=4, help="Samples per pixel each way (1 = cheapest).")
@@ -1173,6 +1247,7 @@ def scene_preview(
     with _errors():
         _scene_extra()
         s = _load_scene(scene, Overrides(input=acmi, no_overlay=not overlay))
+        _out(out, "picture", _scene_inputs(scene, s, acmi))
         lo = s.start if start is None else start
         hi = s.end if end is None else end
         if not 0.0 <= lo < hi <= s.file.duration + 1e-9:
@@ -1390,7 +1465,14 @@ def scene_events(
     from flight_replay.scene.config import Overrides, load_scene
     from flight_replay.scene.events import events_text, fight_events, from_scene
 
+    from flight_replay.scene.fleet.config import peek
+
     with _errors():
+        if source.suffix.lower() == ".toml" and peek(source) is not None:
+            raise ValueError(
+                f"{source} is a fleet scene (it has [tracks]): `scene events` reads the fight "
+                "of a duel scene or an ACMI file, so it does not apply here"
+            )
         if source.suffix.lower() == ".toml":
             s = load_scene(source)
         else:
@@ -1481,8 +1563,9 @@ def scene_overlay(
 
 model_app = typer.Typer(
     no_args_is_help=True,
+    rich_markup_mode=MARKUP,
     help="Make an aircraft mesh from CAD (STEP), once per model. Needs the extra "
-    "flight-replay\\[cad]. The scene then loads the mesh with `scene ... --model`.",
+    "flight-replay[cad]. The scene then loads the mesh with `scene ... --model`.",
 )
 app.add_typer(model_app, name="model")
 
@@ -1567,6 +1650,8 @@ def model_convert(
         "exclude": tuple(exclude or ()), "include": tuple(include) if include else None,
     }  # fmt: skip
     with _errors():
+        if out is not None:
+            _out(out, "mesh", [("the CAD file", src)])
         try:
             if out is None:
                 folder = (data_dir() or cache_root()) / "models" / src.stem

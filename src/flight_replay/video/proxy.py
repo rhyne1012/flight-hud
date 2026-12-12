@@ -15,7 +15,7 @@ from pathlib import Path
 
 from flight_replay.cache import cache_root
 from flight_replay.video.decode import output_size
-from flight_replay.video.encode import FfmpegError, ffmpeg_path
+from flight_replay.video.encode import FfmpegError, ffmpeg_failure, ffmpeg_path
 from flight_replay.video.horizon import ANALYSIS_WIDTH
 from flight_replay.video.probe import Footage, VideoInfo
 
@@ -47,7 +47,7 @@ def make_proxy(info: VideoInfo, width: int = ANALYSIS_WIDTH, hwaccel: str | None
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise FfmpegError(f"could not make an analysis copy of {info.path}: {result.stderr}")
+        raise ffmpeg_failure(f"could not make an analysis copy of {info.path}", result.stderr)
     tmp.replace(out)
     return out
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import multiprocessing as mp
+import os
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
@@ -37,6 +38,7 @@ from flight_replay.video.encode import (
     FfmpegError,
     check_nvenc,
     codec_args,
+    ffmpeg_failure,
     ffmpeg_path,
 )
 from flight_replay.video.probe import Footage
@@ -257,10 +259,12 @@ def render_frames(
                "-f", "concat", "-safe", "0", "-i", str(listing)]  # fmt: skip
         if audio is not None:
             cmd += ["-i", str(audio), "-map", "0:v", "-map", "1:a", "-shortest"]
-        cmd += ["-c", "copy", "-movflags", "+faststart", str(out)]
+        joined = tmpd / f"joined{out.suffix}"  # moved over ``out`` once complete
+        cmd += ["-c", "copy", "-movflags", "+faststart", str(joined)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            raise FfmpegError(f"could not join the pieces: {r.stderr.strip()}")
+            raise ffmpeg_failure(f"could not join the pieces of the video {out}", r.stderr)
+        os.replace(joined, out)
     return n
 
 
@@ -295,7 +299,7 @@ def _audio(footage: Footage, a: float, b: float, out: Path) -> Path | None:
             "-c:a", "aac", "-b:a", str(AUDIO_BITRATE), str(out)]  # fmt: skip
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        raise FfmpegError(f"could not extract the sound: {r.stderr.strip()}")
+        raise ffmpeg_failure("could not extract the sound of the footage", r.stderr)
     return out
 
 

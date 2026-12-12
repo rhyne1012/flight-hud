@@ -16,6 +16,16 @@ class FfmpegError(RuntimeError):
     """ffmpeg is missing or failed; the message says what to do."""
 
 
+def ffmpeg_failure(sentence: str, stderr: str | bytes | None, lines: int = 6) -> FfmpegError:
+    """An FfmpegError saying in plain words what failed, then ffmpeg's last lines."""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode(errors="replace")
+    tail = [x.rstrip() for x in (stderr or "").splitlines() if x.strip()][-lines:]
+    if not tail:
+        return FfmpegError(f"{sentence} (ffmpeg gave no message)")
+    return FfmpegError(f"{sentence}. ffmpeg's last lines:\n  " + "\n  ".join(tail))
+
+
 def ffmpeg_path() -> str:
     path = shutil.which("ffmpeg")
     if path is None:
@@ -90,10 +100,10 @@ def check_nvenc(crf: int | None = 18, bitrate: int | None = None) -> None:
            "-pix_fmt", "yuv420p", "-f", "null", "-"]  # fmt: skip
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        err = r.stderr.strip() or "no message"
-        raise FfmpegError(
+        raise ffmpeg_failure(
             "NVENC is not available here (it needs an NVIDIA GPU and an ffmpeg built with "
-            f"h264_nvenc); use --encoder x264.{_nvenc_hint(err)} ffmpeg said: {err}"
+            f"h264_nvenc); use --encoder x264.{_nvenc_hint(r.stderr)}",
+            r.stderr,
         )
 
 
@@ -163,9 +173,7 @@ class Encoder:
     def _fail(self) -> None:
         self._proc.wait()
         err = self._proc.stderr.read().decode(errors="replace").strip() if self._proc.stderr else ""
-        raise FfmpegError(
-            f"ffmpeg failed writing {self.path}: {err or 'no message'}{_nvenc_hint(err)}"
-        )
+        raise ffmpeg_failure(f"could not encode the video {self.path}.{_nvenc_hint(err)}", err)
 
     def abort(self) -> None:
         """Stop ffmpeg and remove what it wrote (``path`` itself is untouched)."""

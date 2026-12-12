@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 import numpy as np
 
-from flight_replay.video.encode import FfmpegError, ffmpeg_path
+from flight_replay.video.encode import ffmpeg_failure, ffmpeg_path
 from flight_replay.video.probe import Footage, VideoInfo
 
 
@@ -94,7 +94,7 @@ def _read(
         proc.wait()
         err = proc.stderr.read().decode(errors="replace").strip() if proc.stderr else ""
     if proc.returncode not in (0, -9) and k == 0:
-        raise FfmpegError(f"ffmpeg could not decode {info.path}: {err or 'no message'}")
+        raise ffmpeg_failure(f"could not decode {info.path}", err)
 
 
 def _frame_at(t: float, rate) -> int:
