@@ -151,7 +151,7 @@ colour and counters, and `group`, `label` (N,) as text.
 synthetic fleet:
 
 ```sh
-uv run python scripts/make_fleet.py "$FLIGHT_REPLAY_DATA/work/fleet/synthetic.npz" [--n 60] [--seed 0]
+uv run python scripts/make_fleet.py work/fleet/synthetic.npz [--n 60] [--seed 0]
 ```
 
 Arrays laid out for another tool (a forward distance `x` and a height `z`
