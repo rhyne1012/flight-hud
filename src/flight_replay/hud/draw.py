@@ -72,6 +72,7 @@ class Pen:
         self._prims: list[_Prim] = []
         self._clip: skia.Rect | skia.Path | None = None
         self._fonts: dict[float, skia.Font] = {}
+        self._opacity = 1.0
 
     # --- state ------------------------------------------------------------
 
@@ -96,6 +97,18 @@ class Pen:
             yield
         finally:
             self._clip = previous
+
+    @contextmanager
+    def opacity(self, alpha: float) -> Iterator[None]:
+        """Marks flushed inside are laid over the canvas as one group at
+        ``alpha`` (0 to 1): a fading element keeps its outlines under its
+        colours instead of showing through them."""
+        previous = self._opacity
+        self._opacity = previous * min(max(alpha, 0.0), 1.0)
+        try:
+            yield
+        finally:
+            self._opacity = previous
 
     def font(self, size: float) -> skia.Font:
         f = self._fonts.get(size)
@@ -386,6 +399,16 @@ class Pen:
         prims, self._prims = self._prims, []
         if not prims:
             return
+        if self._opacity < 1.0:
+            self.canvas.saveLayerAlpha(None, round(255 * self._opacity))
+            try:
+                self._flush(prims)
+            finally:
+                self.canvas.restore()
+            return
+        self._flush(prims)
+
+    def _flush(self, prims: list[_Prim]) -> None:
         s = self.style
         canvas = self.canvas
         for p in prims:  # backings and pictures first, under everything of this group

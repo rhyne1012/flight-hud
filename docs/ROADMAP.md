@@ -12,9 +12,6 @@ already built, with their acceptance results, are in [HISTORY.md](HISTORY.md).
   flight-hud's 0.1.0 to 0.3.0): a tag `v*` builds the package
   and publishes it to PyPI (`.github/workflows/release.yml`), once PyPI
   knows the repository as a trusted publisher.
-- A later version removes what the rename kept for one release: the
-  `flight-hud` command, the HUD commands at the top level (now under
-  `flight-replay hud`) and the `FLIGHT_HUD_DATA` variable.
 - Publishable sample log and footage, example configurations. When a flight
   with stock PX4 firmware and onboard video is available, a new anchor with
   footage replaces `tests/anchors/stab-30s/`.
@@ -44,18 +41,6 @@ can be chosen in the scene file.
   picture (possible today only as two groups with their own opacity in one
   track file); values that belong to the whole scene rather than to a
   flight; labels for every flight.
-- Calmer data blocks in the duel overlay (asked for by the owner): a block
-  sometimes changes place too abruptly and the eye tires following it. Move
-  blocks less often and more gently: a stronger preference for staying put,
-  a minimum dwell before the next move, longer eased moves along a path that
-  does not cross the aircraft, and across a cut or a fast blend a cross-fade
-  (or holding the block's screen position) instead of a jump. Measure it:
-  moves per minute and the largest per-frame displacement, before and after.
-  Known cause of the worst jumps (300 px and more in one frame): the plan
-  still routes a moving block across an aircraft, and the draw-time
-  correction pushes it off by the shortest way, which flips from one frame
-  to the next. Either the plan must not make such moves or a block in
-  motion may pass over things.
 - Camera work for fleet scenes: several shots, blends and holds as in the
   duel, plus ways to travel with the group.
 - In the duel overlay: user channels in labels and the head-to-head strip.

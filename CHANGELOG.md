@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.5.0
+
+### Duel overlay
+
+- Calmer data blocks. A block no longer jumps: before anything is drawn,
+  each block's way through the whole file is worked out so that it goes
+  round an aircraft, another block or a designator square in time and never
+  moves faster than `max_speed` (360 px per second of video at 1080 lines).
+  The jumps of 0.4 (up to 485 px in one frame on the duel, a block thrown to
+  the other side of its aircraft and back) came from a moving block being
+  pushed off an aircraft the shortest way in each frame on its own.
+- Blocks stay put longer: they rest `dwell` (1 s) after arriving, moving
+  costs more (`switch_cost` 400) and moves gather and lose speed.
+- At a camera cut a block keeps its place on the screen when it can
+  (`cut = "hold"`), else fades out and in (`fade`, 0.2 s); `cut = "fade"`
+  and `cut = "jump"` are the other choices.
+- New `[overlay.placement]` options `max_speed`, `switch_cost`,
+  `correction`, `cut` and `fade`; the placement of 0.4 is
+  `correction = "shortest"`, `cut = "jump"`, `max_speed = 0`,
+  `switch_cost = 150`, `dwell = 0.2`. `dwell` now counts from a block's
+  arrival.
+- `scripts/measure_blocks.py` reports, per block, the largest per-frame
+  change of its offset, moves per minute, the shortest rest, overlaps and
+  flips.
+
+### Removed
+
+What the rename to flight-replay kept for the 0.4 releases is gone.
+
+- The `flight-hud` command is no longer installed; use `flight-replay`.
+  Upgrading removes the script, so there is nothing left to print a note:
+  a shell then says the command is not found.
+- The HUD commands at the top level (`flight-replay frame`, `sheet`, `clip`,
+  `sync`, `calibrate`, `check`, `render`, `tiles`, `elements`) no longer
+  run. Each exits with code 2 and one line naming its new form, for
+  example ``error: frame moved to `flight-replay hud frame` in 0.4.0``.
+- `FLIGHT_HUD_DATA` is no longer read. Set alone (without
+  `FLIGHT_REPLAY_DATA`), it brings one warning naming `FLIGHT_REPLAY_DATA`,
+  and the working files go to the user's cache folder.
+
+### Fixed
+
+- The tests of STEP length units no longer depend on their order. The
+  test helper that writes STEP files asked for inches or metres before
+  OpenCascade's STEP settings existed in the process, so the first file
+  was written in millimetres. `model convert` itself was right: files in
+  different units converted one after another in one process keep their
+  own unit, report and scale (now tested in every order).
+
 ## 0.4.1
 
 No change to the program. The README's moving pictures are animated WebP

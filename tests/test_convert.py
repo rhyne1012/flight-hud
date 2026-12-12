@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -26,7 +27,11 @@ from OCP.BRep import BRep_Builder  # noqa: E402
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder  # noqa: E402
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # noqa: E402
 from OCP.Interface import Interface_Static  # noqa: E402
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # noqa: E402
+from OCP.STEPControl import (  # noqa: E402
+    STEPControl_AsIs,
+    STEPControl_Controller,
+    STEPControl_Writer,
+)
 from OCP.TopoDS import TopoDS_Compound  # noqa: E402
 
 BIG5_NAME = "圓柱"  # written as raw Big5 bytes, as a Chinese-locale CAD program does
@@ -51,7 +56,12 @@ def write_step(path, solids, names=None, unit="MM"):
     builder.MakeCompound(compound)
     for s in solids:
         builder.Add(compound, s)
-    Interface_Static.SetCVal_s("write.step.unit", unit)
+    # The STEP settings exist only once the STEP controller is set up; before
+    # that (the first file of a process) SetCVal_s fails quietly and the file
+    # would be written in millimetres.
+    STEPControl_Controller.Init_s()
+    if not Interface_Static.SetCVal_s("write.step.unit", unit):
+        raise ValueError(f"write.step.unit: {unit!r} not accepted")
     try:
         writer = STEPControl_Writer()
         writer.Transfer(compound, STEPControl_AsIs)
@@ -136,6 +146,78 @@ def test_units_to_metres(tmp_path, unit, names, unit_m, size_m):
     assert np.allclose(report.bounds_m, [[0, 0, 0], [size_m, 0.5 * size_m, 0.1 * size_m]])
     v, _, _ = next(iter(glb_meshes(tmp_path / "b.glb").values()))
     assert np.allclose(v.max(axis=0), [size_m, 0.5 * size_m, 0.1 * size_m])
+
+
+UNITS = {"MM": (["millimetre"], 0.001), "M": (["metre"], 1.0), "INCH": (["INCH"], 0.0254)}
+
+
+def _in_fresh_process(code: str) -> str:
+    """What ``code``, run in a new interpreter, prints after ``RESULT `` (the
+    STEP library writes its own messages to stdout too)."""
+    root = Path(__file__).parents[1]
+    done = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(root)},
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return next(line[7:] for line in done.stdout.splitlines() if line.startswith("RESULT "))
+
+
+@pytest.mark.parametrize("unit", ["INCH", "M"])
+def test_write_step_writes_the_unit_asked_for_as_the_first_file_of_a_process(tmp_path, unit):
+    """The helper's unit must hold even before anything else in the process
+    has touched OpenCascade's STEP settings (the order pytest -n gives)."""
+    out = _in_fresh_process(
+        f"""
+        import json
+        from pathlib import Path
+        from tests.test_convert import box, write_step
+        path = write_step(Path({str(tmp_path)!r}) / "b.step", [box(0, 0, 0, 1000, 500, 100)],
+                          unit={unit!r})
+        print("RESULT", json.dumps(path.read_text()))
+        """
+    )
+    text = json.loads(out)
+    if unit == "INCH":
+        assert "CONVERSION_BASED_UNIT('INCH'" in text
+    else:
+        assert "SI_UNIT($,.METRE.)" in text and "CARTESIAN_POINT('',(1.,0.5,0.1))" in text
+
+
+@pytest.mark.parametrize("order", [("MM", "INCH"), ("INCH", "MM"), ("M", "INCH", "MM")])
+def test_units_of_files_converted_one_after_another(tmp_path, order):
+    """Files in different units converted in one process, in this order: each
+    keeps its own unit in the report, the bounds and the GLB's vertices."""
+    for unit in set(order):
+        write_step(tmp_path / f"b_{unit}.step", [box(0, 0, 0, 1000, 500, 100)], unit=unit)
+    out = _in_fresh_process(
+        f"""
+        import json
+        from pathlib import Path
+        import numpy as np
+        import trimesh
+        from flight_replay.scene import convert
+        d, seen = Path({str(tmp_path)!r}), []
+        for unit in {list(order)!r}:
+            r = convert.convert_step(d / f"b_{{unit}}.step", d / f"b_{{unit}}.glb")
+            scene = trimesh.load(str(d / f"b_{{unit}}.glb"), process=False)
+            v = np.concatenate([g.vertices for g in scene.geometry.values()])
+            seen.append([unit, r.units["file_length_units"], r.units["file_unit_m"],
+                         r.bounds_m, [v.min(axis=0).tolist(), v.max(axis=0).tolist()]])
+        print("RESULT", json.dumps(seen))
+        """
+    )
+    seen = json.loads(out)
+    assert [s[0] for s in seen] == list(order)
+    for unit, names, unit_m, bounds, vertices in seen:
+        assert names == UNITS[unit][0], unit
+        assert unit_m == pytest.approx(UNITS[unit][1]), unit
+        assert np.allclose(bounds, [[0, 0, 0], [1.0, 0.5, 0.1]]), unit
+        assert np.allclose(vertices, [[0, 0, 0], [1.0, 0.5, 0.1]]), unit
 
 
 def test_unit_override(step_mm, tmp_path):

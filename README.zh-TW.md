@@ -231,6 +231,8 @@ uv run flight-replay --help
 額外套件 `cad`（約 440 MB）僅用於轉換 STEP 模型。工作檔案（快取、轉換後之模型）於設定
 `FLIGHT_REPLAY_DATA` 時存放於其所指定之目錄；此變數並非必要，未設定時存放於
 `~/.cache/flight-replay`（或 `$XDG_CACHE_HOME/flight-replay`）。
+自 flight-hud（0.4.0 之前）升級者請注意：指令名稱為 `flight-replay`，HUD 相關指令位於
+`flight-replay hud` 之下（如 `flight-replay hud frame`），且不再讀取 `FLIGHT_HUD_DATA`。
 
 ## 輸入
 

@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import os
 import sys
 
 import numpy as np
@@ -121,45 +122,64 @@ def test_command_layout():
         assert f"\n  {name} " in hud_help
 
 
-def test_old_hud_commands_still_work_with_a_note():
-    result = runner.invoke(app, ["elements"])
-    assert result.exit_code == 0, result.output
-    assert "flight_director" in result.output
-    assert "`flight-replay elements` is now `flight-replay hud elements`" in result.stderr
-    assert "is now" not in runner.invoke(app, ["hud", "elements"]).stderr
+OLD_TOP_LEVEL = (
+    "frame", "sheet", "clip", "sync", "calibrate", "check", "render", "tiles", "elements",
+)  # fmt: skip
 
 
-def test_old_command_name(monkeypatch, capsys):
+@pytest.mark.parametrize("name", OLD_TOP_LEVEL)
+def test_old_top_level_hud_commands_name_the_new_form(name):
+    for args in ([name], [name, "flight.ulg", "--at", "12", "-o", "x.png"], [name, "--help"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, (args, result.output)
+        assert result.stdout == ""
+        assert result.stderr == f"error: {name} moved to `flight-replay hud {name}` in 0.4.0\n"
+    assert "moved" not in runner.invoke(app, ["hud", name, "--help"]).output
+
+
+def test_no_flight_hud_command():
+    import tomllib
+    from pathlib import Path
+
     from flight_replay import cli
 
-    monkeypatch.setattr("sys.argv", ["flight-hud", "--version"])
-    with pytest.raises(SystemExit) as stop:
-        cli.main_old_name()
-    assert stop.value.code == 0
-    out = capsys.readouterr()
-    assert "flight-replay 0.4.1" in out.out
-    assert out.err.count("\n") == 1 and "`flight-hud` is now `flight-replay`" in out.err
-
-    monkeypatch.setattr(cli, "_prog", "flight-replay")
-    monkeypatch.setattr("sys.argv", ["flight-hud", "elements"])
-    with pytest.raises(SystemExit):
-        cli.main_old_name()
-    err = capsys.readouterr().err
-    assert err.count("\n") == 1 and "`flight-hud elements` is now" in err
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert project["project"]["scripts"] == {"flight-replay": "flight_replay.cli:main"}
+    assert not hasattr(cli, "main_old_name")
 
 
-def test_data_folder_variable_and_its_old_name(monkeypatch, tmp_path):
+def test_data_folder_variable(monkeypatch, tmp_path):
+    from flight_replay.cache import cache_root, data_dir
+
+    monkeypatch.delenv("FLIGHT_HUD_DATA", raising=False)
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path / "new"))
+    assert data_dir() == tmp_path / "new" and cache_root() == tmp_path / "new" / "cache"
+    monkeypatch.delenv("FLIGHT_REPLAY_DATA")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    assert data_dir() is None and cache_root() == tmp_path / "xdg" / "flight-replay"
+
+
+def test_old_data_variable_is_not_read_and_warns_once(monkeypatch, tmp_path, capsys):
     from flight_replay.cache import cache_root, data_dir
 
     monkeypatch.delenv("FLIGHT_REPLAY_DATA", raising=False)
     monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path / "old"))
-    assert data_dir() == tmp_path / "old" and cache_root() == tmp_path / "old" / "cache"
-    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path / "new"))
-    assert data_dir() == tmp_path / "new"
-    monkeypatch.delenv("FLIGHT_REPLAY_DATA")
-    monkeypatch.delenv("FLIGHT_HUD_DATA")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     assert data_dir() is None and cache_root() == tmp_path / "xdg" / "flight-replay"
+    err = capsys.readouterr().err
+    assert err == "warning: FLIGHT_HUD_DATA is no longer read; set FLIGHT_REPLAY_DATA instead\n"
+    # the variable is dropped from the environment, so worker processes stay quiet too
+    assert "FLIGHT_HUD_DATA" not in os.environ
+    assert data_dir() is None and capsys.readouterr().err == ""
+
+
+def test_old_data_variable_is_ignored_quietly_beside_the_new_one(monkeypatch, tmp_path, capsys):
+    from flight_replay.cache import data_dir
+
+    monkeypatch.setenv("FLIGHT_REPLAY_DATA", str(tmp_path / "new"))
+    monkeypatch.setenv("FLIGHT_HUD_DATA", str(tmp_path / "old"))
+    assert data_dir() == tmp_path / "new"
+    assert capsys.readouterr().err == ""
 
 
 def test_fontconfig_warnings_about_unknown_elements_are_dropped_only():

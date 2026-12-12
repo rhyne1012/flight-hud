@@ -1,6 +1,6 @@
 [project]
 name = "flight-replay"
-version = "0.4.1"
+version = "0.5.0"
 description = "Flight replays: instruments over onboard footage from a PX4 log, a 3D replay of a fight from an ACMI file, many simulated flights from tracks"
 readme = "README.md"
 # The code is BSD-3-Clause; the bundled fonts (src/flight_replay/hud/fonts/)
@@ -63,8 +63,6 @@ Changelog = "https://github.com/rhyne1012/flight-replay/blob/main/CHANGELOG.md"
 
 [project.scripts]
 flight-replay = "flight_replay.cli:main"
-# The former name, kept for one release: prints a note and runs the same app.
-flight-hud = "flight_replay.cli:main_old_name"
 
 [build-system]
 requires = ["hatchling>=1.26"]
