@@ -851,12 +851,41 @@ def _scene_extra():
 
 
 def _load_scene(scene: Path | None, overrides):
+    """A duel scene, or a fleet scene when the scene file has [tracks]."""
     from flight_hud.scene.config import load_scene
 
     if overrides.palette is not None and overrides.palette not in PALETTES:
         choices = ", ".join(PALETTES)
         raise ValueError(f"unknown background {overrides.palette!r}; choose from {choices}")
+    from flight_hud.scene.fleet.config import peek
+
+    if peek(scene) is not None:
+        return _load_fleet(scene, overrides)
     return load_scene(scene, overrides)
+
+
+def _load_fleet(scene: Path, o):
+    """A fleet scene with the command-line options that apply to it over the file."""
+    from flight_hud.scene.config import apply_overrides
+    from flight_hud.scene.fleet.config import load_fleet_scene, read_fleet_data
+
+    duel_only = {
+        "the ACMI argument": o.input, "--model": o.model, "--nose": o.nose, "--up": o.up,
+        "--scale": o.scale, "--span": o.span, "--trail": o.trail, "--ground": o.ground,
+    }  # fmt: skip
+    given = [k for k, v in duel_only.items() if v is not None]
+    if given:
+        raise ValueError(
+            f"{', '.join(given)}: not for a fleet scene (the scene file has [tracks]); set the "
+            "fleet's model and trail in its [fleet] and [models.NAME] tables"
+        )
+    data = read_fleet_data(scene)
+    if not data.get("shot") and (o.shot or o.camera):
+        data["shot"] = [{"camera": "follow"}]
+    data = apply_overrides(data, o)
+    if o.no_overlay:
+        data.setdefault("annotations", {})["show"] = False
+    return load_fleet_scene(scene, data)
 
 
 def _overrides(acmi, model, nose, up, scale, span, trail, camera, target, range_m, bearing,
@@ -1122,9 +1151,11 @@ def scene_preview(
                 f"{lo:.2f} - {hi:.2f} s"
             )
             span = (lo, hi)
+        fleet = getattr(s, "is_fleet", False)
         rgba, took = render_sheet(
-            s, times, panel_width, columns, overlay, supersample, title, span, events
-        )
+            s, times, panel_width, columns, overlay, supersample, title, span,
+            events and not fleet,
+        )  # fmt: skip
         save_png(rgba, out)
     typer.echo(
         f"wrote {out} ({took.panels} panels in {took.total_s:.1f} s: set-up {took.setup_s:.1f} s, "
@@ -1176,7 +1207,13 @@ def scene_check(
     """
     from flight_hud.scene import shotcheck
     from flight_hud.scene.config import Overrides, load_scene
+    from flight_hud.scene.fleet.config import peek
 
+    if peek(scene) is not None:
+        with _errors():
+            warnings = _check_fleet(scene, acmi, max_eye_rate, max_turn_rate)
+        typer.echo(f"ok, {len(warnings)} warnings" if warnings else "ok", err=True)
+        return
     with _errors():
         s = load_scene(scene, Overrides(input=acmi))
         try:
@@ -1211,6 +1248,34 @@ def scene_check(
         for w in warnings:
             typer.echo(f"warning   {w}")
     typer.echo(f"ok, {len(warnings)} warnings" if warnings else "ok", err=True)
+
+
+def _check_fleet(scene: Path, acmi, max_eye_rate: float, max_turn_rate: float) -> list[str]:
+    """`scene check` of a fleet scene: summary, model, blend warnings."""
+    from flight_hud.scene import shotcheck
+    from flight_hud.scene.config import Overrides
+
+    s = _load_fleet(scene, Overrides(input=acmi))
+    try:
+        model = s.load_model()
+    except ModuleNotFoundError as e:
+        raise ValueError(f"loading models needs flight-hud[scene] ({e.name} is missing)") from None
+    typer.echo(f"scene     {scene}")
+    typer.echo(s.summary())
+    typer.echo(
+        f"model     {model.triangles} triangles as drawn for the fleet, span {model.span:.2f} m"
+    )
+    director = s.director()
+    rates = shotcheck.blend_rates(director, s.tracks(model), s.speed, max_eye_rate, max_turn_rate)
+    for r in rates:
+        typer.echo(
+            f"blend     into shot {r.shot + 1}: {r.length:g} s, eye up to {r.eye:.1f} "
+            f"view distances/s, turn up to {r.turn:.0f} deg/s"
+        )
+    warnings = shotcheck.describe(director, rates, [], {}, s.shot_end, max_eye_rate, max_turn_rate)
+    for w in warnings:
+        typer.echo(f"warning   {w}")
+    return warnings
 
 
 @scene_app.command(name="events")
@@ -1280,6 +1345,32 @@ def scene_cameras(
             default = json.dumps(o["default"], ensure_ascii=False, default=str)
             line = f"    {o['name']} = {default}"
             typer.echo(f"{line:<34} {o['type']:<22} {o['help']}".rstrip())
+        typer.echo("")
+
+
+@scene_app.command(name="fleet")
+def scene_fleet(
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """List the tables and options of a fleet scene file ([tracks], [fleet], ...).
+
+    A scene file with a [tracks] table shows many flights from a track file
+    in local metres (docs/TRACKS.md) instead of an ACMI file; scene frame,
+    clip, preview and check take it as they take a duel scene.
+    """
+    from flight_hud.scene.fleet.config import describe_fleet
+
+    items = describe_fleet()
+    if as_json:
+        typer.echo(json.dumps(items, indent=2, ensure_ascii=False, default=str))
+        return
+    for item in items:
+        typer.echo(f"[{item['table']}]")
+        typer.echo(f"  {item['summary']}")
+        for o in item["options"]:
+            default = json.dumps(o["default"], ensure_ascii=False, default=str)
+            line = f"    {o['name']} = {default}"
+            typer.echo(f"{line:<44} {o['help']}".rstrip())
         typer.echo("")
 
 

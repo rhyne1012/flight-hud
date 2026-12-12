@@ -16,7 +16,8 @@ from pydantic_core import PydanticUndefined
 import flight_hud.hud.elements  # noqa: F401  (registers the built-in elements)
 from flight_hud.hud.elements.base import REGISTRY, Element, Options
 
-_OPTION_LINE = re.compile(r"^\s+(\w+)\s*:[^#]*#\s*(.+)$")
+# an option line with a trailing comment; a "#" inside a value (a colour) does not start one
+_OPTION_LINE = re.compile(r"^\s+(\w+)\s*:.*?\s#\s+(.+)$")
 
 
 def _comments(options: type[BaseModel]) -> dict[str, str]:

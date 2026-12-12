@@ -1,0 +1,252 @@
+"""Fleet scenes (scene/fleet): colours, opacity, the scene file, and a few
+small renders, all on synthetic fleets (scripts/make_fleet.py)."""
+
+from __future__ import annotations
+
+import runpy
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from flight_hud.scene.config import SceneError
+from flight_hud.scene.fleet.config import (
+    ColorOptions,
+    ShowOptions,
+    describe_fleet,
+    load_fleet_scene,
+    peek,
+)
+from flight_hud.scene.fleet.style import FleetStyle, colormap, hex_rgb
+from flight_hud.source.tracks import load_tracks
+
+ROOT = Path(__file__).resolve().parents[1]
+FLEET_REFERENCE = ROOT / "tests" / "reference" / "scene"
+
+
+@pytest.fixture(scope="module")
+def fleet_file(tmp_path_factory) -> Path:
+    make = runpy.run_path(str(ROOT / "scripts" / "make_fleet.py"))
+    path = tmp_path_factory.mktemp("fleet") / "fleet.npz"
+    np.savez(path, **make["simulate"](12, 0))
+    return path
+
+
+@pytest.fixture(scope="module")
+def tracks(fleet_file):
+    return load_tracks(fleet_file)
+
+
+def style(tracks, color=None, show=None) -> FleetStyle:
+    return FleetStyle(tracks, ColorOptions(**(color or {})), ShowOptions(**(show or {})))
+
+
+# --- colour ---------------------------------------------------------------------------
+
+
+def test_colormap_ends_and_middle():
+    c = colormap("trim", np.array([0.0, 0.5, 1.0]))
+    assert c[0] == pytest.approx(hex_rgb("#22d65a"))
+    assert c[1] == pytest.approx(hex_rgb("#ffd21a"))
+    assert c[2] == pytest.approx(hex_rgb("#ff3b2f"))
+    assert colormap(["#000000", "#ffffff"], np.array([2.0]))[0] == pytest.approx([1, 1, 1])
+
+
+def test_colour_by_group_is_one_colour_per_group(tracks):
+    s = style(tracks, {"by": "group", "colors": {"A": "#ff0000"}})
+    rgb = s.colors(1.0)
+    a = s.groups == "A"
+    assert rgb[a] == pytest.approx(np.tile([1.0, 0, 0], (a.sum(), 1)))
+    assert len({tuple(c) for c in rgb[~a]}) == 1
+    lg = s.legend()
+    assert lg.kind == "groups" and [g for g, _ in lg.items] == ["A", "B"]
+
+
+def test_colour_by_channel_over_time_and_per_flight(tracks):
+    s = style(tracks, {"by": "channel", "channel": "score", "range": [1.0, 3.0]})
+    assert (s.low, s.high) == (1.0, 3.0)
+    assert not np.allclose(s.colors(0.2), s.colors(6.0))  # time-varying
+    p = style(tracks, {"by": "channel", "channel": "score", "over": "peak"})
+    assert np.allclose(p.colors(0.2), p.colors(6.0))  # one colour per flight
+    assert p.low < p.high  # automatic range
+
+
+def test_unknown_channel_is_explained(tracks):
+    with pytest.raises(ValueError, match="no channel 'nope'"):
+        style(tracks, {"by": "channel", "channel": "nope"})
+
+
+# --- opacity --------------------------------------------------------------------------
+
+
+def test_highlight_dims_the_others(tracks):
+    key = tracks.ids[3]
+    s = style(tracks, show={"highlight": [key], "dim": 0.2, "below_ground": "show"})
+    a = s.opacity(0.5)
+    assert a[3] == pytest.approx(1.0)
+    assert np.delete(a, 3) == pytest.approx(0.2)
+
+
+def test_lost_flights_fade_then_vanish(tracks):
+    s = style(tracks, show={"lost": "lost", "after_lost": "fade", "fade": 1.0})
+    lost = np.isfinite(s.lost_at)
+    assert lost.any(), "the synthetic fleet loses some flights"
+    i = int(np.flatnonzero(lost)[0])
+    t0 = s.lost_at[i]
+    assert s.opacity(t0 - 0.1)[i] == pytest.approx(1.0)
+    assert 0.0 < s.opacity(t0 + 0.5)[i] < 1.0
+    assert s.opacity(t0 + 1.5)[i] == 0.0
+
+
+def test_after_end_hide_and_hold(tracks):
+    short = int(np.argmin(s_last := tracks.spans()[:, 1]))
+    end = s_last[short]
+    if end >= tracks.t[-1]:
+        pytest.skip("every synthetic flight runs to the end")
+    hold = style(tracks, show={"after_end": "hold", "below_ground": "show"})
+    hide = style(tracks, show={"after_end": "hide", "below_ground": "show"})
+    assert hold.opacity(end + 0.5)[short] == pytest.approx(1.0)
+    assert hide.opacity(end + 0.5)[short] == 0.0
+
+
+# --- the scene file -------------------------------------------------------------------
+
+
+def test_peek_tells_fleet_from_duel(tmp_path, fleet_file):
+    f = tmp_path / "s.toml"
+    f.write_text(f'[tracks]\nfile = "{fleet_file}"\n')
+    assert peek(f) is not None
+    g = tmp_path / "d.toml"
+    g.write_text('input = "x.acmi"\n')
+    assert peek(g) is None
+
+
+def test_scene_summary_and_panels(tmp_path, fleet_file):
+    data = {
+        "tracks": {"file": str(fleet_file), "layout": {"mode": "grid", "columns": 4}},
+        "output": {"size": "320x180"},
+        "fleet": {"color": {"by": "group"}},
+        "panel": [
+            {"caption": "A", "fleet": {"show": {"groups": ["A"]}}},
+            {"caption": "B", "fleet": {"show": {"groups": ["B"]}},
+             "annotations": {"counter": [{"label": "ok", "channel": "score", "below": 1}]}},
+        ],
+    }  # fmt: skip
+    s = load_fleet_scene(tmp_path / "s.toml", data)
+    assert [p.caption for p in s.panels] == ["A", "B"]
+    assert s.panels[1].config.annotations.counter[0].label == "ok"
+    assert not s.panels[0].config.annotations.counter
+    text = s.summary()
+    assert "flights   12" in text
+
+
+def test_scene_errors_name_the_key(tmp_path, fleet_file):
+    with pytest.raises(SceneError, match=r"colour|color"):
+        load_fleet_scene(
+            tmp_path / "s.toml",
+            {"tracks": {"file": str(fleet_file)}, "fleet": {"color": {"by": "shade"}}},
+        )
+    with pytest.raises((SceneError, ValueError)):
+        load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(tmp_path / "none.npz")}})
+
+
+def test_every_fleet_option_has_help():
+    items = describe_fleet()
+    assert {"tracks", "fleet", "fleet.color", "annotations", "panel"} <= {
+        i["table"].strip("[]") for i in items
+    }
+    for item in items:
+        assert item["summary"], item["table"]
+        for o in item["options"]:
+            assert o["help"], f"{item['table']}.{o['name']} has no help comment"
+
+
+# --- rendering (small counts) ---------------------------------------------------------
+
+
+def scene_data(fleet_file, **over):
+    data = {
+        "tracks": {"file": str(fleet_file), "layout": {"mode": "grid", "columns": 4}},
+        "output": {"size": "320x180"},
+        "environment": {"ground_style": "grid"},
+        "fleet": {"color": {"by": "channel", "channel": "score", "range": [1, 3]},
+                  "show": {"lost": "lost"}},
+        "annotations": {"title": {"text": "Fleet"},
+                        "counter": [{"label": "near trim", "channel": "score", "below": 1.0}]},
+        "shot": [{"camera": "follow", "range": 35, "bearing": 225, "elevation": 20}],
+    }  # fmt: skip
+    data.update(over)
+    return data
+
+
+def test_fleet_renders_with_few_draw_calls(gpu, tmp_path, fleet_file):
+    s = load_fleet_scene(tmp_path / "s.toml", scene_data(fleet_file))
+    r = s.renderer(supersample=1.0)
+    frame = r.render(2.0)
+    assert frame.shape == (180, 320, 4)
+    assert 1 <= r.draw_calls <= 12  # bins, never more than the aircraft
+    assert frame[..., :3].std() > 5  # not blank
+
+
+def test_fleet_ribbons_and_panels_render(gpu, tmp_path, fleet_file):
+    data = scene_data(
+        fleet_file,
+        fleet={"trail": {"style": "ribbon", "color": "history"}, "shadows": False},
+        panel=[{"caption": "one"}, {"caption": "two", "fleet": {"show": {"groups": ["B"]}}}],
+    )
+    s = load_fleet_scene(tmp_path / "s.toml", data)
+    frame = s.renderer(supersample=1.0).render(3.0)
+    assert frame.shape == (180, 320, 4)
+
+
+def test_fleet_reference_image(gpu, tmp_path, fleet_file):
+    from tests.reference_images import reference_or_update, write_diff
+    from tests.test_scene_reference import compare
+
+    s = load_fleet_scene(tmp_path / "s.toml", scene_data(fleet_file))
+    actual = s.renderer().render(3.0).copy()
+    expected = reference_or_update("fleet", FLEET_REFERENCE / "fleet-grid.png", actual)
+    if expected is None:
+        return
+    c = compare(expected, actual)
+    if not c.ok:
+        out = write_diff("scene-fleet-grid", expected, actual, c.changed_pixels(actual.shape))
+        pytest.fail(f"fleet-grid on {gpu}: {c.describe()}; see {out}")
+
+
+# --- ground and model ---------------------------------------------------------------------
+
+
+def test_grid_ground_texture_has_lines():
+    from flight_hud.scene.environment import Grid, grid_texture, grid_uv
+
+    g = Grid(minor=10.0, major=50.0)
+    tex = grid_texture(g, px=250)
+    assert tex.shape == (250, 250, 4)
+    row = tex[125, :, 0].astype(int)
+    assert row.max() > row.min()  # lines brighter than the ground
+    uv = grid_uv(np.array([0.0, 50.0]), np.array([25.0, 0.0]), g)
+    assert uv.ravel() == pytest.approx([0.5, 0.0, 0.0, -1.0])
+
+
+def test_simplified_model_meets_the_budget():
+    pytest.importorskip("trimesh")
+    import trimesh
+
+    from flight_hud.scene.model import Model, Part, merged, placeholder_model, simplified
+
+    base = placeholder_model(2.0)
+    part = merged(base)
+    mesh = trimesh.Trimesh(part.positions, part.indices, process=False)
+    for _ in range(3):
+        mesh = mesh.subdivide()
+    heavy = Model(
+        (Part("heavy", mesh.vertices.astype(np.float32), mesh.faces.astype(np.uint32),
+              mesh.vertex_normals.astype(np.float32)),),
+        base.to_body, base.origin, base.span, base.radius,
+    )  # fmt: skip
+    small = simplified(heavy, 3000)
+    assert small.triangles <= 3000 < heavy.triangles
+    assert small.span == heavy.span
+    lo, hi = small.parts[0].positions.min(0), small.parts[0].positions.max(0)
+    assert hi - lo == pytest.approx(mesh.vertices.max(0) - mesh.vertices.min(0), rel=0.1)

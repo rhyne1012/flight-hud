@@ -367,7 +367,7 @@ def test_positions_hold_outside_the_data():
 
 def test_every_camera_option_has_help():
     items = {c["camera"]: c for c in describe_cameras()}
-    assert set(items) == set(CAMERAS) == {"orbit", "fit", "chase", "fixed", "top"}
+    assert set(items) == set(CAMERAS) == {"orbit", "fit", "chase", "fixed", "top", "follow"}
     for item in items.values():
         assert item["summary"], item["camera"]
         for o in item["options"]:
@@ -525,3 +525,31 @@ def test_lost_aircraft_out_of_frame_and_too_small():
     assert small.kind == "smaller than 4 px"
     lines = describe(d, [], lost[1:], {"102": "B"})
     assert lines == ["shot 2 (top): 102 (B) out of frame 2.00-4.00 s"]
+
+
+# --- group framing and the follow camera (fleets) ------------------------------------
+
+
+def test_fit_share_ignores_an_outlier():
+    from flight_hud.scene.camera import fit_distance
+
+    pts = np.zeros((20, 1, 3))
+    pts[:, 0, 1] = np.linspace(-10, 10, 20)
+    pts[0, 0, 1] = -500.0  # one far away
+    args = (np.zeros((1, 3)), np.full(20, 1.0), np.array([-1.0, 0, 0]), np.array([0, 0, -1.0]))
+    whole = fit_distance(pts, *args, 0.1, 40.0, 16 / 9)[0]
+    most = fit_distance(pts, *args, 0.1, 40.0, 16 / 9, share=0.9)[0]
+    assert most < whole / 5
+
+
+def test_follow_keeps_its_distance_from_the_middle():
+    from flight_hud.scene.camera import Follow
+
+    subjects = [straight(k, start=(0.0, 10.0 * i), heading_deg=0.0) for i, k in enumerate("abc")]
+    tracks = Tracks(subjects, 16 / 9)
+    cam = Follow(range=50.0, bearing=180.0, elevation=0.0, smooth=0.0)
+    for t in (0.0, 5.0):
+        v = cam.view(t, tracks)
+        middle = np.array([30.0 * t, 10.0, -100.0])
+        assert np.linalg.norm(v.eye - middle) == pytest.approx(50.0, rel=1e-3)
+        assert v.eye[0] == pytest.approx(middle[0] - 50.0, abs=0.1)  # south of it

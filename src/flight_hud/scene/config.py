@@ -127,6 +127,39 @@ class OutputConfig(_Table):
         return parse_size(self.size)
 
 
+class GridConfig(_Table):
+    """[environment.grid]: the metric grid of ground_style = "grid"."""
+
+    minor: float = Field(10.0, gt=0)  # metres between minor lines
+    major: float = Field(50.0, gt=0)  # metres between major lines (a whole multiple of minor)
+    color: str = "#3c4148"  # the surface
+    minor_color: str = "#596069"  # minor lines
+    major_color: str = "#7b8590"  # major lines
+    minor_width: float = Field(0.15, gt=0)  # metres
+    major_width: float = Field(0.4, gt=0)  # metres
+
+    @field_validator("color", "minor_color", "major_color")
+    @classmethod
+    def _colors(cls, v):
+        return _check_color(v)
+
+    @model_validator(mode="after")
+    def _multiple(self):
+        k = self.major / self.minor
+        if abs(k - round(k)) > 1e-6 or round(k) < 1:
+            raise ValueError(
+                f"major ({self.major:g}) must be a whole multiple of minor ({self.minor:g})"
+            )
+        if self.major_width >= self.minor or self.minor_width >= self.minor:
+            raise ValueError("line widths must be narrower than the minor spacing")
+        return self
+
+    def grid(self):
+        from flight_hud.scene.environment import Grid
+
+        return Grid(**self.model_dump())
+
+
 class EnvironmentConfig(_Table):
     """[environment]: sky and ground."""
 
@@ -136,6 +169,12 @@ class EnvironmentConfig(_Table):
     sun_elevation: float = Field(53.2, gt=0, le=90)  # sun's height above the horizon, degrees
     shadow: float = Field(0.65, ge=0, le=1)  # light a ground shadow takes away (0: no shadows)
     shadow_softness: float = Field(0.25, ge=0, le=5)  # sun's angular radius, degrees (0: hard)
+    ground_style: Literal["fields", "grid"] = Field(
+        "fields",
+        description="fields: the HUD background's fields; grid: a plain test-range surface with "
+        "a metric grid ([environment.grid])",
+    )
+    grid: GridConfig = Field(default_factory=GridConfig)  # [environment.grid]
 
     @field_validator("palette")
     @classmethod
@@ -690,6 +729,7 @@ class Scene:
             supersample=supersample,
             sun_azimuth=env.sun_azimuth, sun_elevation=env.sun_elevation,
             shadow_strength=env.shadow, shadow_softness=env.shadow_softness,
+            ground=env.ground_style, grid=env.grid.grid(),
         )  # fmt: skip
         cone = self.config.cone
         if cone is not None and cone.show:
