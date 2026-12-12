@@ -934,7 +934,7 @@ def _load_scene(scene: Path | None, overrides):
 
 def _load_fleet(scene: Path, o):
     """A fleet scene with the command-line options that apply to it over the file."""
-    from flight_replay.scene.config import apply_overrides
+    from flight_replay.scene.config import SceneError, apply_overrides, name_flags
     from flight_replay.scene.fleet.config import load_fleet_scene, read_fleet_data
 
     duel_only = {
@@ -953,7 +953,10 @@ def _load_fleet(scene: Path, o):
     data = apply_overrides(data, o)
     if o.no_overlay:
         data.setdefault("annotations", {})["show"] = False
-    return load_fleet_scene(scene, data)
+    try:
+        return load_fleet_scene(scene, data)
+    except SceneError as e:
+        raise SceneError(name_flags(str(e), o)) from None
 
 
 def _scene_inputs(scene_path: Path | None, s, acmi: Path | None = None, model=None) -> list:

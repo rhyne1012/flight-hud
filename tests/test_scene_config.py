@@ -226,16 +226,22 @@ def test_relative_paths_follow_the_scene_file(scene_dir, monkeypatch):
         ("[[shot]]\ncamera = 'fitt'", "unknown camera 'fitt' (did you mean 'fit'?); choose from"),
         (
             "[[shot]]\ncamera = 'orbit'\nrnage = 3",
-            "shot[0]: camera 'orbit': rnage: unknown key (did you mean 'range'?); "
+            "shot 1 (shot[0]): camera 'orbit': rnage: unknown key (did you mean 'range'?); "
             "allowed here: from, camera, blend, blend_keep, blend_clock, target, range",
         ),
-        ("[[shot]]\ncamera = 'fit'\nmargin = 1.5", "shot[0]: camera 'fit': margin: Input should"),
+        (
+            "[[shot]]\ncamera = 'fit'\nmargin = 1.5",
+            "shot 1 (shot[0]): camera 'fit': margin: Input should",
+        ),
         (
             "[[shot]]\ncamera = 'fit'\nmin_range = 50\nmax_range = 10",
             "min_range must not be larger than max_range",
         ),
-        ("[[shot]]\nfrom = 3\n[[shot]]\nfrom = 2", "shot[1].from: 2.0 must be later than shot[0]"),
-        ("[[shot]]\nblend = 1", "shot[0].blend: the first shot has nothing to blend from"),
+        (
+            "[[shot]]\nfrom = 3\n[[shot]]\nfrom = 2",
+            "shot 2 (shot[1].from): 2.0 must be later than shot 1's from",
+        ),
+        ("[[shot]]\nblend = 1", "shot 1 (shot[0].blend): the first shot has nothing to blend from"),
         ('[cone]\nstate = "flash"', "cone.state: unknown cone state 'flash'; choose from green"),
         ("[cone]\nwin_time = 0", "cone.win_time: Input should be greater than 0"),
     ],
@@ -251,18 +257,19 @@ def test_file_errors_name_the_key(tmp_path, text, expected):
         ("[models.f]\nfile = 'nothere.glb'\n[aircraft_defaults]\nmodel = 'f'", "file not found"),
         ("[output]\nto = 20", "output.to: 20 s is after the end of the file (10.00 s)"),
         ("[output]\nfrom = 12", "output.from: 12 s is not before the end of the file"),
-        ("[[shot]]\nfrom = 11", "shot[0].from: 11 s is not before the end of the file"),
+        ("[[shot]]\nfrom = 11", "shot 1 (shot[0].from): 11 s is not before the end of the file"),
         (
             "[[shot]]\n[[shot]]\nfrom = 5\nblend = 6",
-            "shot[1].blend: 6 s is longer than the shot (5.00 s)",
+            "shot 2 (shot[1].blend): 6 s is longer than the shot (5.00 s)",
         ),
         (
             "[[aircraft]]\nobject = '102'\nshow = false\n[[shot]]\ncamera = 'chase'\ntarget = 102",
-            "shot[0] (chase): aircraft '102' has show = false",
+            "shot 1 (chase; shot[0]): aircraft '102' has show = false",
         ),
         (
             "[[shot]]\ncamera = 'fit'\naircraft = ['101', '1O2']",
-            "shot[0] (fit): no aircraft '1O2' (did you mean '102'?); aircraft: 101, 102, 103",
+            "shot 1 (fit; shot[0]): no aircraft '1O2' (did you mean '102'?); "
+            "aircraft: 101, 102, 103",
         ),
         (
             "[[aircraft]]\nobject = '101'\nshow = false\n[[aircraft]]\nobject = '102'\nshow = "
@@ -277,7 +284,7 @@ def test_errors_against_the_acmi_file(tmp_path, text, expected):
 
 def test_all_problems_at_once(tmp_path):
     msg = _error(tmp_path, 'input = "duel.acmi"\n[output]\nto = 20\n[[shot]]\nfrom = 11')
-    assert "output.to" in msg and "shot[0].from" in msg
+    assert "output.to" in msg and "shot 1 (shot[0].from)" in msg
 
 
 def test_no_input(tmp_path):
@@ -316,7 +323,8 @@ def test_camera_options_go_into_every_shot_that_has_them(scene_dir):
 
 def test_camera_option_checked_like_the_file(tmp_path):
     msg = _error(tmp_path, 'input = "duel.acmi"', Overrides(shot={"elevation": 95.0}))
-    assert "shot[0]: camera 'orbit': elevation: Input should be less than or equal to 89.9" in msg
+    want = "shot 1 (shot[0]): camera 'orbit': elevation: Input should be less than or equal to 89.9"
+    assert want in msg
 
 
 def test_command_line_camera_replaces_the_shots(scene_dir):
@@ -429,10 +437,33 @@ def test_every_scene_file_key_has_help():
         ({"shot": [{"camera": "fixed", "north": float("inf")}]}, "north: Input should be a finite"),
         ({"shot": [{"camera": "fit", "aircraft": []}]}, "aircraft: give one or more ACMI ids"),
         ({"shot": [{"camera": "follow", "aircraft": []}]}, "aircraft: give one or more ACMI ids"),
-        ({"shot": [{"from": float("nan")}]}, "from: Input should be a finite"),
+        ({"shot": [{"from": float("nan")}]}, r"from\): Input should be a finite"),
         ({"overlay": {"label": {"leaders": [float("nan")]}}}, "leaders"),
     ],
 )
 def test_bad_values_are_scene_errors(data, expected):
     with pytest.raises(SceneError, match=expected):
         parse_scene(data)
+
+
+def test_messages_name_the_flag_and_skip_follow_ups(tmp_path):
+    """A value from a command-line option is named by the option; a shot whose
+    start is wrong gets no second message about its blend."""
+    from flight_replay.scene.config import Overrides
+
+    write_acmi(tmp_path / "duel.acmi")
+    (tmp_path / "s.toml").write_text(
+        'input = "duel.acmi"\n[[shot]]\ncamera = "fit"\n[[shot]]\nfrom = 35\ncamera = "orbit"\n'
+    )
+    with pytest.raises(SceneError) as e:
+        load_scene(tmp_path / "s.toml")
+    assert "shot 2 (shot[1].from): 35 s is not before the end" in str(e.value)
+    assert "blend" not in str(e.value)
+    (tmp_path / "s.toml").write_text('input = "duel.acmi"\n')
+    with pytest.raises(SceneError) as e:
+        load_scene(tmp_path / "s.toml", Overrides(start=30.0))
+    assert "--from: 30 s is not before the end of the file" in str(e.value)
+    assert "output.from" not in str(e.value)
+    (tmp_path / "s.toml").write_text('input = "duel.acmi"\n[output]\nfrom = 30\n')
+    with pytest.raises(SceneError, match=r"output\.from: 30 s"):
+        load_scene(tmp_path / "s.toml")

@@ -865,7 +865,8 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
             for key in s.camera.aircraft_keys():
                 if key not in keys and key not in p.tracks.ids:
                     problems.append(
-                        f"panel {k + 1} shot[{i}] ({s.camera.name}): no flight or reference {key!r}"
+                        f"panel {k + 1} shot {i + 1} ({s.camera.name}; shot[{i}]): no flight "
+                        f"or reference {key!r}"
                     )
     dur = max(p.tracks.duration for p in panels)
     out = cfg.output
