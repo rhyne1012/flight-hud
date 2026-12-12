@@ -90,7 +90,7 @@ def _id_text(v):
 
 
 class _Table(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
 
 class OutputConfig(_Table):
@@ -295,7 +295,7 @@ class ShotConfig(BaseModel):
     """[[shot]]: a camera from ``from`` until the next shot's ``from``; the
     camera mode's own options go in the same table."""
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="allow", populate_by_name=True, allow_inf_nan=False)
 
     start: float = Field(0.0, ge=0, alias="from")  # shot start, s of flight from the file start
     camera: str = "orbit"  # camera mode: `flight-hud scene cameras` lists them with their options

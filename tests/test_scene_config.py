@@ -416,3 +416,23 @@ def test_every_scene_file_key_has_help():
                 c.AircraftDefaults, c.AircraftEntry, c.ShotConfig, c.ConeConfig):  # fmt: skip
         for o in describe_options(cls):
             assert o["help"], f"{cls.__name__}.{o['name']} has no help comment"
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"overlay": {"pair": 1}}, "overlay.pair: give two different ACMI ids"),
+        (
+            {"shot": [{"camera": "orbit", "bearing": float("nan")}]},
+            "bearing: Input should be a finite",
+        ),
+        ({"shot": [{"camera": "fixed", "north": float("inf")}]}, "north: Input should be a finite"),
+        ({"shot": [{"camera": "fit", "aircraft": []}]}, "aircraft: give one or more ACMI ids"),
+        ({"shot": [{"camera": "follow", "aircraft": []}]}, "aircraft: give one or more ACMI ids"),
+        ({"shot": [{"from": float("nan")}]}, "from: Input should be a finite"),
+        ({"overlay": {"label": {"leaders": [float("nan")]}}}, "leaders"),
+    ],
+)
+def test_bad_values_are_scene_errors(data, expected):
+    with pytest.raises(SceneError, match=expected):
+        parse_scene(data)

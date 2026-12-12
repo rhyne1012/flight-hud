@@ -341,7 +341,9 @@ class CameraMode(BaseModel):
     """A way of placing the camera. Subclasses set ``name``, declare their
     options with a comment after each, and implement ``view``."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, populate_by_name=True, allow_inf_nan=False
+    )
 
     name: ClassVar[str] = ""
 
@@ -382,6 +384,13 @@ class CameraMode(BaseModel):
     @classmethod
     def _ids_as_text(cls, v, info):
         return _key(v) if info.field_name in ("target", "aircraft") else v
+
+    @field_validator("aircraft", mode="after", check_fields=False)
+    @classmethod
+    def _some_aircraft(cls, v):
+        if v is not None and not v:
+            raise ValueError("give one or more ACMI ids, or leave aircraft out for all of them")
+        return v
 
 
 @register

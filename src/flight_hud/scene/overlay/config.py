@@ -20,7 +20,7 @@ LABEL_ROWS = ("speed", "height", "g", "off_angle")
 
 
 class _Opts(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
 
 class TitleOptions(_Opts):
@@ -269,6 +269,8 @@ class OverlayConfig(_Opts):
     def _pair(cls, v):
         if v is None:
             return v
+        if not isinstance(v, (list, tuple)):
+            raise ValueError('give two different ACMI ids, e.g. ["101", "102"]')
         v = [str(x) if isinstance(x, int) and not isinstance(x, bool) else x for x in v]
         if len(v) != 2 or v[0] == v[1]:
             raise ValueError('give two different ACMI ids, e.g. ["101", "102"]')
