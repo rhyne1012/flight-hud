@@ -1,9 +1,11 @@
 """Where labels and the line-of-sight readout go, planned over the whole flight.
 
 Placement follows the ATC data-block conventions: a label sits at one of a
-few rest positions around its aircraft (``ANGLES`` x leader lengths), its
-leader attached to the middle of its near side; the readout sits on the line
-of sight or beside it. Each position has a cost (``label_costs``,
+few rest positions around its aircraft (``ANGLES`` x leader lengths); its
+leader runs from the aircraft to the nearest point of the box's border
+(``leader``), so it never crosses its own box, and starts on the border of
+a designator square round the aircraft when one is drawn. The readout sits
+on the line of sight or beside it. Each position has a cost (``label_costs``,
 ``readout_costs``): overlapping any aircraft's exclusion circle or drawn
 shape, the other label, a leader, the line of sight, the title or clock, a
 designator square, or leaving the safe area costs a lot; long leaders,
@@ -89,7 +91,7 @@ def smootherstep(s: float) -> float:
 
 @dataclass(frozen=True)
 class LabelSpec:
-    """A label's box: size and where on its near side the leader meets it
+    """A label's box: size and the height on its near side it hangs from
     (``anchor_y`` from the top), reference px."""
 
     width: float
@@ -103,23 +105,89 @@ def box_side(angle):
 
 
 def label_box(
-    xy: np.ndarray, reach: float, angle: float, length: float, spec: LabelSpec, gap: float
-) -> tuple[Rect, np.ndarray, np.ndarray]:
+    xy: np.ndarray, reach: float, angle: float, length: float, spec: LabelSpec, gap: float,
+    points: np.ndarray | None = None, square=None,
+) -> tuple[Rect, np.ndarray, np.ndarray]:  # fmt: skip
     """Box, leader start and leader end of a label at ``angle`` and ``length``.
 
-    The leader starts ``gap`` beyond ``reach`` (how far the drawn aircraft
-    extends that way from ``xy``). The box hangs to the right of the
-    leader's end when the leader points right and to the left when it points
-    left, sliding smoothly between the two over a wide band of angles round
-    the vertical, so an eased move never jumps.
+    The box hangs from a point ``length`` beyond ``reach`` + ``gap`` from
+    ``xy`` (``reach``: how far the drawn aircraft extends that way), at its
+    ``anchor_y``: to the right of that point when the direction points
+    right and to the left when it points left, sliding smoothly between
+    the two over a wide band of angles round the vertical, so an eased move
+    never jumps. The leader is ``leader``'s, from ``xy`` to the box's
+    nearest point (``points``: the aircraft's silhouette, ``square``: a
+    designator square round it).
     """
     u = unit_vector(angle)
-    start = xy + u * (reach + gap)
-    end = xy + u * (reach + gap + length)
+    hang = xy + u * (reach + gap + length)
     side = float(box_side(angle))
-    x0 = end[0] - side * spec.width
-    y0 = end[1] - spec.anchor_y
-    return (x0, y0, x0 + spec.width, y0 + spec.height), start, end
+    x0 = hang[0] - side * spec.width
+    y0 = hang[1] - spec.anchor_y
+    box = (x0, y0, x0 + spec.width, y0 + spec.height)
+    pts = np.zeros((0, 2)) if points is None else points
+    start, end = leader(xy, pts, np.array(box), gap, square)
+    return box, start, end
+
+
+def leader(
+    anchor: np.ndarray, points: np.ndarray, box: np.ndarray, gap: float, square=None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Where a label's leader starts and ends (broadcast: ``anchor`` (..., 2),
+    silhouette ``points`` (..., N, 2) with NaN for none, ``box`` (..., 4),
+    ``square`` (..., 4) or None, NaN for none).
+
+    It ends at the point of the box's border nearest to ``anchor`` (the
+    aircraft's reference point, or the frame's edge for one outside it), so
+    it never runs over its own box: the segment from a point to the nearest
+    point of a rectangle meets the rectangle only there. It lies on the
+    line from ``anchor`` to that point and starts ``gap`` beyond the drawn
+    aircraft that way, or on the border of a designator ``square`` round
+    the aircraft, whichever is further out; never past its end (a box
+    against the aircraft has no leader).
+    """
+    anchor = np.asarray(anchor, float)
+    box = np.asarray(box, float)
+    end = np.stack([np.clip(anchor[..., 0], box[..., 0], box[..., 2]),
+                    np.clip(anchor[..., 1], box[..., 1], box[..., 3])], axis=-1)  # fmt: skip
+    v = end - anchor
+    dist = np.linalg.norm(v, axis=-1)
+    ok = dist > 1e-9
+    d = np.where(ok[..., None], v / np.where(ok, dist, 1.0)[..., None], 0.0)
+    points = np.asarray(points, float)
+    if points.shape[-2]:
+        along = ((points - anchor[..., None, :]) * d[..., None, :]).sum(axis=-1)
+        along = np.where(np.isnan(along), -np.inf, along).max(axis=-1)
+        r = np.maximum(along, 0.0)
+    else:
+        r = np.zeros(dist.shape)
+    s = r + gap
+    if square is not None:
+        sq = np.asarray(square, float)
+        inside = (
+            (sq[..., 0] < anchor[..., 0]) & (anchor[..., 0] < sq[..., 2])
+            & (sq[..., 1] < anchor[..., 1]) & (anchor[..., 1] < sq[..., 3])
+        )  # fmt: skip
+        with np.errstate(divide="ignore", invalid="ignore"):
+            tx = np.where(d[..., 0] > 0, (sq[..., 2] - anchor[..., 0]) / d[..., 0],
+                          np.where(d[..., 0] < 0, (sq[..., 0] - anchor[..., 0]) / d[..., 0],
+                                   np.inf))  # fmt: skip
+            ty = np.where(d[..., 1] > 0, (sq[..., 3] - anchor[..., 1]) / d[..., 1],
+                          np.where(d[..., 1] < 0, (sq[..., 1] - anchor[..., 1]) / d[..., 1],
+                                   np.inf))  # fmt: skip
+        s = np.where(inside, np.maximum(s, np.minimum(tx, ty)), s)
+    s = np.minimum(s, dist)
+    start = anchor + d * s[..., None]
+    return start, end
+
+
+def own_square(xy: np.ndarray, squares) -> np.ndarray | None:
+    """The designator square drawn round an aircraft at ``xy``, if any."""
+    for q in squares:
+        q = np.asarray(q, float)
+        if np.hypot((q[0] + q[2]) / 2 - xy[0], (q[1] + q[3]) / 2 - xy[1]) < 0.5:
+            return q
+    return None
 
 
 def reach(points: np.ndarray, origin: np.ndarray, u: np.ndarray) -> float:
@@ -358,6 +426,17 @@ class Geometry:
             lo, hi = np.nanmin(p, axis=1), np.nanmax(p, axis=1)
         return np.concatenate([lo, hi], axis=-1)
 
+    def square(self, i: int) -> np.ndarray:
+        """(T, 4) the designator square round aircraft i (NaN: none)."""
+        out = np.full((len(self.times), 4), np.nan)
+        q = self.designators
+        centre = (q[..., :2] + q[..., 2:]) / 2  # (T, D, 2)
+        with np.errstate(invalid="ignore"):
+            near = np.hypot(*np.moveaxis(centre - self.xy[i][:, None], -1, 0)) < 0.5
+        for k in range(q.shape[1]):
+            out = np.where(near[:, k, None], q[:, k], out)
+        return out
+
     def arrays(self) -> list[np.ndarray]:
         """Every number planning reads, for a key of the plan."""
         out = [self.times, self.free.astype(np.float64), self.xy, self.points, self.velocity,
@@ -386,13 +465,14 @@ def label_candidates(g: Geometry, i: int, angles: Sequence[float] = ANGLES) -> C
     u = unit_vector(params[:, 0])  # (K, 2)
     anchor = g.anchors[i]  # (T, 2)
     r = support(g.points[i], anchor, u)  # (T, K)
-    starts = anchor[:, None] + u[None] * (r + g.gap)[..., None]
-    ends = starts + u[None] * params[None, :, 1, None]
+    hang = anchor[:, None] + u[None] * (r + g.gap + params[None, :, 1])[..., None]
     spec = g.specs[i]
     side = box_side(params[:, 0])[None]
-    x0 = ends[..., 0] - side * spec[:, 0:1]
-    y0 = ends[..., 1] - spec[:, 2:3]
+    x0 = hang[..., 0] - side * spec[:, 0:1]
+    y0 = hang[..., 1] - spec[:, 2:3]
     boxes = np.stack([x0, y0, x0 + spec[:, 0:1], y0 + spec[:, 1:2]], axis=-1)
+    starts, ends = leader(anchor[:, None], g.points[i][:, None], boxes, g.gap,
+                          g.square(i)[:, None])  # fmt: skip
     return Candidates(params, boxes, starts, ends)
 
 
@@ -472,6 +552,7 @@ def _label_taste(g: Geometry, i: int, c: Candidates) -> np.ndarray:
     for r in g.keepouts:
         cost += 0.05 * rect_overlap_area(boxes, r, pad=24)
     cost += 2 * points_in(g.avoid, boxes)
+    # how far the box hangs out (``length``); what its leader crosses is costed as drawn
     cost += 0.8 * c.params[None, :, 1]
     u = unit_vector(c.params[:, 0])  # (K, 2)
     v = g.velocity[i]
@@ -755,6 +836,7 @@ class _Planner:
         a = self.label_params[:, 0]
         turn = np.abs((a[None, :] - a[:, None] + 180.0) % 360.0 - 180.0)
         self.turns = TURN_COST * turn / 180.0
+        self.squares = {i: g.square(i) for i in self.keys}
         self.cands = {i: label_candidates(g, i) for i in self.keys}
         self.fine = {i: label_candidates(g, i, SWEEP_ANGLES) for i in self.keys}
         self.fixed = {i: fixed_clash(g, i, self.cands[i]) for i in self.keys}
@@ -857,12 +939,12 @@ class _Planner:
         u = unit_vector(angle)
         d = np.einsum("mnj,mj->mn", pts - anchor[:, None], u)
         r = np.maximum(np.where(np.isnan(d), -np.inf, d).max(axis=1, initial=-np.inf), 0.0)
-        start = anchor + u * (r + g.gap)[:, None]
-        end = start + u * length[:, None]
+        hang = anchor + u * (r + g.gap + length)[:, None]
         spec = g.specs[i][n]
-        x0 = end[:, 0] - box_side(angle) * spec[:, 0]
-        y0 = end[:, 1] - spec[:, 2]
+        x0 = hang[:, 0] - box_side(angle) * spec[:, 0]
+        y0 = hang[:, 1] - spec[:, 2]
         box = np.stack([x0, y0, x0 + spec[:, 0], y0 + spec[:, 1]], axis=-1)
+        start, end = leader(anchor, pts, box, g.gap, self._lerp(self.squares[i], n, w))
         ok = np.isfinite(spec[:, 0])
         box[~ok] = np.nan
         return box, start, end

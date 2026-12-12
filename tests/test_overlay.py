@@ -392,6 +392,87 @@ def test_placement_keeps_clear_through_cuts_and_blends(offscreen):
     assert placement_faults(ov, times) == []
 
 
+def leader_faults(ov, times) -> list[tuple[float, object, str]]:
+    """Every fault of the leaders as drawn at ``times``: a leader that does
+    not end on its own block's border, runs through its own block (its
+    plate or text) or through another block or the readout, starts inside
+    a designator square or passes through one."""
+    from flight_replay.scene.overlay.placement import clip_line
+
+    def through(p, q, rect, inset: float) -> bool:
+        r = (rect[0] + inset, rect[1] + inset, rect[2] - inset, rect[3] - inset)
+        part = clip_line(p, q, r)
+        return part is not None and float(np.linalg.norm(part[1] - part[0])) > 1e-6
+
+    out = []
+    for t in times:
+        t = float(t)
+        on, labels, rbox = _boxes_at(ov, t)
+        squares = ov.squares(t, on)
+        for i, (box, start, end, _) in labels.items():
+            start, end = np.asarray(start), np.asarray(end)
+            near = np.clip(end, box[:2], box[2:])
+            if np.hypot(*(end - near)) > 1e-6 or (
+                min(end[0] - box[0], box[2] - end[0], end[1] - box[1], box[3] - end[1]) > 1e-6
+            ):
+                out.append((t, i, "leader does not end on its block's border"))
+            if through(start, end, box, 1e-3):
+                out.append((t, i, "leader through its own block"))
+            others = [b for k, (b, *_) in labels.items() if k != i]
+            if rbox is not None:
+                others.append(rbox)
+            if any(through(start, end, b, 0.0) for b in others):
+                out.append((t, i, "leader through another block"))
+            for q in squares:
+                inner = (q[0] + 0.5, q[1] + 0.5, q[2] - 0.5, q[3] - 0.5)
+                if np.all(start > inner[:2]) and np.all(start < inner[2:]):
+                    out.append((t, i, "leader starts inside a designator square"))
+                elif through(start, end, q, 0.5):
+                    out.append((t, i, "leader through a designator square"))
+    return out
+
+
+@pytest.mark.parametrize(
+    "style,offscreen",
+    [("block", "edge"), ("block", "hide"), ("outline", "edge"), ("chip", "edge")],
+)
+def test_leaders_keep_off_the_blocks_through_cuts_and_blends(style, offscreen):
+    """At every frame (30 fps, and the first frame after each cut) of a clip
+    with cuts and blends, an aircraft leaving the frame (its label pinned to
+    the frame's edge) and designator squares: each leader ends on its own
+    block's border and runs through no block, its own included, and stops
+    at the border of a designator square round its aircraft."""
+    config = OverlayConfig.model_validate(
+        {"title": {"text": "Synthetic duel", "subtitle": "cuts and blends"},
+         "scoring": SCORING_ZONE, "label": {"style": style, "offscreen": offscreen}}
+    )  # fmt: skip
+    _, ov = duel_scene(config, shots=directed_shots())
+    times = np.unique(np.concatenate([np.arange(0.0, 10.0, 1 / 30), ov.cuts]))
+    assert leader_faults(ov, times) == []
+
+
+def test_leader_attaches_at_the_nearest_point_of_its_block():
+    """The leader runs along the line from the aircraft (or, off screen,
+    the frame's edge) to the nearest point of the block, from just outside
+    the drawn aircraft, or from the border of a square round it."""
+    from flight_replay.scene.overlay.placement import leader
+
+    pts = np.array([[-10.0, -5.0], [10.0, 5.0], [0.0, 8.0]])
+    xy = np.zeros(2)
+    box = np.array([40.0, 30.0, 140.0, 90.0])  # below right: the top-left corner is nearest
+    start, end = leader(xy, pts, box, gap=8.0)
+    assert np.allclose(end, [40.0, 30.0])
+    d = end / np.linalg.norm(end)
+    assert np.allclose(start, d * (max(pts @ d) + 8.0))
+    box = np.array([40.0, -20.0, 140.0, 40.0])  # level with it: the near side
+    assert np.allclose(leader(xy, pts, box, 8.0)[1], [40.0, 0.0])
+    square = np.array([-25.0, -25.0, 25.0, 25.0])  # a designator square round the aircraft
+    start, end = leader(xy, pts, box, 8.0, square)
+    assert np.allclose(start, [25.0, 0.0]) and np.allclose(end, [40.0, 0.0])
+    start, end = leader(xy, pts, np.array([5.0, -20.0, 140.0, 40.0]), 8.0)  # no room
+    assert np.allclose(start, end)
+
+
 def test_offscreen_label_at_the_frame_edge():
     """In a chase of A, B leaves the frame: with ``offscreen = "edge"`` its
     label stays inside the safe area with its leader pointing to where B

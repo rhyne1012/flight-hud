@@ -65,7 +65,9 @@ from flight_replay.scene.overlay.placement import (
     edge_anchor,
     free_steps,
     label_box,
+    leader,
     los_segment,
+    own_square,
     plan,
     plan_times,
     reach,
@@ -442,9 +444,9 @@ class Overlay:
             anchor = self._anchor(on[i].xy)
             u = unit_vector(angle)
             spec = self.label.spec(self._label_content(i, t))
-            box, start, end = label_box(anchor, reach(on[i].points, anchor, u), angle, length,
-                                        spec, gap)  # fmt: skip
-            labels[i] = (box, start, end, float(u[0]) >= 0)
+            box, _, _ = label_box(anchor, reach(on[i].points, anchor, u), angle, length, spec,
+                                  gap)  # fmt: skip
+            labels[i] = (box, anchor, float(u[0]) >= 0)
         rbox = None
         if pl.readout is not None and self._has_readout():
             a, b = on[self.pair[0]], on[self.pair[1]]
@@ -460,12 +462,15 @@ class Overlay:
         if self.pair is not None and self.config.line_of_sight.show:
             seg = los_segment(on[self.pair[0]], on[self.pair[1]], self.config.label.gap)
         resting = [i for i in labels if not pl.labels[i].evaluate([pace])[1][0]]
-        settled = settle(boxes, self.safe, self.keepouts, squares=self.squares(t, on),
+        squares = self.squares(t, on)
+        settled = settle(boxes, self.safe, self.keepouts, squares=squares,
                          aircraft=[o.points for o in on if o.visible], line=seg,
                          off_line=resting)  # fmt: skip
-        for i, (box, start, end, bar_left) in labels.items():
-            shift = settled[i][:2] - np.array(box[:2])
-            labels[i] = (tuple(float(v) for v in settled[i]), start, end + shift, bar_left)
+        # the leader is drawn to the box where it is drawn, settled
+        for i, (_, anchor, bar_left) in labels.items():
+            start, end = leader(anchor, on[i].points, settled[i], gap,
+                                own_square(on[i].xy, squares))  # fmt: skip
+            labels[i] = (tuple(float(v) for v in settled[i]), start, end, bar_left)
         if rbox is not None:
             rbox = tuple(float(v) for v in settled["readout"])
         return labels, rbox

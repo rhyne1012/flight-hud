@@ -542,7 +542,19 @@ Whatever the plan cannot avoid between its steps is settled when the frame
 is drawn: each box moves the least distance that puts it inside the safe
 area and off the title and clock (always), clear of the other boxes, and
 off the designator squares, the aircraft and (at rest) the line of sight as
-far as those allow; the leader follows its box. On the two real duels this
+far as those allow; the leader is then drawn to the box where it is.
+
+**Leaders.** A leader runs from the aircraft towards the point of its
+block's border nearest to the aircraft and ends there, so it never crosses
+its own plate or text; it starts just outside the drawn aircraft, or on the
+border of the designator square when one is drawn round it. Off screen it
+runs from the nearest point of the frame's edge the same way. Planning
+costs what each leader crosses (another leader, block, aircraft or the
+readout) along the leader as drawn; its preference for short leaders is
+the block's distance from its aircraft, which the attachment leaves as it
+is. The synthetic
+test `test_leaders_keep_off_the_blocks_through_cuts_and_blends` checks
+every frame of a clip with cuts and blends, for each label style. On the two real duels this
 moves a box in a few frames by a few pixels; in the synthetic tests
 (`test_placement_keeps_clear*`, every 1/120 s, with cuts and blends between
 `fit`, `chase` and `top`) no fault is left.
