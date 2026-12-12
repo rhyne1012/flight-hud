@@ -537,28 +537,36 @@ class TimeMap:
         """How visible hold ``k``'s caption is at pace ``p``: in over
         ``FADE_S`` after the stop, out over it before the restart."""
         h = self._plans[k]
-        if not h.h0 <= p <= h.h1:
+        if not h.g0 <= p <= h.g1:
             return 0.0
         f = min(FADE_S * self.speed, h.h / 3)
         if f <= 0:
             return 1.0
         return smootherstep(min(p - h.h0, h.h1 - p) / f)
 
+    def camera_moves(self, p: float) -> list[tuple[Hold, float]]:
+        """Every hold whose camera move applies at pace ``p``, and how far it
+        has gone (0 to 1): eased over the hold, back over ``release`` after.
+        A move still returning when the next hold starts its own is not cut
+        short: the camera carries both (``Director``), each continuous."""
+        out = []
+        for h in self._plans:
+            if not h.hold.moves or p < h.g0:
+                continue
+            if p <= h.g1:
+                span = h.g1 - h.g0
+                out.append((h.hold, smootherstep((p - h.g0) / span) if span > 0 else 1.0))
+                continue
+            r = h.hold.release * self.speed
+            if r > 0 and p < h.g1 + r:
+                out.append((h.hold, 1.0 - smootherstep((p - h.g1) / r)))
+        return out
+
     def camera_move(self, p: float) -> tuple[Hold, float] | None:
-        """The hold whose camera move applies at pace ``p``, and how far it
-        has gone (0 to 1): eased over the hold, back over ``release`` after."""
-        k = bisect.bisect_right([h.h0 for h in self._plans], p) - 1
-        while k >= 0 and not self._plans[k].hold.moves:
-            k -= 1
-        if k < 0:
-            return None
-        h = self._plans[k]
-        if p <= h.h1:
-            return h.hold, smootherstep((p - h.h0) / h.h) if h.h > 0 else 1.0
-        r = h.hold.release * self.speed
-        if r <= 0 or p >= h.h1 + r:
-            return None
-        return h.hold, 1.0 - smootherstep((p - h.h1) / r)
+        """The latest hold whose camera move applies at pace ``p`` and how far
+        it has gone (``camera_moves``), or None."""
+        moves = self.camera_moves(p)
+        return moves[-1] if moves else None
 
     # --- text -------------------------------------------------------------------------
 

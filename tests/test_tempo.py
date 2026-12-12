@@ -591,3 +591,43 @@ def test_check_lists_the_last_shot_to_the_clip_end(tmp_path):
     s = load_scene(tmp_path / "s.toml")
     assert s.shot_end(len(s.shots) - 1) == 6.5
     assert "0.00 -   6.50 s" in s.summary()
+
+
+# --- holds one after another ------------------------------------------------------------
+
+
+def test_consecutive_hold_moves_carry_on_from_where_the_camera_is():
+    """A hold's camera move that starts while the last one's returns goes on
+    from where the camera is: no jump."""
+    from flight_replay.scene.camera import Director, Orbit, Shot
+
+    tracks = _tracks()
+    tm = TimeMap(holds=[Hold(1.0, 1.0, orbit=90.0), Hold(1.2, 1.0, orbit=90.0)])
+    d = Director([Shot(0.0, Orbit(target="101"))], tm)
+    prev, worst = None, 0.0
+    for p in np.arange(0.5, tm.pace(3.0), 1 / 240):
+        v = d.view_pace(float(p), tracks)
+        o = v.eye - v.target
+        bearing = math.degrees(math.atan2(o[1], o[0]))
+        if prev is not None:
+            worst = max(worst, abs((bearing - prev + 180.0) % 360.0 - 180.0))
+        prev = bearing
+    assert worst < 1.5
+    # each move alone is as before
+    one = TimeMap(holds=[Hold(1.0, 1.0, orbit=90.0)])
+    assert len(tm.camera_moves(tm.hold_span(1)[0] + 0.1)) == 2
+    assert len(one.camera_moves(one.hold_span(0)[1])) == 1
+
+
+def test_a_cut_ends_only_the_moves_of_holds_before_it():
+    from flight_replay.scene.camera import Director, Orbit, Shot
+
+    tm = TimeMap(holds=[Hold(1.0, 1.0, orbit=90.0), Hold(1.5, 1.0, orbit=-40.0)])
+    tracks = _tracks()
+    shots = [Shot(0.0, Orbit(target="101")), Shot(1.2, Orbit(target="101", bearing=200.0))]
+    d, plain = Director(shots, tm), Director(shots)
+    h1 = tm.hold_span(1)[1]
+    v, base = d.view_pace(h1, tracks), plain.view(1.5, tracks)
+    a, b = base.eye - base.target, v.eye - v.target
+    turned = math.degrees(math.atan2(b[1], b[0]) - math.atan2(a[1], a[0]))
+    assert (turned + 180.0) % 360.0 - 180.0 == pytest.approx(-40.0)

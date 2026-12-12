@@ -365,7 +365,7 @@ runs on which:
 | Camera shots and their smoothing windows | flight | they follow the aircraft |
 | Camera blends | flight by default; `blend_clock = "video"` per shot | a blend counted in flight seconds lasts four times longer at 1/4 and stops in a hold; that is right when the blend should stay tied to the fight, wrong when it should keep its pace. `scene check` warns about a flight-time blend through slow motion or a hold |
 | `orbit` and `follow` `turn_rate` | video by default; `turn_clock = "flight"` | a circling camera keeps circling through slow motion and holds (the classic use), unless told to stop with the flight |
-| A hold's `orbit` and `push` | video | they happen while the flight stands still; eased over the hold, back over `release` (a cut after the hold ends the move at once) |
+| A hold's `orbit` and `push` | video | they happen while the flight stands still; eased over the hold, back over `release` (a cut after the hold ends the move at once); a hold that starts while the last one's move returns adds its move to it, so the camera goes on from where it is |
 | Label and readout moves (`[overlay.placement] dwell`, `ease`) | video | the plan is made on a grid of pace, so a move takes 0.3 s of video in slow motion too, not 1.2 s |
 | Digits (`digit_rate`) | video | at most 4 changes a second of video; at 1/4 they may change 16 times per flight second, so slowed values read as finely as the data allows |
 | The tempo cue and captions | video | they ease in and out with the rate, and fade in a plain freeze over 0.25 s |

@@ -1326,22 +1326,26 @@ class Director:
         return self._hold_move(v, t, pace)
 
     def _hold_move(self, v: View, t: float, pace: float) -> View:
-        """A hold's camera move about the point looked at: turned by
+        """The holds' camera moves about the point looked at: turned by
         ``orbit`` degrees and brought to ``push`` of the distance, eased over
-        the hold and back over its release. A cut after the hold ends it."""
-        move = self.tempo.camera_move(pace)
-        if move is None:
+        each hold and back over its release. A cut after a hold ends its
+        move. Moves that overlap (a hold starting while the last one's move
+        returns) add their turns and multiply their pushes, so the camera
+        goes on from where it is."""
+        angle, push = 0.0, 1.0
+        for hold, amount in self.tempo.camera_moves(pace):
+            if amount <= 0:
+                continue
+            if any(hold.at < s.start <= t and s.blend <= 0 for s in self.shots):
+                continue
+            angle += math.radians(hold.orbit * amount)
+            push *= 1.0 + (hold.push - 1.0) * amount
+        if angle == 0.0 and push == 1.0:
             return v
-        hold, amount = move
-        if amount <= 0:
-            return v
-        if any(hold.at < s.start <= t and s.blend <= 0 for s in self.shots):
-            return v
-        angle = math.radians(hold.orbit * amount)
         c, s = math.cos(angle), math.sin(angle)
         turn = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])  # about down: clockwise
         offset = turn @ (v.eye - v.target)
-        offset *= 1.0 + (hold.push - 1.0) * amount
+        offset *= push
         up = turn @ v.up if abs(float(v.up[2])) < 0.999 else v.up
         return View(above_ground(v.target + offset), v.target, up, v.fov)
 
