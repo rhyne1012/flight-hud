@@ -37,6 +37,11 @@ The format is Tacview's ACMI 2.2 text format. The reader is
 - A record is a keyframe. An object stays where it was last written until it
   is removed (`-<id>`) or the file ends: the last value is held to that
   time. Gaps between records are bridged, as Tacview does.
+- A removed object ends at its removal: it has no position and no property
+  values after it (a `Scoring` flag stops there; a `ScoreTime` keeps the
+  value it had reached). Writing a removed id again is refused with the two
+  line numbers: one id is one object with one lifetime, so give a new object
+  a new id.
 
 ### Objects
 
