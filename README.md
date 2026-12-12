@@ -31,9 +31,14 @@ found from the picture itself.
 
 ![The HUD over the onboard video of a real flight, in a left bank, with a chart of commanded against actual roll and pitch](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
-*A real flight, banked 34° to the left (log 214 s). The same flight's data
-over a synthetic background: [GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif); each
-part of the HUD labelled: [anatomy](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg).*
+*A real flight, banked 34° to the left (log 214 s). Each part of the HUD
+labelled: [anatomy](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg).*
+
+![The HUD over a synthetic sky and ground, rolling into a 63° left bank and out again, with the chart of commanded against actual roll and pitch moving under it](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/hud.webp)
+
+*Without footage the HUD is drawn over a synthetic sky and ground. This is
+the sample log in the repository (`tests/anchors/stab-30s`), 9 s through a
+63° left bank.*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # once per camera and mounting
@@ -303,5 +308,5 @@ work as shown above. Not built yet:
   [the fonts' README](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md).
 
 The pictures above are from simulated flights, except the onboard
-still and its GIF, which come from a short stretch of a real flight with
-no map or coordinates.
+still and the HUD animation, which come from short stretches of real
+flights with no map or coordinates.

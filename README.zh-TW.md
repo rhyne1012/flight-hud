@@ -24,8 +24,12 @@
 
 ![HUD 疊加於真實飛行之機上影片，向左壓坡度，下方為滾轉與俯仰之命令值對實際值圖表](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
-*真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。同一趟飛行之資料繪於合成背景：
-[GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif)；HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
+*真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
+
+![HUD 繪於合成之天空與地面上，滾轉至左坡度 63° 後改出，下方為滾轉與俯仰之指令值及實際值曲線](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/hud.webp)
+
+*無機上影片時，HUD 繪於合成之天空與地面上。此為倉庫所附範例紀錄檔
+（`tests/anchors/stab-30s`）中 9 秒之片段，經過左坡度 63°。*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # 每組相機與安裝方式一次
@@ -272,5 +276,5 @@ uv run flight-replay --help
   之子集（標題中之繁體中文；`OFL-NotoSansTC.txt`）。來源與修改之處見
   [字型說明](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md)（英文）。
 
-以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及其 GIF 取自一次真實飛行中之短暫片段，
+以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及 HUD 動畫取自真實飛行中之短暫片段，
 不含地圖與座標。

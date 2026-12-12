@@ -19,6 +19,11 @@
   aircraft model's appearance and the titles as rendered. The data files
   and model files themselves never enter the repository, and no picture
   shows a map, latitude or longitude.
+  A third, approved by the user on 2026-12-12: an animation of the HUD drawn
+  from the anchor log `tests/anchors/stab-30s` over the synthetic sky and
+  ground (`docs/images/hud.webp`) is shown in the README. It replaces the
+  GIF of the first exception, which is no longer in the repository; the
+  still of the first exception stays.
   Anchor logs (`tests/anchors/`, approved by the user on 2026-12-11) are the
   only flight logs in the repository: a few tens of seconds cut with
   `scripts/make_anchor.py`, which keeps no latitude, longitude, GPS or home
