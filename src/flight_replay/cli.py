@@ -945,7 +945,9 @@ def _load_scene(scene: Path | None, overrides):
 
 def _load_fleet(scene: Path, o):
     """A fleet scene with the command-line options that apply to it over the file."""
-    from flight_replay.scene.config import SceneError, apply_overrides, name_flags
+    import dataclasses
+
+    from flight_replay.scene.config import Overrides, SceneError, apply_overrides, name_flags
     from flight_replay.scene.fleet.config import load_fleet_scene, read_fleet_data
 
     duel_only = {
@@ -959,9 +961,29 @@ def _load_fleet(scene: Path, o):
             "fleet's model and trail in its [fleet] and [models.NAME] tables"
         )
     data = read_fleet_data(scene)
+    panels = [p for p in data.get("panel") or [] if isinstance(p, dict)]
+    if o.camera:
+        for p in panels:  # --camera replaces the shots for the whole time, in every panel
+            p.pop("shot", None)
     if not data.get("shot") and (o.shot or o.camera):
         data["shot"] = [{"camera": "follow"}]
-    data = apply_overrides(data, o)
+    data = apply_overrides(data, dataclasses.replace(o, shot={}))
+    if o.shot:
+        # the camera options go into every shot of the frame: the scene's and the panels' own
+        panels = [p for p in data.get("panel") or [] if isinstance(p, dict)]
+        own = [p for p in panels if p.get("shot") is not None]
+        for p in own:
+            if not p["shot"]:
+                p["shot"] = [{"camera": "follow"}]
+        lists = ([data["shot"]] if len(own) < max(len(panels), 1) else []) + [
+            p["shot"] for p in own
+        ]
+        done = apply_overrides({"shot": [s for shots in lists for s in shots]},
+                               Overrides(shot=o.shot))["shot"]  # fmt: skip
+        k = 0
+        for shots in lists:
+            shots[:] = done[k : k + len(shots)]
+            k += len(shots)
     if o.no_overlay:
         data.setdefault("annotations", {})["show"] = False
     try:

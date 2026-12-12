@@ -267,21 +267,22 @@ def auto_range(values: np.ndarray) -> tuple[float, float]:
 def share_scales(styles: list[FleetStyle]) -> None:
     """Panels that colour the same channel or field the same way through an
     automatic range get one range, taken from all of them, so one colour
-    means one value in every panel (and one legend can serve them)."""
-    auto = [st for st in styles if st.range_data is not None]
-    if len(auto) < 2:
-        return
-    first = auto[0].c
-    same = all(
-        st.c.by == first.by and st.c.channel == first.channel and st.c.over == first.over
-        and st.c.colormap == first.colormap
-        for st in auto
-    )  # fmt: skip
-    if len(auto) != len(styles) or not same:
-        return
-    low, high = auto_range(np.concatenate([st.range_data for st in auto]))
-    for st in auto:
-        st.set_range(low, high)
+    means one value in every such panel (and one legend can serve them).
+    Each group of matching panels shares on its own; a panel with its own
+    range or another colouring does not stop the others from sharing."""
+    groups: dict[tuple, list[FleetStyle]] = {}
+    for st in styles:
+        if st.range_data is None:
+            continue
+        c = st.c
+        cmap = c.colormap if isinstance(c.colormap, str) else tuple(c.colormap)
+        groups.setdefault((c.by, c.channel, c.over, cmap), []).append(st)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        low, high = auto_range(np.concatenate([st.range_data for st in group]))
+        for st in group:
+            st.set_range(low, high)
 
 
 def agree(a: Legend, b: Legend) -> bool:

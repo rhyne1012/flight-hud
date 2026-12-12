@@ -115,7 +115,8 @@ twice in one flight is an error: it has no single position). Flights may
 start and end at different times and use different steps: all are put on
 one grid, from the earliest sample to the latest, with the finest median
 step among them plus every flight's own first and last time (so none loses
-its ends, nor a one-sample flight its only sample); a flight is NaN outside
+its ends, nor a one-sample flight its only sample, however close it
+lies to another time: only ends within 1 ns are one time); a flight is NaN outside
 its own data. Each flight's attitude is made a sign-continuous unit
 quaternion on its own clock before it is resampled, so a heading from 359°
 to 1° passes through 0°; a zero quaternion is an error. Between samples,

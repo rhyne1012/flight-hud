@@ -823,6 +823,31 @@ def _panel(cfg: FleetSceneConfig, caption: str, cache: dict) -> FleetPanel:
     return p
 
 
+def _shot_problems(shots, dur: float, speed: float, head: str) -> list[str]:
+    """What the duel's check says of shots, for one panel's: each starts
+    before the end of the tracks, the first does not blend, and a blend is
+    no longer than its shot."""
+    out = []
+    if shots and shots[0].blend > 0:
+        out.append(f"{head}shot 1 (shot[0].blend): the first shot has nothing to blend from; "
+                   "remove it")  # fmt: skip
+    for i, s in enumerate(shots):
+        until = shots[i + 1].start if i + 1 < len(shots) else dur
+        # a blend counted in video seconds spans this many flight seconds
+        blend = s.blend * (speed if getattr(s, "clock", "flight") == "video" else 1.0)
+        if s.start >= dur:
+            out.append(
+                f"{head}shot {i + 1} (shot[{i}].from): {s.start:g} s is not before the end of "
+                f"the tracks ({dur:.2f} s)"
+            )
+        elif i > 0 and until <= dur and blend > until - s.start + 1e-9:
+            out.append(
+                f"{head}shot {i + 1} (shot[{i}].blend): {s.blend:g} s is longer than the shot "
+                f"({until - s.start:.2f} s); make it shorter or the shot longer"
+            )
+    return out
+
+
 def _check_annotations(cfg: FleetSceneConfig, tracks) -> None:
     """What the 2D layer reads must be in the track file: found now, not
     while drawing."""
@@ -861,7 +886,9 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
 
     share_scales([p.style for p in panels])
     problems = []
+    dur = max(p.tracks.duration for p in panels)
     for k, p in enumerate(panels):
+        problems += _shot_problems(p.shots, dur, cfg.output.speed, f"panel {k + 1} ")
         keys = set(p.references)
         for i, s in enumerate(p.shots):
             for key in s.camera.aircraft_keys():
@@ -870,7 +897,6 @@ def load_fleet_scene(path: str | Path, data: dict[str, Any] | None = None) -> Fl
                         f"panel {k + 1} shot {i + 1} ({s.camera.name}; shot[{i}]): no flight "
                         f"or reference {key!r}"
                     )
-    dur = max(p.tracks.duration for p in panels)
     out = cfg.output
     start, end = out.start, dur if out.end is None else out.end
     if not start < dur:

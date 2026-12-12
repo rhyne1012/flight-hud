@@ -510,3 +510,67 @@ def test_legend_end_labels_are_drawn(gpu, tmp_path, fleet_file):
     diff = np.argwhere((plain != named).any(axis=2))
     assert len(diff) > 50
     assert diff[:, 0].min() > plain.shape[0] // 2  # only in the legend, at the bottom
+
+
+def test_matching_panels_share_a_scale_beside_an_unrelated_panel(tmp_path):
+    """A third panel with its own range does not stop the two panels that
+    colour one channel automatically from sharing their range."""
+    a = np.array([[0.0, 0.5, 1.0], [0.0, 0.2, 9.0]])
+    f1 = tiny_fleet(tmp_path / "f1.npz", score=a)
+    f2 = tiny_fleet(tmp_path / "f2.npz", score=a * 100)
+    color = {"by": "channel", "channel": "score"}
+
+    def scene(*extra):
+        panels = [{"tracks": {"file": str(f1)}}, {"tracks": {"file": str(f2)}}, *extra]
+        return load_fleet_scene(tmp_path / "s.toml", {
+            "tracks": {"file": str(f1)}, "fleet": {"color": color}, "panel": panels})  # fmt: skip
+
+    two = scene()
+    shared = {(p.style.low, p.style.high) for p in two.panels}
+    assert len(shared) == 1
+    three = scene({"fleet": {"color": {"range": [0, 1]}}},
+                  {"fleet": {"color": {"channel": "score", "over": "peak"}}})  # fmt: skip
+    p0, p1, p2, p3 = three.panels
+    assert (p0.style.low, p0.style.high) == (p1.style.low, p1.style.high) == shared.pop()
+    assert (p2.style.low, p2.style.high) == (0, 1)
+    assert (p3.style.low, p3.style.high) != (p0.style.low, p0.style.high)  # peak: its own group
+    lg = three.legends()
+    assert len(lg) == 4 and (lg[0].low, lg[0].high) == (lg[1].low, lg[1].high)
+
+
+def test_command_line_camera_replaces_panel_shots_too(tmp_path):
+    from flight_replay.cli import _load_fleet
+    from flight_replay.scene.config import Overrides
+
+    f = tiny_fleet(tmp_path / "f.npz")
+    (tmp_path / "s.toml").write_text(
+        f'[tracks]\nfile = "{f}"\n[[shot]]\ncamera = "follow"\n'
+        '[[panel]]\n[[panel.shot]]\ncamera = "orbit"\nrange = 50\n'
+        "[[panel]]\n"
+    )
+    s = _load_fleet(tmp_path / "s.toml", Overrides(camera="top"))
+    assert [[sh.camera.name for sh in p.shots] for p in s.panels] == [["top"], ["top"]]
+    s = _load_fleet(tmp_path / "s.toml", Overrides(shot={"range": 80.0}))
+    orbit, follow = (p.shots[0].camera for p in s.panels)
+    assert (orbit.name, follow.name) == ("orbit", "follow")
+    assert orbit.range_m == 80.0 and follow.range_m == 80.0
+
+
+@pytest.mark.parametrize(
+    ("shots", "message"),
+    [
+        ([{"camera": "follow"}, {"start": 9999.0, "camera": "top"}],
+         r"panel 2 shot 2 \(shot\[1\]\.from\): 9999 s is not before the end"),
+        ([{"camera": "follow"}, {"start": 1.0, "blend": 5.0, "camera": "top"}],
+         r"panel 2 shot 2 \(shot\[1\]\.blend\): 5 s is longer than the shot"),
+        ([{"camera": "follow", "blend": 0.5}],
+         r"panel 2 shot 1 \(shot\[0\]\.blend\): the first shot has nothing to blend from"),
+    ],
+)  # fmt: skip
+def test_every_panels_shots_fit_the_tracks(tmp_path, shots, message):
+    f = tiny_fleet(tmp_path / "f.npz")
+    with pytest.raises(SceneError, match=message):
+        load_fleet_scene(tmp_path / "s.toml", {
+            "tracks": {"file": str(f)}, "panel": [{}, {"shot": shots}]})  # fmt: skip
+    with pytest.raises(SceneError, match=message.replace("panel 2 ", "panel 1 ")):
+        load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(f)}, "shot": shots})

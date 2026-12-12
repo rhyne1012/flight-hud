@@ -187,6 +187,24 @@ def test_common_grid_keeps_every_flights_ends(tmp_path):
     assert p[2, 2, 0] == pytest.approx(9.0)
 
 
+def test_ends_a_hair_apart_are_both_kept(tmp_path):
+    """An end closer to another end than the grid's merge distance but farther
+    than a sample's own tolerance is still a sample of the grid."""
+    _one(tmp_path / "a.npz", [0, 1, 2], north=[0.0, 1.0, 2.0])
+    _one(tmp_path / "b.npz", [2.0000005], north=[9.0])  # one sample only, just after a's end
+    _one(tmp_path / "c.npz", [1.0000005], north=[8.0])  # one sample next to a grid step
+    _one(tmp_path / "d.npz", [2.0 + 1e-12, 3.0], north=[4.0, 5.0])  # the same time as a's end
+    tr = load_tracks(tmp_path)
+    assert np.isfinite(tr.position[1]).any() and np.isfinite(tr.position[2]).any()
+    spans = tr.spans()
+    assert spans[1] == pytest.approx([2.0000005, 2.0000005], abs=1e-12)
+    assert spans[2] == pytest.approx([1.0000005, 1.0000005], abs=1e-12)
+    p, _ = tr.sample([2.0000005, 1.0000005, 2.0, 3.0])
+    assert p[1, 0, 0] == 9.0 and p[2, 1, 0] == 8.0
+    assert p[0, 2, 0] == 2.0 and p[3, 2, 0] == 4.0 and p[3, 3, 0] == 5.0
+    assert (np.diff(tr.t) > 1e-9).all()
+
+
 def test_same_clock_keeps_its_grid(tmp_path):
     np.savez(tmp_path / "f.npz", **straight())
     tr = load_tracks(tmp_path / "f.npz")

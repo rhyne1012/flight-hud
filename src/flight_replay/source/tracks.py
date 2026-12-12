@@ -418,11 +418,13 @@ def _grid(flights: list[_Flight]) -> np.ndarray:
     n = math.floor((hi - lo) / step + 1e-6) + 1
     regular = lo + step * np.arange(n)
     ends = np.unique([float(x) for t in times for x in (t[0], t[-1])])
+    # Ends closer than a sample's own tolerance are one time (sampling either
+    # finds the other's data); any farther apart are distinct observations and
+    # all stay. Regular steps give way to an end near them, never the reverse.
+    ends = ends[np.concatenate([[True], np.diff(ends) > KNOT_S])]
     tol = step * 1e-6
-    near = np.abs(regular[:, None] - ends[None, :]).min(axis=1) <= tol
-    grid = np.sort(np.concatenate([regular[~near], ends]))
-    keep = np.concatenate([[True], np.diff(grid) > tol])
-    return grid[keep]
+    near = np.abs(regular[:, None] - ends[None, :]).min(axis=1) <= max(tol, KNOT_S)
+    return np.sort(np.concatenate([regular[~near], ends]))
 
 
 def _on_grid(t: np.ndarray, own_t: np.ndarray, v: np.ndarray) -> np.ndarray:

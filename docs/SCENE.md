@@ -402,6 +402,8 @@ placeholder's span, `--trail` every aircraft's trail. `--camera MODE`
 replaces the shots with one shot of that mode. The camera options
 (`--target`, `--range`, `--bearing`, `--elevation`, `--fov`, `--turn-rate`)
 are set in every shot whose mode has them; one that no shot has is an error.
+In a fleet scene with panels, both reach a panel's own `[[panel.shot]]`
+tables too.
 
 **Shadows.** Each aircraft's meshes are drawn again, flattened onto the
 ground along the sun direction by a matrix applied after the aircraft's own,
@@ -769,13 +771,16 @@ gap = 6                        # px at 1080 lines
 ```
 
 Every `[fleet]` key works per panel, `model` and `triangles` too (each
-panel draws its own model). `scene check` checks each panel's shots on its
+panel draws its own model). Each panel's shots must fit the tracks as a
+duel's do (each starts before the end, the first does not blend, no blend
+is longer than its shot). `scene check` checks each panel's shots on its
 own flights at the panel's own shape, and finds a counter's channel or
 `by` field missing from the track file when the scene is loaded. One title
 and clock serve the frame; counters and labels are per panel.
 Panels that colour the same channel (or field) the same way through an
 automatic range share one range, taken from all of them, so a colour means
-one value in every panel. One legend serves the frame when the panels'
+one value in every one of those panels; panels with their own `range` or
+another colouring keep theirs and do not stop the others sharing. One legend serves the frame when the panels'
 legends say the same (scale and ends, or group colours); otherwise each
 panel gets its own legend, in the same corner of that panel. Give the
 panels one `range` to compare different channels on one scale.
