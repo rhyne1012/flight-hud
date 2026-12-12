@@ -726,8 +726,10 @@ percentile of the group sets the distance of `fit` and the other framing
 cameras, so one stray flight does not) and `centre` (`box`, `median`,
 `mean`); `follow` keeps a fixed distance and direction from the middle of
 the drawn flights, or of the aircraft or reference named in `aircraft`.
-Hidden flights (before their data, faded, lost and hidden, below the ground)
-are not framed.
+Hidden flights (before their data, faded, lost and hidden, below the ground,
+invisible by their channel) are not framed: cameras read the flights from
+the renderer's own sampler at the frame's time, so they frame exactly what
+is drawn then.
 
 **How many aircraft.** The aircraft are instanced (pygfx `InstancedMesh`:
 one draw call for many copies, each with its own matrix). The library has

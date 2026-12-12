@@ -250,3 +250,41 @@ def test_simplified_model_meets_the_budget():
     assert small.span == heavy.span
     lo, hi = small.parts[0].positions.min(0), small.parts[0].positions.max(0)
     assert hi - lo == pytest.approx(mesh.vertices.max(0) - mesh.vertices.min(0), rel=0.1)
+
+
+# --- review regressions -------------------------------------------------------------------
+
+
+def tiny_fleet(path: Path, **extra) -> Path:
+    """Two flights north at 10 m/s, 100 m up, samples at 0, 1, 2 s."""
+    t = np.array([0.0, 1.0, 2.0])
+    data = {
+        "t": t,
+        "north": np.stack([10 * t, 10 * t]),
+        "east": np.array([[0.0] * 3, [20.0] * 3]),
+        "up": np.full((2, 3), 100.0),
+        "score": np.array([[0.5, 0.5, 0.5], [2.0, 2.0, 2.0]]),
+        "group": np.array(["A", "B"]),
+    }
+    data.update(extra)
+    np.savez(path, **data)
+    return path
+
+
+def test_fleet_camera_sees_what_is_drawn(tmp_path):
+    from flight_hud.scene.fleet.renderer import camera_tracks, drawn_positions
+
+    f = tiny_fleet(tmp_path / "f.npz", vis=np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]))
+    s = load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(f)},
+                                               "fleet": {"show": {"visible": "vis"}}})  # fmt: skip
+    p = s.panels[0]
+    ct = camera_tracks(p, 1.0, 16 / 9)
+    times = np.array([0.0, 1.0, 1.25, 1.49, 1.51, 1.75, 2.0])
+    drawn = p.style.opacity(times)[0] > 0
+    assert list(drawn) == [True, True, True, True, False, False, False]
+    cam = ct.positions([0], times)[0]
+    assert list(np.isfinite(cam).all(axis=-1)) == list(drawn)
+    assert cam[2] == pytest.approx([12.5, 0.0, -100.0])
+    sub, _ = ct.poses(0, times)
+    assert list(np.isfinite(sub).all(axis=-1)) == list(drawn)
+    assert drawn_positions(p, times)[0, 2] == pytest.approx(cam[2])
