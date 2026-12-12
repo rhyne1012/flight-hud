@@ -329,3 +329,113 @@ def test_pool_interrupted_while_closing_still_gives_everything_back(tmp_path, mo
         pool.close()
     _nothing_left(made, procs)
     pool.close()  # again: nothing left to do, no error
+
+
+# --- the placement plan: one plan, whoever makes it -------------------------------------
+
+
+PLAN_SCENE = """
+input = "duel.acmi"
+
+[output]
+size = "180x320"
+fps = 10
+from = 0.5
+to = 8.0
+
+[aircraft_defaults]
+trail = 2.0
+
+[[shot]]
+camera = "fit"
+aircraft = ["101", "102"]
+
+[[shot]]
+from = 2.0
+camera = "orbit"
+target = "101"
+fov = 1
+range = 4000
+bearing = 90
+blend = 0.8
+
+[[shot]]
+from = 3.5
+camera = "top"
+
+[[shot]]
+from = 6.5
+camera = "orbit"
+target = "102"
+range = 80
+bearing = 200
+blend = 0.5
+
+[[tempo]]
+from = 4.0
+to = 5.0
+rate = 0.25
+ease = 0.5
+
+[[hold]]
+at = 6.0
+hold = 1.0
+orbit = 30
+
+[overlay]
+title = { text = "plan" }
+[overlay.placement]
+cache = false
+"""
+
+
+def _plan_scene(tmp_path):
+    from flight_replay.scene.config import load_scene
+    from tests.test_scene_config import write_acmi
+
+    write_acmi(tmp_path / "duel.acmi")
+    (tmp_path / "s.toml").write_text(PLAN_SCENE)
+    return load_scene(tmp_path / "s.toml")
+
+
+def test_the_plan_without_a_renderer_is_the_plan_with_one(gpu, tmp_path):
+    """The pool plans in its own process with no renderer: the same plan,
+    on a portrait frame with a field of view narrower than the graphics
+    library draws."""
+    s = _plan_scene(tmp_path)
+    alone = s.overlay(s.renderer())
+    planned = s.overlay(None)
+    ga, gb = alone.geometry(), planned.geometry()
+    assert alone.plan_key(ga) == planned.plan_key(gb)
+
+
+@pytest.fixture(scope="module")
+def plan_clip(tmp_path_factory):
+    """The plan scene, the times of 16 of its frames and those frames made by
+    one process (renderer and overlay together, as ``render_clip``)."""
+    from flight_replay.scene.clip import render_frame
+
+    s = _plan_scene(tmp_path_factory.mktemp("plan"))
+    paces = s.frame_times()
+    pick = np.unique(np.linspace(0, len(paces) - 1, 16).round().astype(int))
+    times = [float(paces[k]) for k in pick]
+    renderer = s.renderer()
+    overlay = s.overlay(renderer)
+    return s, times, [render_frame(renderer, t, overlay).copy() for t in times]
+
+
+@pytest.mark.parametrize("jobs", [1, 2, 3])
+def test_pooled_frames_are_the_frames_of_one_process(gpu, plan_clip, jobs):
+    """Cuts, blends, a narrow field of view on a portrait frame, slow motion
+    and a hold: every frame the pool makes is bit for bit the one process's
+    frame, for the whole clip and for a later part of it asked alone."""
+    from flight_replay.scene.pool import FramePool
+
+    s, times, alone = plan_clip
+    with FramePool(s, jobs) as pool:
+        made = [f.copy() for f in pool.frames(times)]
+    with FramePool(s, jobs) as pool:  # a later stretch only
+        part = [f.copy() for f in pool.frames(times[8:])]
+    differ = [t for t, a, b in zip(times, alone, made, strict=True) if not np.array_equal(a, b)]
+    assert differ == []
+    assert all(np.array_equal(a, b) for a, b in zip(alone[8:], part, strict=True))

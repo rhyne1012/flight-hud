@@ -1005,14 +1005,15 @@ class Scene:
         """The aircraft as the renderer's camera sees them, without a GPU:
         the same aircraft, tracks and shots as ``renderer`` builds."""
         from flight_replay.scene.camera import Tracks
-        from flight_replay.scene.screen import Projector
+        from flight_replay.scene.screen import Projector, camera_view
 
         aircraft = self.build_aircraft()
         tracks = Tracks([ac.subject(self.origin, str(i)) for i, ac in enumerate(aircraft)],
                         self.size[0] / self.size[1])  # fmt: skip
         director = self.director()
         return Projector(aircraft, self.origin, self.size,
-                         lambda p: director.view_pace(p, tracks), tracks.keys)  # fmt: skip
+                         lambda p: camera_view(director, p, tracks, self.size),
+                         tracks.keys)  # fmt: skip
 
     def overlay(self, renderer: SceneRenderer | None) -> Overlay | None:
         """The 2D layer for this scene and renderer, or None without [overlay].
