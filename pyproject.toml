@@ -71,6 +71,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/flight_replay"]
 
+# The sdist carries the sources, tests, scripts and documents; the README's
+# pictures stay on GitHub (the page links them there), as do the repository's
+# working rules and workflows.
+[tool.hatch.build.targets.sdist]
+exclude = ["/docs/images", "/CLAUDE.md", "/.github", "/.python-version"]
+
 [dependency-groups]
 dev = [
     "pytest>=8",
