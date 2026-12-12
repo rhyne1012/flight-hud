@@ -43,6 +43,15 @@ can be chosen in the scene file.
   picture (possible today only as two groups with their own opacity in one
   track file); values that belong to the whole scene rather than to a
   flight; labels for every flight.
+- Calmer data blocks in the duel overlay (asked for by the owner): a block
+  sometimes changes place too abruptly and the eye tires following it. Move
+  blocks less often and more gently: a stronger preference for staying put,
+  a minimum dwell before the next move, longer eased moves along a path that
+  does not cross the aircraft, and across a cut or a fast blend a cross-fade
+  (or holding the block's screen position) instead of a jump. Measure it:
+  moves per minute and the largest per-frame displacement, before and after.
+- Camera work for fleet scenes: several shots, blends and holds as in the
+  duel, plus ways to travel with the group.
 - In the duel overlay: user channels in labels and the head-to-head strip.
 
 ### Moving control surfaces
