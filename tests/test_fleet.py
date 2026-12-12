@@ -440,3 +440,29 @@ def test_counters_say_which_flights_they_count(tmp_path):
     assert (ok.sum(), member.sum()) == (1, 1)  # only the flight on screen
     ok, member = counted(p, shown, 1.0, np.array([0.0, 1.0]))  # the frame's own opacity
     assert (ok.sum(), member.sum()) == (1, 1) and member[1]
+
+
+def test_fleet_clip_frames_equal_standalone_frames(gpu, tmp_path, fleet_file):
+    """The clip's frame path (submit, collect) gives the composer's frame."""
+    from flight_hud.scene.clip import render_frame_into
+
+    data = scene_data(fleet_file, panel=[{"caption": "one"}, {"caption": "two"}])
+    s = load_fleet_scene(tmp_path / "s.toml", data)
+    comp = s.renderer(supersample=1.0)
+    want = np.array(comp.render(3.0))
+    out = np.zeros_like(want)
+    render_frame_into(comp, 3.0, None, out)
+    assert np.array_equal(out, want)
+
+
+def test_fleet_scene_renders_a_clip(gpu, tmp_path, fleet_file):
+    """The whole clip path on a fleet scene, in this process and in the pool."""
+    from flight_hud.scene.clip import render_scene_clip
+
+    data = scene_data(fleet_file)
+    data["output"] = {**data.get("output", {}), "start": 1.0, "end": 1.3, "fps": 10}
+    s = load_fleet_scene(tmp_path / "s.toml", data)
+    for jobs in (1, 2):
+        out = tmp_path / f"clip{jobs}.mp4"
+        stats = render_scene_clip(s, out, encoder="x264", jobs=jobs)
+        assert stats.frames == 3 and out.stat().st_size > 0

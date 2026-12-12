@@ -63,6 +63,19 @@ class FleetComposer:
             frame, t, shown, states, self.scene.config.comparison.caption_cap
         )
 
+    def submit(self, t: float, coverage: bool = False) -> None:
+        """The clip's two-step frame (``SceneRenderer.submit``/``collect``):
+        a fleet frame is composed in one go, so this only notes the time."""
+        self._submitted = t
+
+    def collect(self, out: np.ndarray | None = None) -> np.ndarray:
+        """The frame noted by ``submit``, written into ``out`` when given."""
+        frame = self.render(self._submitted)
+        if out is None:
+            return frame
+        out[...] = frame
+        return out
+
     @property
     def draw_calls(self) -> int:
         return sum(r.draw_calls for r in self.renderers)
