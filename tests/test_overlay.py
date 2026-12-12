@@ -491,6 +491,25 @@ def test_label_rows_and_hit_option():
     assert ov2.label.spec(victim).height == ov2.label.spec(plain).height
 
 
+def test_label_role_and_leader_options_do_what_they_say():
+    from dataclasses import replace
+
+    from pydantic import ValidationError
+
+    _, ov = duel_scene(OverlayConfig.model_validate({"label": {"role": "name"}}))
+    ov.members = [replace(m, name="Glider") for m in ov.members]
+    assert ov.content(0, 1.0).role == "Glider"  # the file's Name, not the callsign again
+    _, ov = duel_scene(OverlayConfig.model_validate({"label": {"role": "pilot"}}))
+    assert ov.content(0, 1.0).role == "pilot A"
+    chip = duel_scene(OverlayConfig.model_validate({"label": {"style": "chip"}}))[1]
+    assert chip.lengths == (50.0,)  # the chip's own leader by default
+    cfg = {"label": {"style": "chip", "leaders": [90, 30]}}
+    assert duel_scene(OverlayConfig.model_validate(cfg))[1].lengths == (30.0, 90.0)
+    assert duel_scene()[1].lengths == (70.0, 110.0, 150.0)
+    with pytest.raises(ValidationError, match="not built yet"):
+        OverlayConfig.model_validate({"strip": {"show": True}})
+
+
 def test_clock_text():
     from flight_hud.scene.overlay.elements import Clock
     from flight_hud.scene.overlay.look import clock_look

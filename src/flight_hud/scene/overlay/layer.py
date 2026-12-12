@@ -10,7 +10,7 @@ RGBA frame in place:
    plates): the 2D trails;
 2. the line of sight and the target designator; the readout;
 3. each label (plate, identity bar, leader, rows);
-4. title, clock and strip.
+4. title and clock.
 """
 
 from __future__ import annotations
@@ -70,6 +70,7 @@ from flight_hud.scene.overlay.state import Readouts, shooters, units
 from flight_hud.scene.screen import OnScreen, Projector
 
 REFERENCE_HEIGHT = 1080.0
+BLOCK_LEADERS = (70.0, 110.0, 150.0)  # block and outline labels: leader lengths tried, ref px
 TRAIL_STEP_S = 0.1  # trail line sample spacing
 AVOID_S = 2.0  # seconds of trail that labels keep off
 CUT_TILE = 32  # px: the trails are cut by the aircraft and the plates tile by tile
@@ -98,6 +99,7 @@ class Member:
     role: str  # shown after the callsign
     color: str  # identity colour "#rrggbb"
     trail_s: float  # seconds of trail
+    name: str = ""  # the file's Name (the aircraft type), for role = "name"
 
 
 def scaled(o: OnScreen, k: float) -> OnScreen:
@@ -155,7 +157,7 @@ class Overlay:
         lab = config.label
         if lab.style == "chip":
             self.label = ChipLabel(CHIP)
-            self.lengths = CHIP.lengths
+            self.lengths = CHIP.lengths if lab.leaders is None else tuple(lab.leaders)
         else:
             ro = self.readouts
             fields = list(lab.rows)
@@ -165,7 +167,7 @@ class Overlay:
                 BLOCK_LOOKS[lab.style], fields, {f: ro.unit(f) for f in fields},
                 {f: ro.template(f) for f in fields}, lab.score, lab.hit, sc.win_time,
             )  # fmt: skip
-            self.lengths = tuple(lab.leaders)
+            self.lengths = tuple(lab.leaders or BLOCK_LEADERS)
         los = config.line_of_sight
         self.readout = Readout(
             READOUT_LOOKS[los.style], self.units.range[1], self.units.speed[1],
@@ -215,11 +217,15 @@ class Overlay:
         los = self.config.line_of_sight
         return self.pair is not None and los.show and los.readout
 
+    def _role(self, mb: Member) -> str:
+        """The small text after the callsign (``label.role``); none where it
+        would only repeat the callsign."""
+        role = {"pilot": mb.role, "name": mb.name, "none": ""}[self.config.label.role]
+        return "" if role == mb.callsign else role
+
     def content(self, i: int, t: float) -> Content:
         mb = self.members[i]
-        role = {"pilot": mb.role, "name": mb.callsign, "none": ""}[self.config.label.role]
-        if role == mb.callsign and self.config.label.role != "name":
-            role = ""
+        role = self._role(mb)
         values = {}
         if isinstance(self.label, BlockLabel):
             for row in self.label.rows:
@@ -239,10 +245,7 @@ class Overlay:
     def _label_content(self, i: int, t: float) -> Content:
         """What sizes a label: callsign, role and state (not the values)."""
         mb = self.members[i]
-        role = {"pilot": mb.role, "name": mb.callsign, "none": ""}[self.config.label.role]
-        if role == mb.callsign and self.config.label.role != "name":
-            role = ""
-        return Content(mb.callsign, role, rgba(mb.color), {}, self.readouts.state(i, t))
+        return Content(mb.callsign, self._role(mb), rgba(mb.color), {}, self.readouts.state(i, t))
 
     def _anchor(self, xy: np.ndarray) -> np.ndarray:
         if self.config.label.offscreen == "edge":

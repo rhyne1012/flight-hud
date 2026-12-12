@@ -445,10 +445,10 @@ style = "shadow"               # flight time mm:ss.s, top right, level with the 
 style = "block"                # block (chosen) | outline | chip
 rows = ["speed", "height", "g", "off_angle"]   # two to a row
 speed = "auto"                 # auto: airspeed when the file has it, else ground | air | ground
-role = "pilot"                 # after the callsign: pilot | name | none
+role = "pilot"                 # after the callsign: pilot | name (the file's Name) | none
 score = true                   # AIM: own time on target, rule to the winning time
 hit = true                     # HIT: time against this aircraft (the opponent's AIM)
-leaders = [70, 110, 150]       # leader lengths placement may use
+leaders = [70, 110, 150]       # leader lengths placement may use (default: the style's own)
 offscreen = "edge"             # aircraft outside the frame: label at the edge | hide
 
 [overlay.line_of_sight]

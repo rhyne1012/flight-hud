@@ -761,7 +761,10 @@ class Scene:
         if ov is None:
             return None
         projector = self.projector() if renderer is None else renderer.projector
-        members = [Member(a.key, a.name, a.role, a.color, a.trail) for a in self.aircraft]
+        members = [
+            Member(a.key, a.name, a.role, a.color, a.trail, a.object.name or "")
+            for a in self.aircraft
+        ]
         flights = [a.object.flight for a in self.aircraft]
         cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
         try:
