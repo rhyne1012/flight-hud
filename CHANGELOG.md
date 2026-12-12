@@ -18,6 +18,15 @@ next release is 0.5.0.
   `FLIGHT_REPLAY_DATA`), it brings one warning naming `FLIGHT_REPLAY_DATA`,
   and the working files go to the user's cache folder.
 
+### Fixed
+
+- The tests of STEP length units no longer depend on their order. The
+  test helper that writes STEP files asked for inches or metres before
+  OpenCascade's STEP settings existed in the process, so the first file
+  was written in millimetres. `model convert` itself was right: files in
+  different units converted one after another in one process keep their
+  own unit, report and scale (now tested in every order).
+
 ## 0.4.1
 
 No change to the program. The README's moving pictures are animated WebP
