@@ -78,11 +78,23 @@ def test_a_clip_refuses_to_write_over_its_input(tmp_path):
 def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
     """Shared memory and workers are given back when construction fails,
     before and after the workers start."""
+    import flight_replay.scene.pool as pool_module
     from flight_replay.scene.overlay import Overlay
     from flight_replay.scene.pool import FramePool
 
     s = _scene(tmp_path, FRAME_SCENE)
-    before = _shm()
+    made: list[str] = []  # the segments this pool made: other programs' are not ours to count
+
+    class Recorded(pool_module.shared_memory.SharedMemory):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            if k.get("create"):
+                made.append(self.name)
+
+    monkeypatch.setattr(pool_module.shared_memory, "SharedMemory", Recorded)
+
+    def left_behind():
+        return sorted(set(made) & _shm())
 
     def broken_overlay(*a, **k):
         raise RuntimeError("no airspeed in this file")
@@ -91,7 +103,7 @@ def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
         m.setattr(type(s), "overlay", broken_overlay)
         with pytest.raises(RuntimeError, match="airspeed"):
             FramePool(s, 2)
-    assert _shm() == before
+    assert made and left_behind() == []
 
     def broken_plan(self):
         raise RuntimeError("planning failed")
@@ -100,7 +112,7 @@ def test_pool_that_fails_to_start_leaves_nothing_behind(tmp_path, monkeypatch):
         m.setattr(Overlay, "plan", broken_plan)
         with pytest.raises(RuntimeError, match="planning"):
             FramePool(s, 2)
-    assert _shm() == before
+    assert left_behind() == []
     assert mp.active_children() == []
 
 
