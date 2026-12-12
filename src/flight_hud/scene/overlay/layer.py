@@ -75,6 +75,7 @@ from flight_hud.scene.overlay.placement import (
 )
 from flight_hud.scene.overlay.state import Readouts, shooters, units
 from flight_hud.scene.overlay.tempo import TempoCue
+from flight_hud.scene.scoring import ScoringTimeline, resolve_pair
 from flight_hud.scene.screen import OnScreen, Projector
 
 REFERENCE_HEIGHT = 1080.0
@@ -130,6 +131,7 @@ class Overlay:
         duration: float,
         cuts: list[float] = (),
         tempo=None,
+        scoring: ScoringTimeline | None = None,
     ) -> None:
         from flight_hud.scene.tempo import TimeMap
 
@@ -147,26 +149,21 @@ class Overlay:
         m = config.placement.safe_area
         self.safe = (w * m / self.u, h * m / self.u, w * (1 - m) / self.u, h * (1 - m) / self.u)
         self.style = Style.resolve(StyleConfig(outline_alpha=200), h)
-        keys = [mb.key for mb in members]
-        self.pair = None
-        if config.pair is not None:
-            missing = [k for k in config.pair if k not in keys]
-            if missing:
-                raise ValueError(
-                    f"overlay.pair: no aircraft {', '.join(missing)} shown; aircraft: "
-                    f"{', '.join(keys)}"
-                )
-            self.pair = (keys.index(config.pair[0]), keys.index(config.pair[1]))
-        elif len(members) >= 2:
-            self.pair = (0, 1)
         crafts = [
             Craft(mb.key, fl, lambda times, i=i: projector.poses(i, times))
             for i, (mb, fl) in enumerate(zip(members, flights, strict=True))
         ]
-        sc = config.scoring
-        self.measures = Measures(
-            crafts, duration, self.pair, sc.rule(), sc.source, speed=config.label.speed
-        )
+        if scoring is None:  # alone (not from a scene): the rule of [overlay.scoring]
+            sc = config.scoring
+            try:
+                pair = resolve_pair([mb.key for mb in members], config.pair)
+            except ValueError as e:
+                raise ValueError(f"overlay.{e} shown") from None
+            self.measures = Measures(crafts, duration, pair, sc.rule(), sc.source,
+                                     speed=config.label.speed)  # fmt: skip
+        else:
+            self.measures = Measures(crafts, duration, speed=config.label.speed, scoring=scoring)
+        self.pair = self.measures.pair
         self.units = units(config.units, config.range_unit)
         self.readouts = Readouts(self.measures, self.units, config.digit_rate, self.tempo)
         lab = config.label
@@ -180,7 +177,7 @@ class Overlay:
                 fields = [f for f in fields if f != "off_angle"]
             self.label = BlockLabel(
                 BLOCK_LOOKS[lab.style], fields, {f: ro.unit(f) for f in fields},
-                {f: ro.template(f) for f in fields}, lab.score, lab.hit, sc.win_time,
+                {f: ro.template(f) for f in fields}, lab.score, lab.hit, self.measures.rule.win_s,
             )  # fmt: skip
             self.lengths = tuple(lab.leaders or BLOCK_LEADERS)
         los = config.line_of_sight

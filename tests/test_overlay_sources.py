@@ -110,3 +110,18 @@ def test_load_factor_from_a_10_hz_trajectory():
     assert np.abs(g[ok] - np.hypot(1.0, v * v / (G * r))).max() < 0.01
     rounded = np.round(ned, 2)  # positions written to the centimetre
     assert np.abs(load_factor(t, rounded, rot)[ok] - np.hypot(1.0, v * v / (G * r))).max() < 0.02
+
+
+def test_ground_speed_is_horizontal():
+    """Climbing straight up at 20 m/s: no ground speed; the speed along the
+    track (merges use it) is 20 m/s."""
+
+    def climb(ts):
+        ned = np.stack([0 * ts, 0 * ts, -100 - 20 * ts], -1)
+        return ned, np.repeat(np.eye(3)[None], len(ts), 0)
+
+    m = Measures([Craft("A", FakeFlight(T, {"lat": T}), climb)], 4.0)
+    i = m.index(2.0)
+    assert m.ground_speed[0, i] == pytest.approx(0.0, abs=1e-9)
+    assert m.speed[0, i] == pytest.approx(0.0, abs=1e-9)
+    assert m.space_speed[0, i] == pytest.approx(20.0)

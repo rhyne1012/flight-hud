@@ -9,7 +9,8 @@
 The format is Tacview's ACMI 2.2 text format. The reader is
 `src/flight_hud/source/acmi.py`; the scene uses its channels through
 `scene/poses.py` (positions and attitudes), `scene/overlay/measure.py`
-(readouts), `scene/cone.py` (scoring cones) and `scene/events.py`.
+(readouts), `scene/scoring.py` (the duel's scoring, which the overlay, the
+cones and `scene/events.py` read) and `scene/events.py`.
 
 ## 1. What is read today
 
@@ -37,6 +38,11 @@ The format is Tacview's ACMI 2.2 text format. The reader is
 - A record is a keyframe. An object stays where it was last written until it
   is removed (`-<id>`) or the file ends: the last value is held to that
   time. Gaps between records are bridged, as Tacview does.
+- A removed object ends at its removal: it has no position and no property
+  values after it (a `Scoring` flag stops there; a `ScoreTime` keeps the
+  value it had reached). Writing a removed id again is refused with the two
+  line numbers: one id is one object with one lifetime, so give a new object
+  a new id.
 
 ### Objects
 
@@ -94,7 +100,7 @@ Custom properties the scene reads (any other numeric property becomes a
 | `AglFt` | feet above ground | the label's height, after `AGL` |
 
 `Scoring` and `ScoreTime` are used only when both aircraft of the duel have
-both (`[overlay.scoring] source`). A user channel whose values in the whole
+both (`[scoring] source`). A user channel whose values in the whole
 file are whole numbers with at most 16 different values (such as `Scoring`)
 holds its value until the next record; other channels are interpolated
 linearly. `scene check` and `scene events` print, for each aircraft, where
@@ -108,11 +114,11 @@ answer.
 
 | Quantity | Computed from | How good |
 |---|---|---|
-| Velocity | central differences of position | within 0.01 % on a steady turn at 10 Hz; used for ground speed, closure rate and turns |
-| Speed | speed over the ground | equals true airspeed only without wind; indicated airspeed is lower than true by about 2 % per 300 m of height |
+| Velocity | central differences of position | within 0.01 % on a steady turn at 10 Hz; used for ground speed, closure rate, turns and merges |
+| Speed | speed over the ground (horizontal: north and east only) | equals true airspeed only without wind; indicated airspeed is lower than true by about 2 % per 300 m of height |
 | Height above ground | altitude minus the scene's ground level (`[environment] ground`) | right over flat ground only |
 | Load factor | local quadratic fit to the positions over 0.8 s, along the body's vertical axis | steady 2 G turn at 10 Hz: within 0.002 G (0.007 G with positions rounded to 1 cm); pull-up: 0.005 G (0.011 G); a change from 1 to 2 G within one second: up to 0.19 G off at any sample rate (the fit's window smooths it); no value within 0.4 s of the ends of the data or across a gap |
-| Scoring and time on target | the scoring rule of the scene file (`[overlay.scoring]`, `[cone]`) on a 0.05 s grid | as good as the rule matches the referee's; times can differ by a grid step |
+| Scoring and time on target | the scoring rule of the scene file (`[scoring]`) on a 0.05 s grid that ends at the end of the recording | as good as the rule matches the referee's; the start and end of scoring can differ by a grid step, the win is found inside its step |
 | Pose between samples | a cubic curve through the samples (`[output] interpolation = "smooth"`, see SCENE.md) | 10 Hz data: position within 0.012 cm of the truth on a turn and a pull-up (straight lines: 1.4 and 1.9 cm), attitude within 0.03 deg in a roll reversal (slerp: 0.73 deg); no jumps of speed or turn rate at samples |
 | Throttle, control surfaces | nothing | not shown |
 

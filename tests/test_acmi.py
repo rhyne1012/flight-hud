@@ -588,3 +588,32 @@ def test_file_errors(tmp_path):
     (tmp_path / "latin.acmi").write_bytes("\n".join([*HEADER, "0,Title="]).encode() + b"\xff\n")
     with pytest.raises(AcmiError, match=r"latin.acmi:3: not UTF-8"):
         load_acmi(tmp_path / "latin.acmi")
+
+
+ACMI_HEAD = ["FileType=text/acmi/tacview", "FileVersion=2.2"]
+
+
+def test_a_removed_object_ends_there():
+    """Removed at 1 s in a file that runs to 3 s: no position and no
+    Scoring after the removal, and its summed ScoreTime stays where it was."""
+    a = parse_acmi("\n".join([
+        *ACMI_HEAD,
+        "#0", "101,T=0|0|100,Scoring=1,ScoreTime=0", "102,T=0|0|50",
+        "#1", "101,T=0|0|100,ScoreTime=0.5", "-101",
+        "#3", "102,T=0|0|50",
+    ]))  # fmt: skip
+    fl = a.object("101").flight
+    assert a.duration == 3.0 and fl.duration == 1.0
+    s = fl.sample_many(np.array([0.5, 1.0, 2.0]), ["user.Scoring", "alt.amsl"])
+    assert s["user.Scoring"][:2].tolist() == [1.0, 1.0] and np.isnan(s["user.Scoring"][2])
+    assert np.isnan(s["alt.amsl"][2])
+    assert a.object("102").flight.duration == 3.0
+
+
+def test_a_removed_id_is_not_used_again():
+    """An id written again after its removal would join two lifetimes into
+    one track across the gap: refused, naming both lines."""
+    text = "\n".join([*ACMI_HEAD, "#0", "101,T=0|0|100", "#1", "-101", "#3", "101,T=0|0|110"])
+    with pytest.raises(AcmiError, match=r":8: object 101 is written again .* removed at 1 s "
+                                        r"\(line 6\)"):  # fmt: skip
+        parse_acmi(text)

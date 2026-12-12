@@ -18,7 +18,6 @@ import pytest
 from flight_hud.scene.overlay.config import OverlayConfig
 from flight_hud.scene.overlay.hold import Held, counter, hold
 from flight_hud.scene.overlay.measure import KT_MS, Craft, Measures, load_factor
-from flight_hud.scene.overlay.rules import ScoringRule, in_zone, nose_axis, off_angle
 from flight_hud.scene.overlay.state import (
     AMBER,
     GREEN,
@@ -28,6 +27,7 @@ from flight_hud.scene.overlay.state import (
     signed,
     units,
 )
+from flight_hud.scene.scoring import ScoringRule, in_zone, nose_axis, off_angle
 
 G = 9.80665
 BLUE = (0, 114, 178, 255)

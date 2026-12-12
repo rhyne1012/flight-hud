@@ -45,6 +45,7 @@ if typing.TYPE_CHECKING:
     from flight_hud.scene.model import Model
     from flight_hud.scene.overlay import Overlay
     from flight_hud.scene.renderer import Aircraft, SceneRenderer
+    from flight_hud.scene.scoring import ScoringTimeline
     from flight_hud.scene.screen import Projector
     from flight_hud.scene.tempo import TimeMap
     from flight_hud.source.acmi import AcmiFile, AcmiObject
@@ -185,19 +186,79 @@ class EnvironmentConfig(_Table):
         return v
 
 
+class ScoringConfig(_Table):
+    """[scoring]: the duel's scoring, the one setting the overlay, the cones and
+    `scene events` all use: the rule (an aircraft scores while the other is
+    within half_angle of its nose and between min_range and max_range; the
+    summed time that wins), where scoring comes from and which pair duels."""
+
+    half_angle: float = Field(10.0, gt=0, lt=90)  # half angle of the zone, degrees off the nose
+    min_range: float = Field(20.0, ge=0)  # nearest range that scores, m
+    max_range: float = Field(40.0, gt=0)  # farthest range that scores, m
+    win_time: float = Field(1.0, gt=0)  # summed time on target that wins, s
+    caps: Literal["sphere", "flat"] = Field(
+        "sphere",
+        description=(
+            "ends of the zone: sphere, at a straight-line range (the referee's rule); flat, at "
+            "a distance along the nose axis (end discs, as an old replay add-on drew them)"
+        ),
+    )
+    source: Literal["auto", "file", "computed"] = Field(
+        "auto",
+        description=(
+            "auto: the file's user.Scoring and user.ScoreTime when both aircraft have them, else "
+            "computed; file: only those; computed: always from the rule"
+        ),
+    )
+    pair: list[str] | None = Field(
+        None,
+        description="ACMI ids of the two aircraft of the duel (default: the first two shown)",
+    )
+
+    @field_validator("pair", mode="before")
+    @classmethod
+    def _pair(cls, v):
+        if v is None:
+            return v
+        v = [str(x) if isinstance(x, int) and not isinstance(x, bool) else x for x in v]
+        if len(v) != 2 or v[0] == v[1]:
+            raise ValueError('give two different ACMI ids, e.g. ["101", "102"]')
+        return v
+
+    def rule(self):
+        from flight_hud.scene.scoring import ScoringRule
+
+        return ScoringRule(self.half_angle, self.min_range, self.max_range, self.win_time,
+                           self.caps)  # fmt: skip
+
+
+# Deprecated places of [scoring]'s keys: (table, key there) per key. They
+# still work; where two places set a key they must agree.
+SCORING_ALIASES: dict[str, tuple[tuple[str, str], ...]] = {
+    "half_angle": (("cone", "half_angle"), ("overlay.scoring", "half_angle")),
+    "min_range": (("cone", "min_range"), ("overlay.scoring", "min_range")),
+    "max_range": (("cone", "max_range"), ("overlay.scoring", "max_range")),
+    "win_time": (("cone", "win_time"), ("overlay.scoring", "win_time")),
+    "caps": (("cone", "caps"),),
+    "source": (("overlay.scoring", "source"),),
+    "pair": (("overlay", "pair"),),
+}
+
+
 class ConeConfig(_Table):
     """[cone]: the scoring zone of each aircraft, drawn in 3D as a translucent
     volume in front of its nose (the duel rule: the opponent scores against
-    whoever is inside)."""
+    whoever is inside). The zone and the state are [scoring]'s; the rule's
+    keys here are deprecated aliases of [scoring]'s."""
 
     show: bool = True  # draw the cones
     look: str = "rim"  # how it is drawn; the names are those of scene.cone.LOOKS
     state: str = "deepen"  # how scoring shows; green, deepen, fill, lock (scene.cone.STATES)
-    win_time: float = Field(1.0, gt=0)  # summed time on target that wins, s
-    half_angle: float = Field(10.0, gt=0, lt=60)  # cone half angle, degrees off the nose
-    min_range: float = Field(20.0, gt=0)  # near end of the zone, m
-    max_range: float = Field(40.0, gt=0)  # far end of the zone, m
-    caps: Literal["sphere", "flat"] = "sphere"  # ends at a range (the rule) or flat discs
+    win_time: float = Field(1.0, gt=0)  # deprecated: [scoring] win_time
+    half_angle: float = Field(10.0, gt=0, lt=60)  # deprecated: [scoring] half_angle
+    min_range: float = Field(20.0, gt=0)  # deprecated: [scoring] min_range
+    max_range: float = Field(40.0, gt=0)  # deprecated: [scoring] max_range
+    caps: Literal["sphere", "flat"] = "sphere"  # deprecated: [scoring] caps
 
     @field_validator("look")
     @classmethod
@@ -219,7 +280,8 @@ class ConeConfig(_Table):
 
     @model_validator(mode="after")
     def _ranges(self):
-        if self.min_range >= self.max_range:
+        both = {"min_range", "max_range"} <= self.model_fields_set
+        if both and self.min_range >= self.max_range:
             raise ValueError("min_range must be below max_range")
         return self
 
@@ -394,6 +456,65 @@ class SceneConfig(_Table):
     cone: ConeConfig | None = None  # [cone]: the scoring zones in 3D (none: no cones)
     tempo: list[TempoConfig] = Field(default_factory=list)  # [[tempo]]: slow motion (none: off)
     hold: list[HoldConfig] = Field(default_factory=list)  # [[hold]]: freezes (none: no freeze)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)  # [scoring]: the duel's rule
+    _scoring_aliases: list[str] = PrivateAttr(default_factory=list)
+
+    @model_validator(mode="after")
+    def _scoring(self):
+        """[scoring] with its deprecated aliases folded in: each key from
+        wherever it is set; two places that disagree are an error."""
+        tables = {"scoring": self.scoring, "cone": self.cone, "overlay": self.overlay,
+                  "overlay.scoring": self.overlay.scoring if self.overlay else None}  # fmt: skip
+        values = {}
+        problems = []
+        for key, aliases in SCORING_ALIASES.items():
+            found = [(f"scoring.{key}", getattr(self.scoring, key))] * (
+                key in self.scoring.model_fields_set
+            )
+            for table, name in aliases:
+                t = tables[table]
+                if t is not None and name in t.model_fields_set:
+                    found.append((f"{table}.{name}", getattr(t, name)))
+            if len({repr(v) for _, v in found}) > 1:
+                said = ", ".join(f"{w} = {_value(v)}" for w, v in found)
+                problems.append(
+                    f"{said}: the same setting differs; set it once, as scoring.{key} "
+                    f"({', '.join(w for w, _ in found if not w.startswith('scoring.'))} "
+                    "is a deprecated alias)"
+                )
+            elif found:
+                values[key] = found[0][1]
+        if problems:
+            raise ValueError("\n".join(problems))
+        sc = ScoringConfig(**values)
+        if sc.min_range >= sc.max_range:
+            raise ValueError(
+                f"scoring: max_range ({sc.max_range:g}) must be larger than min_range "
+                f"({sc.min_range:g})"
+            )
+        if self.cone is not None and self.cone.show:
+            if sc.half_angle >= 60:
+                raise ValueError(
+                    f"scoring.half_angle: the cones draw a zone up to 60 degrees, not "
+                    f"{sc.half_angle:g}; make it smaller or set [cone] show = false"
+                )
+            if sc.min_range <= 0:
+                raise ValueError(
+                    "scoring.min_range: the cones draw a zone that starts beyond 0 m; make it "
+                    "larger or set [cone] show = false"
+                )
+        self.scoring = sc
+        self._scoring_aliases = [
+            w for key, aliases in SCORING_ALIASES.items() for table, name in aliases
+            if tables[table] is not None and name in tables[table].model_fields_set
+            for w in [f"{table}.{name}"]
+        ]  # fmt: skip
+        return self
+
+    @property
+    def scoring_aliases(self) -> list[str]:
+        """The deprecated places of [scoring]'s keys this file uses."""
+        return self._scoring_aliases
 
     @model_validator(mode="after")
     def _references(self):
@@ -634,8 +755,8 @@ def apply_overrides(data: dict[str, Any], o: Overrides) -> dict[str, Any]:
         for a in d.get("aircraft") or []:
             if isinstance(a, dict):
                 a.pop("trail", None)
-    if o.no_overlay:
-        d.pop("overlay", None)
+    if o.no_overlay and isinstance(d.get("overlay"), dict):
+        d["overlay"]["show"] = False  # not drawn; its deprecated [scoring] keys still count
     if o.camera is not None:
         d["shot"] = [{"camera": o.camera}]
     if o.shot:
@@ -696,6 +817,7 @@ class Scene:
     start: float
     end: float
     path: Path | None = None  # the scene file (None: options only)
+    _scoring: ScoringTimeline | None = field(default=None, repr=False, compare=False)
 
     @property
     def size(self) -> tuple[int, int]:
@@ -738,6 +860,30 @@ class Scene:
 
     def director(self) -> Director:
         return Director(self.shots, self.tempo)
+
+    def scoring(self, pair: tuple[str, str] | None = None) -> ScoringTimeline:
+        """The scene's one scoring timeline ([scoring]): what the overlay, the
+        cones and `scene events` show. Made once; ``pair`` (ACMI ids) asks for
+        another pair than [scoring]'s, not kept."""
+        from flight_hud.scene.frames import flight_poses
+        from flight_hud.scene.scoring import scene_timeline
+
+        if pair is None and self._scoring is not None:
+            return self._scoring
+        sc = self.config.scoring
+        how = self.config.output.interpolation
+        flights = [a.object.flight for a in self.aircraft]
+        try:
+            timeline = scene_timeline(
+                [a.key for a in self.aircraft], flights,
+                [lambda times, fl=fl: flight_poses(fl, times, self.origin, how) for fl in flights],
+                self.file.duration, pair or sc.pair, sc.rule(), sc.source,
+            )  # fmt: skip
+        except ValueError as e:
+            raise SceneError(str(e)) from None
+        if pair is None:
+            self._scoring = timeline
+        return timeline
 
     def shot_end(self, i: int) -> float:
         return self.shots[i + 1].start if i + 1 < len(self.shots) else self.file.duration
@@ -821,8 +967,9 @@ class Scene:
         if cone is not None and cone.show:
             from flight_hud.scene.cone import ConeGeometry, attach_cones
 
-            geometry = ConeGeometry(cone.half_angle, cone.min_range, cone.max_range, cone.caps)
-            attach_cones(renderer, cone.look, geometry, state=cone.state, win_s=cone.win_time)
+            scoring = self.scoring()
+            attach_cones(renderer, cone.look, ConeGeometry.from_rule(scoring.rule),
+                         state=cone.state, scoring=scoring)  # fmt: skip
         return renderer
 
     def projector(self) -> Projector:
@@ -855,7 +1002,7 @@ class Scene:
         cuts = [s.start for s in self.shots[1:] if s.blend <= 0]
         try:
             return Overlay(ov, members, projector, flights, self.file.duration, cuts,
-                           self.tempo)  # fmt: skip
+                           self.tempo, self.scoring())  # fmt: skip
         except ValueError as e:
             raise SceneError(str(e)) from None
 
@@ -925,6 +1072,19 @@ class Scene:
                     raise SceneError(f"overlay.label.{e}") from None
                 text = "; ".join(f"{k}: {v}" for k, v in src.items())
                 lines.append(f"  {a.key:<6} {text}")
+        sc = self.scoring()
+        r = sc.rule
+        duel = (f"{self.aircraft[sc.pair[0]].key} vs {self.aircraft[sc.pair[1]].key}, scoring "
+                f"from {sc.source}" if sc.pair else "no pair")  # fmt: skip
+        lines.append(
+            f"scoring   zone {r.half_angle_deg:g} deg off the nose, {r.min_range_m:g} to "
+            f"{r.max_range_m:g} m ({r.caps} caps), win at {r.win_s:g} s on target; {duel}"
+        )
+        if self.config.scoring_aliases:
+            lines.append(
+                "  deprecated keys: " + ", ".join(self.config.scoring_aliases)
+                + "; set them in [scoring]"
+            )  # fmt: skip
         lines += self.tempo.describe(self.start, self.end)
         lines.append("shots     (number, from - to, camera, options set in the file)")
         lines += [f"  {self.describe_shot(i)}" for i in range(len(self.shots))]
@@ -1046,13 +1206,17 @@ def resolve(config: SceneConfig, file: AcmiFile | None = None) -> Scene:
                     f"shot[{i}] ({s.camera.name}): no aircraft {key!r}{hint}; "
                     f"aircraft: {', '.join(shown_keys)}"
                 )
-    ov = config.overlay
-    if ov is not None and ov.pair is not None:
-        for k in ov.pair:
+    pair = config.scoring.pair
+    if pair is not None:
+        where = "scoring.pair"
+        ov = config.overlay
+        if ov is not None and "pair" in ov.model_fields_set:
+            where = "overlay.pair"
+        for k in pair:
             if k not in shown_keys:
                 hint = _did_you_mean(k, shown_keys)
                 problems.append(
-                    f"overlay.pair: no aircraft {k!r}{hint}; aircraft: {', '.join(shown_keys)}"
+                    f"{where}: no aircraft {k!r}{hint}; aircraft: {', '.join(shown_keys)}"
                 )
     if problems:
         raise SceneError("scene does not fit its file " + str(file.path) + ":\n  "

@@ -40,7 +40,10 @@ A record is a keyframe: Tacview interpolates between an object's records
 however far apart they are, and an object stays where it was last written
 until it is removed or the file ends. So each series bridges all of its gaps
 (its ``nominal_dt`` is widened to the largest gap) and gets one more sample,
-the last value again, at the object's removal or the end of the file.
+the last value again, at the object's removal or the end of the file. A
+removed object's ``FlightData`` ends at its removal (its ``duration``), so
+step channels such as ``Scoring`` stop there too. An id written again after
+its object was removed is refused: one id is one object with one lifetime.
 
 A user channel is ``step`` when every value of that property in the file (all
 objects together) is a whole number and at most ``STEP_MAX_LEVELS`` different
@@ -54,7 +57,7 @@ import itertools
 import math
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import repeat
 from pathlib import Path
@@ -301,7 +304,7 @@ class _Obj:
     index (``rec``) and split into columns in bulk later; lines with escapes
     are split at once into ``slow``: key -> (line indices, frames, values)."""
 
-    __slots__ = ("first_fi", "id", "id_text", "rec", "removed_fi", "slow")
+    __slots__ = ("first_fi", "id", "id_text", "rec", "removed_fi", "removed_line", "slow")
 
     def __init__(self, oid: int, id_text: str, fi: int) -> None:
         self.id = oid
@@ -310,6 +313,7 @@ class _Obj:
         self.rec: list[int] = []
         self.slow: dict[str, tuple[list[int], list[int], list[str]]] = {}
         self.removed_fi: int | None = None
+        self.removed_line = 0
 
 
 # Values of one property of one object in file order: line indices, frame
@@ -418,6 +422,7 @@ def parse_acmi(text: str, path: str | Path = "<text>") -> AcmiFile:
                     fail(i, f"bad removal {line!r}; expected -<hex id>")
             if o is not None:
                 o.removed_fi = fi
+                o.removed_line = i
                 for k in [k for k, v in sink.items() if v is o.rec]:
                     del sink[k]
             continue
@@ -453,7 +458,14 @@ def parse_acmi(text: str, path: str | Path = "<text>") -> AcmiFile:
                     glob[key] = value
             continue
 
-        o.removed_fi = None
+        if o.removed_fi is not None:
+            fail(
+                i,
+                f"object {o.id_text} is written again after it was removed at "
+                f"{frame_times[o.removed_fi] if frame_times else 0.0:g} s (line "
+                f"{starts[o.removed_line] if starts is not None else o.removed_line + 1}): a "
+                "removed id cannot be used for a new object; give the new object an id of its own",
+            )
         if not escaped:
             o.rec.append(i)
             sink[id_text] = o.rec
@@ -704,7 +716,12 @@ class _Builder:
         return AcmiObject(
             id=o.id,
             id_text=o.id_text,
-            flight=FlightData(self.info, series, res, PROFILE),
+            flight=FlightData(
+                self.info if o.removed_fi is None else replace(self.info, duration_s=end),
+                series,
+                res,
+                PROFILE,
+            ),
             name=text.pop("Name", None),
             callsign=text.pop("CallSign", None),
             pilot=text.pop("Pilot", None),
