@@ -32,7 +32,10 @@ def test_identity_without_tempo_or_holds():
     assert tm.identity
     assert tm.flight(3.7) == 3.7 and tm.pace(3.7) == 3.7
     times = tm.frame_paces(1.0, 5.0, 30.0)
-    assert np.array_equal(times, 1.0 + np.arange(60) * 2.0 / 30.0)  # as clip.frame_times
+    from flight_hud.scene.clip import frame_times
+
+    assert np.array_equal(times, frame_times(1.0, 5.0, 30.0, 2.0))  # as a clip without tempo
+    assert np.allclose(times, 1.0 + np.arange(60) * 2.0 / 30.0, atol=1e-9, rtol=0)
 
 
 def test_before_the_first_range_pace_is_flight_time_exactly():
@@ -513,3 +516,15 @@ def test_preview_shows_the_tempo(gpu, tmp_path):
 
 def test_smootherstep_ends():
     assert smootherstep(0.0) == 0.0 and smootherstep(1.0) == 1.0 and smootherstep(0.5) == 0.5
+
+
+@pytest.mark.parametrize("ease", [0.0, 0.6])
+def test_a_hold_at_the_clip_end_brings_its_camera_move_to_rest(ease):
+    """No frame follows the hold, so ``release`` has nothing to do: the move
+    eases to its end and is at rest by the clip's last frame."""
+    tm = TimeMap([], [Hold(10.0, 3.0, ease, orbit=30, release=1.0)])
+    paces = tm.frame_paces(5.0, 10.0, 30.0)
+    amount = np.array([m[1] if (m := tm.camera_move(float(p))) else 0.0 for p in paces])
+    steps = np.diff(amount)
+    assert amount[-1] > 0.9999 and np.all(steps >= 0)
+    assert steps[-1] < 0.01 * steps.max()

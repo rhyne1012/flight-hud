@@ -426,7 +426,11 @@ class TimeMap:
             raise ValueError("the clip must end after it starts")
         a, b = self.clip_span(start, end)
         n = max(1, round((b - a) / self.speed * fps))
-        return a + np.arange(n) * self.speed / fps
+        # to the nanosecond, as clip.frame_times: a frame at a cut is at the
+        # cut; the first stays exactly the clip's start
+        paces = np.round(a + np.arange(n) * self.speed / fps, 9)
+        paces[0] = a
+        return paces
 
     def video_to_pace(self, tau: float, start: float) -> float:
         """Pace at ``tau`` seconds of video into a clip starting at flight ``start``."""

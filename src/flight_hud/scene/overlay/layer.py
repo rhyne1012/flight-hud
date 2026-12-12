@@ -388,13 +388,13 @@ class Overlay:
         from flight_hud.scene.overlay import placement
 
         h = hashlib.sha256()
-        h.update(f"plan 1 {inspect.getsource(placement)}".encode())
+        h.update(f"plan 2 {inspect.getsource(placement)}".encode())
         pl = self.config.placement
         h.update(repr((pl.dwell, pl.ease, tuple(self.cuts))).encode())
-        for a in g.arrays():
-            a = np.round(np.asarray(a, np.float64), 4)
+        for a in g.arrays():  # exactly: any difference may change the plan
+            a = np.ascontiguousarray(a, np.float64)
             h.update(repr(a.shape).encode())
-            h.update(np.nan_to_num(a, nan=-1e9).tobytes())
+            h.update(a.tobytes())
         return h.hexdigest()[:32]
 
     def plan(self) -> Plan:
