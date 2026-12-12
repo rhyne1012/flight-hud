@@ -62,6 +62,7 @@ DENY = [
     "*.mkv",
     "*.avi",
     "*.gif",
+    "*.webp",
     "*.part",
     "*.pyc",
 ]

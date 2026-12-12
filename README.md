@@ -4,12 +4,12 @@ Turn flight data into video that reads at a glance.
 
 [繁體中文](https://github.com/rhyne1012/flight-replay/blob/main/README.zh-TW.md)
 
-![A directed cut of a simulated one-on-one: a side view, over the attacker's shoulder through its scoring at a quarter speed, a cut to the view from above, back in close at double speed, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+![A directed cut of a simulated one-on-one: over the attacker's shoulder through its scoring at a quarter speed, the camera rising to the view from above and coming back down behind the attacker, and the win frozen while the camera turns and moves in](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
-*A simulated one-on-one, directed from a short scene file: a side view,
-over A's shoulder through its scoring at a quarter speed, a cut to the
-view from above, back in close at double speed, and the win held while
-the camera turns round it.*
+*A simulated one-on-one, directed from a short scene file: over A's
+shoulder through its scoring at a quarter speed, up to the view from
+above and back down in one camera move each, and the win held while the
+camera turns round it.*
 
 `flight-replay` draws instruments over onboard footage from a PX4 log,
 replays a one-on-one fight in 3D from an ACMI file, and shows hundreds of
@@ -31,9 +31,14 @@ found from the picture itself.
 
 ![The HUD over the onboard video of a real flight, in a left bank, with a chart of commanded against actual roll and pitch](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
-*A real flight, banked 34° to the left (log 214 s). The same flight's data
-over a synthetic background: [GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif); each
-part of the HUD labelled: [anatomy](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg).*
+*A real flight, banked 34° to the left (log 214 s). Each part of the HUD
+labelled: [anatomy](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg).*
+
+![The HUD over a synthetic sky and ground, rolling into a 63° left bank and out again, with the chart of commanded against actual roll and pitch moving under it](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/hud.webp)
+
+*Without footage the HUD is drawn over a synthetic sky and ground. This is
+the sample log in the repository (`tests/anchors/stab-30s`), 9 s through a
+63° left bank.*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # once per camera and mounting
@@ -64,10 +69,10 @@ winner when one aircraft has held the other long enough.
 nose, 20 to 40 m) holds B; each aircraft carries a data block, and the
 plate between them gives range and closure.*
 
-![Over the attacker's shoulder through its scoring, the second pass and a cut to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
+![Over the attacker's shoulder through its first pass, then the camera rising to the view from above](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
-*4.6 s around A's scoring: over A's shoulder, then a cut to the view from
-above after the second pass.*
+*5.5 s around A's scoring: over A's shoulder, then the camera rises to
+the view from above.*
 
 ![Close-up at the win: the cone round B with its rim, the box round the aircraft being scored on, AIM 1.0 s boxed in A's data block, range and closure](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 
@@ -141,7 +146,7 @@ in local metres: every flight drawn with its own aircraft and trail,
 coloured by a channel of the data, counted on screen, and laid out in a
 grid or in lanes so that each one shows only its own deviation.
 
-![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
+![A hundred simulated flights in a moving grid, going from red (away from trim) to green (near trim) as automatic control takes over](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.webp)
 
 ![Ten groups of ten flights in lanes, with a count of flights near trim under each lane](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 
@@ -303,5 +308,5 @@ work as shown above. Not built yet:
   [the fonts' README](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md).
 
 The pictures above are from simulated flights, except the onboard
-still and its GIF, which come from a short stretch of a real flight with
-no map or coordinates.
+still and the HUD animation, which come from short stretches of real
+flights with no map or coordinates.

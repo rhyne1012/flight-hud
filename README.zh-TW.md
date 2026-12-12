@@ -4,10 +4,10 @@
 
 [English](https://github.com/rhyne1012/flight-replay/blob/main/README.md)
 
-![模擬一對一纏鬥之導演剪輯：側面視角、攻擊方肩後視角下以四分之一速度呈現其計分過程、切至俯視、以兩倍速度回到近距離，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.gif)
+![模擬一對一纏鬥之導演剪輯：自攻擊方肩後以四分之一速度呈現其計分過程，攝影機連續上升至俯視，再下降回到攻擊方後方，最後凍結勝負瞬間，同時攝影機環繞並推近](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-directed.webp)
 
-*依一份簡短場景檔導演之模擬一對一纏鬥：側面視角；A 肩後視角下以四分之一速度呈現其計分過程；
-切至俯視；以兩倍速度回到近距離；最後定格於勝負瞬間，攝影機同時環繞該機。*
+*依一份簡短場景檔導演之模擬一對一纏鬥：A 肩後視角下以四分之一速度呈現其計分過程；
+攝影機連續上升至俯視，再連續下降回到 A 後方；最後定格於勝負瞬間，攝影機同時環繞該機。*
 
 `flight-replay` 依據 PX4 飛行紀錄，於機上影片疊加儀表；依據 ACMI 檔，以三維方式重播一對一纏鬥；
 並可同時呈現數百架次模擬飛行。本工具為輕量之命令列程式，於無桌面環境之 Linux 即可執行。
@@ -24,8 +24,12 @@
 
 ![HUD 疊加於真實飛行之機上影片，向左壓坡度，下方為滾轉與俯仰之命令值對實際值圖表](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight.jpg)
 
-*真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。同一趟飛行之資料繪於合成背景：
-[GIF](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/real-flight-data.gif)；HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
+*真實飛行，向左壓坡度 34°（紀錄檔 214 秒）。HUD 各部位之標示：[圖解](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/anatomy.jpg)。*
+
+![HUD 繪於合成之天空與地面上，滾轉至左坡度 63° 後改出，下方為滾轉與俯仰之指令值及實際值曲線](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/hud.webp)
+
+*無機上影片時，HUD 繪於合成之天空與地面上。此為倉庫所附範例紀錄檔
+（`tests/anchors/stab-30s`）中 9 秒之片段，經過左坡度 63°。*
 
 ```bash
 flight-replay hud calibrate flight.ulg a.mp4 b.mp4 -o camera.toml   # 每組相機與安裝方式一次
@@ -52,9 +56,9 @@ uv run flight-replay hud clip tests/anchors/stab-30s/flight.ulg --from 10 --to 1
 *模擬一對一纏鬥中 A 計分之瞬間：A 之計分錐（機鼻偏離 10° 以內、距離 20 至 40 公尺）涵蓋 B；
 各機附有資料框，兩機之間之標牌顯示距離與接近率。*
 
-![越過攻擊方肩後拍攝其計分過程、第二次交會，以及切換至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.gif)
+![越過攻擊方肩後拍攝其首次進入計分，隨後攝影機連續上升至俯視畫面](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-scoring.webp)
 
-*A 計分前後 4.6 秒：越過 A 之肩後拍攝，第二次交會後切換為俯視。*
+*A 計分前後 5.5 秒：越過 A 之肩後拍攝，隨後攝影機連續上升至俯視。*
 
 ![勝負判定瞬間之特寫：籠罩 B 之計分錐及其邊緣、受鎖定飛機周圍之方框、A 資料框中加框之 AIM 1.0 s、距離與接近率](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/duel-details.jpg)
 
@@ -123,7 +127,7 @@ caption = "A wins"
 蒙地卡羅模擬、訓練回合或參數掃描之結果，以局部公尺座標之軌跡檔輸入：每架次皆繪出飛機與尾跡，
 依資料中之某一通道著色並於畫面上計數，且可排列為網格或分道，使每架次僅呈現其自身之偏差。
 
-![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.gif)
+![一百架次模擬飛行排列於移動網格中，自動控制接手後由紅色（偏離配平）轉為綠色（接近配平）](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.webp)
 
 ![十組各十架次之飛行分道排列，每道下方計數接近配平之架次](https://raw.githubusercontent.com/rhyne1012/flight-replay/main/docs/images/fleet.jpg)
 
@@ -272,5 +276,5 @@ uv run flight-replay --help
   之子集（標題中之繁體中文；`OFL-NotoSansTC.txt`）。來源與修改之處見
   [字型說明](https://github.com/rhyne1012/flight-replay/blob/main/src/flight_replay/hud/fonts/README.md)（英文）。
 
-以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及其 GIF 取自一次真實飛行中之短暫片段，
+以上圖片皆來自模擬飛行，唯機上影片之靜態畫面及 HUD 動畫取自真實飛行中之短暫片段，
 不含地圖與座標。
