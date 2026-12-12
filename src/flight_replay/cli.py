@@ -1464,7 +1464,6 @@ def scene_events(
     """
     from flight_replay.scene.config import Overrides, load_scene
     from flight_replay.scene.events import events_text, fight_events, from_scene
-
     from flight_replay.scene.fleet.config import peek
 
     with _errors():

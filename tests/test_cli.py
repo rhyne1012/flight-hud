@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -159,3 +160,28 @@ def test_data_folder_variable_and_its_old_name(monkeypatch, tmp_path):
     monkeypatch.delenv("FLIGHT_HUD_DATA")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     assert data_dir() is None and cache_root() == tmp_path / "xdg" / "flight-replay"
+
+
+def test_fontconfig_warnings_about_unknown_elements_are_dropped_only():
+    from flight_replay.hud.fontmgr import passed_on
+
+    noise = (
+        'Fontconfig warning: "/usr/share/fontconfig/conf.avail/05-reset-dirs-sample.conf", '
+        'line 6: unknown element "reset-dirs"'
+    )
+    assert passed_on(f"{noise}\nFontconfig error: cannot load default config file\n") == [
+        "Fontconfig error: cannot load default config file"
+    ]
+
+
+def test_a_command_that_draws_text_prints_no_fontconfig_warning(tmp_path):
+    import subprocess
+
+    code = (
+        "from flight_replay.hud.style import load_typeface; "
+        "from flight_replay.hud.typeset import typeface; "
+        "load_typeface('B612-Bold.ttf'); typeface('B612-Regular.ttf')"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "Fontconfig warning" not in r.stderr
