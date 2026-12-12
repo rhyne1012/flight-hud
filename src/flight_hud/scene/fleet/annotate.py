@@ -56,9 +56,10 @@ class PanelState:
     positions: np.ndarray  # (N, 3) NED, as drawn
 
 
-def counted(panel, counter, t: float) -> tuple[np.ndarray, np.ndarray]:
+def counted(panel, counter, t: float, opacity=None) -> tuple[np.ndarray, np.ndarray]:
     """Which flights meet a counter's condition at ``t`` (N,) bool, and
-    which are counted at all (in the groups drawn)."""
+    which are counted at all: those of the groups drawn, and with ``among
+    = "shown"`` only those drawn at ``t`` (``opacity``: the frame's, (N,))."""
     tracks, style = panel.tracks, panel.style
     if counter.channel not in tracks.channels:
         raise ValueError(
@@ -73,6 +74,10 @@ def counted(panel, counter, t: float) -> tuple[np.ndarray, np.ndarray]:
     groups = panel.config.fleet.show.groups
     if groups is not None:
         member = np.isin(style.groups, list(groups))
+    if counter.among == "shown":
+        from flight_hud.scene.fleet.renderer import is_drawn
+
+        member &= is_drawn(style.opacity(t) if opacity is None else opacity)
     return ok & member, member
 
 
@@ -195,7 +200,7 @@ class Annotator:
     def _lane_strip(self, pen: Pen, st: PanelState, counter, t: float, bottom: float) -> float:
         """One bar per value of ``counter.by`` along the panel's bottom; returns its top."""
         u = self.u
-        ok, member = counted(st.panel, counter, t)
+        ok, member = counted(st.panel, counter, t, st.opacity)
         order, values = _lane_values(st.panel, counter.by)
         x0 = st.rect[0] / u + self.safe[0] * (1 if st.rect[0] == 0 else 0.4)
         x1 = st.rect[2] / u - self.safe[0] * (1 if st.rect[2] >= self.size[0] - 1 else 0.4)
@@ -354,7 +359,7 @@ class Annotator:
                 if static:
                     y += PAD + self.value.cap + 22 + PAD + 10
                     continue
-                ok, member = counted(st.panel, c, t)
+                ok, member = counted(st.panel, c, t, st.opacity)
                 y = self._counter(pen, right, y, c.label, int(ok.sum()), int(member.sum()),
                                   c.color) + 10  # fmt: skip
             if st.panel.config.annotations.labels.show and not static:

@@ -329,7 +329,16 @@ class CounterEntry(_Table):
     below: float | None = None  # counts flights whose value is at or below this
     above: float | None = None  # counts flights whose value is at or above this
     of: Literal["all", "group"] = Field(
-        "all", description="all: out of every flight drawn; group: one bar per value of `by`"
+        "all",
+        description="all: one count out of the flights counted (see `among`); group: one bar "
+        "per value of `by`",
+    )
+    among: Literal["selected", "shown"] = Field(
+        "selected",
+        description="flights counted: selected (every flight of the groups drawn, also while "
+        "it is not on screen: before its data, lost and hidden, below the ground, invisible "
+        "by its channel; a lost flight still counts against the total) or shown (only those "
+        "drawn at that moment)",
     )
     by: str | None = None  # of = group: metadata field with one bar per value
     names: dict[str, str] = Field(default_factory=dict)  # of = group: text shown for a value

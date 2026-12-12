@@ -680,6 +680,8 @@ position = "bottom-left"       # the colour scale or the group colours, on a dar
 label = "near trim"
 channel = "score"
 below = 1.0
+among = "selected"             # every flight of the groups drawn, also off screen (a lost
+                               # one counts against the total); shown: only those on screen
 
 [[annotations.counter]]        # one bar per value of a metadata field, along the bottom
 label = "near trim"

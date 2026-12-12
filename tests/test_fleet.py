@@ -379,3 +379,23 @@ def test_scene_check_reads_every_panel(tmp_path):
     assert out.exit_code == 0, out.output
     assert "panel 2: into shot 2" in out.output
     assert "warning   panel 2:" in out.output
+
+
+def test_counters_say_which_flights_they_count(tmp_path):
+    from flight_hud.scene.fleet.annotate import counted
+
+    f = tiny_fleet(tmp_path / "f.npz", score=np.full((2, 3), 0.5),
+                   vis=np.array([[1.0] * 3, [0.0] * 3]))  # fmt: skip
+    counters = [{"label": "ok", "channel": "score", "below": 1},
+                {"label": "ok", "channel": "score", "below": 1, "among": "shown"}]  # fmt: skip
+    s = load_fleet_scene(tmp_path / "s.toml", {"tracks": {"file": str(f)},
+                         "fleet": {"show": {"visible": "vis"}},
+                         "annotations": {"counter": counters}})  # fmt: skip
+    p = s.panels[0]
+    selected, shown = p.config.annotations.counter
+    ok, member = counted(p, selected, 1.0)
+    assert (ok.sum(), member.sum()) == (2, 2)  # the hidden flight still counts
+    ok, member = counted(p, shown, 1.0)
+    assert (ok.sum(), member.sum()) == (1, 1)  # only the flight on screen
+    ok, member = counted(p, shown, 1.0, np.array([0.0, 1.0]))  # the frame's own opacity
+    assert (ok.sum(), member.sum()) == (1, 1) and member[1]

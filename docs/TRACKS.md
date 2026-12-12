@@ -135,7 +135,9 @@ ones too).
   from then on; `after_lost` keeps, fades or hides it) and `visible =
   CHANNEL` (drawn only where above 0.5).
 - Counters: `[[annotations.counter]]` counts flights whose channel is at or
-  below / above a value, in all or per value of a metadata field.
+  below / above a value, in all or per value of a metadata field, out of
+  every flight of the groups drawn (`among = "selected"`) or only those on
+  screen at that moment (`among = "shown"`).
 - Layout: `[tracks.layout]` places flights side by side by metadata
   (`order`, `lane_by`) and moves each in a frame at its own speed (a
   metadata field, `frame_speed`).
