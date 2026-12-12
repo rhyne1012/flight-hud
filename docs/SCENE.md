@@ -267,9 +267,15 @@ least as high as the lower of the two height angles, and always above the
 ground. When both views keep the world's up at the top of the picture the
 horizon stays level. A view looking straight down (`top`) has north or a
 heading as its up, so it has no look-at singularity; blending into or out of
-it turns the picture by spherical interpolation of the two orientations, the
-short way, so it never flips. The pace is smootherstep, which starts and
-ends without a jolt.
+it rolls the picture about the blend's own line of sight: each view's up is
+carried to that line of sight without rolling, and the picture turns from
+the one to the other the short way at the blend's start, then the same way
+round for the whole blend (like the bearing), so it never flips, even when
+the eye passes the compass bearing that a `top` view has as its up and the
+roll is half a turn. The way round (bearing and roll) and the move back
+that keeps aircraft in view are worked out from the views the frames show,
+at their pace, so they follow a circling camera through slow motion and
+holds. The pace is smootherstep, which starts and ends without a jolt.
 
 **Keeping the aircraft in view** (`blend_keep`, on by default). Each shot
 frames some aircraft: the one an `orbit` or `chase` looks at, the group a

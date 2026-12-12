@@ -350,11 +350,11 @@ class CameraMode(BaseModel):
     def view(self, t: float, tracks: Tracks) -> View:
         raise NotImplementedError
 
-    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
-        """The view at flight time ``t`` and pace ``pace`` (``scene/tempo.py``:
-        video time in flight seconds at the normal rate). Only what runs on
-        video time (a circling camera) reads the pace; without tempo the two
-        are equal."""
+    def view_at(self, t: float, video: float, tracks: Tracks) -> View:
+        """The view at flight time ``t`` and video time ``video`` (seconds;
+        ``Director`` gives pace over ``[output] speed``, ``scene/tempo.py``).
+        Only what runs on video time (a circling camera) reads it; at speed 1
+        without tempo the two are equal."""
         return self.view(t, tracks)
 
     def _or_held(self, t: float, tracks: Tracks, view: View) -> View:
@@ -425,9 +425,9 @@ class Orbit(CameraMode):
     def view(self, t: float, tracks: Tracks) -> View:
         return self.view_at(t, t, tracks)
 
-    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
+    def view_at(self, t: float, video: float, tracks: Tracks) -> View:
         target = tracks.positions([tracks.index(self.target)], np.array([t]))[0, 0]
-        turned = self.turn_rate * (pace if self.turn_clock == "video" else t)
+        turned = self.turn_rate * (video if self.turn_clock == "video" else t)
         offset = self.range_m * direction(self.bearing + turned, self.elevation)
         return self._or_held(t, tracks, View(above_ground(target + offset), target, UP, self.fov))
 
@@ -708,7 +708,7 @@ class Follow(CameraMode):
     def view(self, t: float, tracks: Tracks) -> View:
         return self.view_at(t, t, tracks)
 
-    def view_at(self, t: float, pace: float, tracks: Tracks) -> View:
+    def view_at(self, t: float, video: float, tracks: Tracks) -> View:
         idx = tracks.select(self.aircraft)
         times, n = window(t, self.smooth)
         raw = group_centre(tracks.positions(idx, times), self.centre)
@@ -726,7 +726,7 @@ class Follow(CameraMode):
         psi = math.degrees(math.atan2(ahead[1], ahead[0]))
         right = np.array([-ahead[1], ahead[0], 0.0])
         target = centre + self.offset[0] * ahead + self.offset[1] * right + self.offset[2] * UP
-        bearing = self.bearing + self.turn_rate * (pace if self.turn_clock == "video" else t)
+        bearing = self.bearing + self.turn_rate * (video if self.turn_clock == "video" else t)
         if self.bearing_from == "track":
             bearing = psi + 180.0 + bearing
         eye = target + self.range_m * direction(bearing, self.elevation)
@@ -877,48 +877,6 @@ def ease(s: float) -> float:
     return s * s * s * (s * (6 * s - 15) + 10)
 
 
-def _quat(m: np.ndarray) -> np.ndarray:
-    """Unit quaternion [w, x, y, z] of a rotation matrix (Shepperd's method:
-    divide by the largest of the four, so half turns come out right)."""
-    tr = m[0, 0] + m[1, 1] + m[2, 2]
-    if tr > max(m[0, 0], m[1, 1], m[2, 2]):
-        k = 2 * math.sqrt(1 + tr)
-        q = [k / 4, (m[2, 1] - m[1, 2]) / k, (m[0, 2] - m[2, 0]) / k, (m[1, 0] - m[0, 1]) / k]
-    elif m[0, 0] >= m[1, 1] and m[0, 0] >= m[2, 2]:
-        k = 2 * math.sqrt(1 + m[0, 0] - m[1, 1] - m[2, 2])
-        q = [(m[2, 1] - m[1, 2]) / k, k / 4, (m[0, 1] + m[1, 0]) / k, (m[0, 2] + m[2, 0]) / k]
-    elif m[1, 1] >= m[2, 2]:
-        k = 2 * math.sqrt(1 + m[1, 1] - m[0, 0] - m[2, 2])
-        q = [(m[0, 2] - m[2, 0]) / k, (m[0, 1] + m[1, 0]) / k, k / 4, (m[1, 2] + m[2, 1]) / k]
-    else:
-        k = 2 * math.sqrt(1 + m[2, 2] - m[0, 0] - m[1, 1])
-        q = [(m[1, 0] - m[0, 1]) / k, (m[0, 2] + m[2, 0]) / k, (m[1, 2] + m[2, 1]) / k, k / 4]
-    q = np.array(q)
-    return q / np.linalg.norm(q)
-
-
-def _rotation(q: np.ndarray) -> np.ndarray:
-    w, x, y, z = q
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-        ]
-    )
-
-
-def _slerp(a: np.ndarray, b: np.ndarray, s: float) -> np.ndarray:
-    """Spherical interpolation of unit quaternions, the short way."""
-    dot = float(np.clip(a @ b, -1.0, 1.0))
-    if dot < 0:
-        b, dot = -b, -dot
-    if dot > 1 - 1e-9:
-        return _unit(a + s * (b - a))
-    theta = math.acos(dot)
-    return (math.sin((1 - s) * theta) * a + math.sin(s * theta) * b) / math.sin(theta)
-
-
 def _orientation(v: View) -> np.ndarray:
     """The view's orientation as a rotation whose columns are right, up and back."""
     f, r, u = v.basis()
@@ -933,25 +891,48 @@ def _spherical(offset: np.ndarray) -> tuple[float, float, float]:
     return dist, bearing, math.degrees(math.atan2(-offset[2], horizontal))
 
 
-def _turned_up(forward: np.ndarray, a: View, b: View, s: float) -> np.ndarray:
-    """The picture's up for a camera looking along ``forward``, a share ``s``
-    of the way from the orientation of ``a`` to that of ``b``.
+def _rotate(v: np.ndarray, axis: np.ndarray, angle: float) -> np.ndarray:
+    """``v`` turned by ``angle`` (radians) about the unit vector ``axis``."""
+    c, s = math.cos(angle), math.sin(angle)
+    return v * c + np.cross(axis, v) * s + axis * (axis @ v) * (1 - c)
 
-    The two orientations are interpolated spherically (so the picture turns
-    the short way and never flips); the result is then turned by the
-    smallest rotation that takes its line of sight onto ``forward``, which
-    keeps the up at right angles to the actual line of sight."""
-    q = _slerp(_quat(_orientation(a)), _quat(_orientation(b)), s)
-    m = _rotation(q)
-    right, up, f = m[:, 0], m[:, 1], -m[:, 2]
-    axis = np.cross(f, forward)
-    sin, cos = float(np.linalg.norm(axis)), float(f @ forward)
+
+def _carried(up: np.ndarray, frm: np.ndarray, to: np.ndarray) -> np.ndarray:
+    """``up`` (at right angles to the line of sight ``frm``) carried to the
+    line of sight ``to`` by the smallest rotation between them: the picture's
+    up of a camera that tilts from ``frm`` to ``to`` without rolling."""
+    axis = np.cross(frm, to)
+    sin, cos = float(np.linalg.norm(axis)), float(frm @ to)
     if sin > 1e-9:
-        k = axis / sin
-        up = up * cos + np.cross(k, up) * sin + k * (k @ up) * (1 - cos)
-    elif cos < 0:  # looking the opposite way: keep the right side
-        up = np.cross(right, forward)
-    return _unit(up - (up @ forward) * forward)
+        up = _rotate(up, axis / sin, math.atan2(sin, cos))
+    return _unit(up - (up @ to) * to)
+
+
+def roll_change(forward: np.ndarray, a: View, b: View) -> float:
+    """Degrees (-180 to 180, + clockwise looking along the line of sight) the
+    picture turns about the line of sight ``forward`` from the orientation of
+    ``a`` to that of ``b``, each carried to ``forward`` without rolling
+    (``_carried``)."""
+    fa, _, ua = a.basis()
+    fb, _, ub = b.basis()
+    ua, ub = _carried(ua, fa, forward), _carried(ub, fb, forward)
+    return math.degrees(math.atan2(float(forward @ np.cross(ua, ub)), float(ua @ ub)))
+
+
+def _rolled_up(forward: np.ndarray, a: View, b: View, s: float, near: float | None) -> np.ndarray:
+    """The picture's up for a camera looking along ``forward`` a share ``s``
+    of the way from the orientation of ``a`` to that of ``b``: ``a``'s up
+    carried to the line of sight, turned about it by ``s`` of the roll
+    between the two (``roll_change``). With ``near`` (degrees) the roll goes
+    whichever way round is nearest it: a blend keeps turning the picture the
+    way it began to (``Director.turns``), so it never flips over when the
+    two ups come to stand opposite each other."""
+    fa, _, ua = a.basis()
+    up = _carried(ua, fa, forward)
+    roll = roll_change(forward, a, b)
+    if near is not None:
+        roll = near + _turn(near, roll)
+    return _unit(_rotate(up, forward, math.radians(s * roll)))
 
 
 def _turn(ba: float | None, bb: float | None) -> float:
@@ -961,7 +942,9 @@ def _turn(ba: float | None, bb: float | None) -> float:
     return (bb - ba + 180.0) % 360.0 - 180.0
 
 
-def blend_views(a: View, b: View, s: float, near: float | None = None) -> View:
+def blend_views(
+    a: View, b: View, s: float, near: float | None = None, roll: float | None = None
+) -> View:
     """The view a share ``s`` (0 to 1) of the way from ``a`` to ``b``.
 
     - The target moves on the straight line between the two targets.
@@ -977,9 +960,12 @@ def blend_views(a: View, b: View, s: float, near: float | None = None) -> View:
       opposite each other (``Director.blend_view``).
     - When both views keep the world's up at the top of the picture, so
       does the blend: the horizon stays level. Otherwise (a view looking
-      straight down has north or a heading as its up) the picture turns by
-      spherical interpolation of the two orientations, the short way, and
-      never flips (``_turned_up``).
+      straight down has north, a bearing or a heading as its up) the
+      picture turns about the blend's own line of sight: each view's up is
+      carried to it without rolling and the picture rolls from the one to
+      the other, the short way or, with ``roll`` (degrees), the way nearest
+      it (``_rolled_up``): the whole camera frame turns continuously, even
+      when the two ups stand opposite each other.
     - The field of view changes linearly.
     """
     if s <= 0:
@@ -1000,7 +986,7 @@ def blend_views(a: View, b: View, s: float, near: float | None = None) -> View:
     if np.allclose(a.up, b.up):
         up = np.asarray(a.up, dtype=np.float64)
     else:
-        up = _turned_up(_unit(target - eye), a, b, s)
+        up = _rolled_up(_unit(target - eye), a, b, s, roll)
     return View(eye, target, up, a.fov + s * (b.fov - a.fov))
 
 
@@ -1147,6 +1133,7 @@ class Director:
         self.tempo = tempo if tempo is not None else TimeMap()
         self._turns: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         self._pulls: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        self._rolls: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     @classmethod
     def single(cls, camera: CameraMode) -> Director:
@@ -1179,8 +1166,7 @@ class Director:
         shot = self.shots[i]
         if shot.clock != "video" or shot.blend <= 0:
             return shot.start + shot.blend
-        tm = self.tempo
-        return float(tm.flight(tm.pace(shot.start, "left") + shot.blend * tm.speed))
+        return float(self.tempo.flight(self.blend_span(i)[1]))
 
     def kept(self, i: int, s: float, tracks: Tracks) -> tuple[list[int], np.ndarray]:
         """Aircraft (indices) a share ``s`` (before easing) through the blend
@@ -1191,29 +1177,80 @@ class Director:
         idx = list(dict.fromkeys(fa + fb))
         return idx, keep_weights(ease(s), [k in fa for k in idx], [k in fb for k in idx])
 
+    def blend_span(self, i: int) -> tuple[float, float]:
+        """Pace where the blend into shot ``i`` starts and where it ends."""
+        shot = self.shots[i]
+        tm = self.tempo
+        p0 = tm.pace(shot.start, "left")
+        if shot.clock == "video":
+            return p0, p0 + shot.blend * tm.speed
+        return p0, tm.pace(shot.start + shot.blend, "left")
+
+    def _along(self, i: int, pace: float) -> float:
+        """How far (0 to 1) through the blend into shot ``i`` pace ``pace``
+        is, by pace: what the blend's turn and pull-back are tabled by, so
+        they follow a camera that keeps moving while the flight is slowed
+        or held."""
+        p0, p1 = self.blend_span(i)
+        return min(max((pace - p0) / (p1 - p0), 0.0), 1.0) if p1 > p0 else 1.0
+
+    def _sample(self, i: int, u: float) -> tuple[float, float, float]:
+        """Flight time, pace and share of the blend (before easing) a share
+        ``u`` of the way through the blend into shot ``i`` by pace: the one
+        way the blend's tables sample it, as the frames do."""
+        p0, p1 = self.blend_span(i)
+        pace = p0 + u * (p1 - p0)
+        t = float(self.tempo.flight(pace))
+        share = self.blending(t, pace) if self.active(t) == i else None
+        return t, pace, (share if share is not None else (0.0 if u <= 0 else 1.0))
+
+    def _video(self, pace: float) -> float:
+        """Video seconds at pace ``pace`` (pace over the speed), the clock
+        camera modes count their video-time motion on (``view_at``)."""
+        return pace / self.tempo.speed
+
     def turns(self, i: int, tracks: Tracks) -> tuple[np.ndarray, np.ndarray]:
-        """Shares (K,) through the blend into shot ``i`` and the bearing
-        change (K,) from the one shot's eye to the other's there, degrees,
-        unwrapped from the short way at the blend's start: which way round
-        the blend turns at each moment. Worked out once per blend, from
-        ``BLEND_TURN_STEP_S`` apart, so it is a function of time alone."""
+        """Shares (K,) through the blend into shot ``i`` by pace (``_along``)
+        and the bearing change (K,) from the one shot's eye to the other's
+        there, degrees, unwrapped from the short way at the blend's start:
+        which way round the blend turns at each moment. Worked out once per
+        blend from the views the frames show (``view_at`` at each sample's
+        flight time and pace), ``BLEND_TURN_STEP_S`` of pace apart, so it is
+        a function of time alone and turns with the views through slow
+        motion and holds."""
         hit = self._turns.get(i)
         if hit is not None:
             return hit
-        shot = self.shots[i]
-        k = max(2, math.ceil(shot.blend / BLEND_TURN_STEP_S)) + 1
+        p0, p1 = self.blend_span(i)
+        k = max(2, math.ceil((p1 - p0) / BLEND_TURN_STEP_S)) + 1
         shares = np.linspace(0.0, 1.0, k)
-        turns = np.zeros(k)
-        prev = None
-        for j, s in enumerate(shares):
-            t = shot.start + s * shot.blend
-            a = self.shots[i - 1].camera.view(t, tracks)
-            b = self.shots[i].camera.view(t, tracks)
+        turns, rolls = np.zeros(k), np.zeros(k)
+        prev = roll = None
+        for j, u in enumerate(shares):
+            t, pace, s = self._sample(i, float(u))
+            video = self._video(pace)
+            a = self.shots[i - 1].camera.view_at(t, video, tracks)
+            b = self.shots[i].camera.view_at(t, video, tracks)
             raw = _turn(_spherical(a.eye - a.target)[1], _spherical(b.eye - b.target)[1])
             prev = raw if prev is None else prev + _turn(prev, raw)
             turns[j] = prev
+            v = blend_views(a, b, ease(s), prev)
+            raw = roll_change(_unit(v.target - v.eye), a, b)
+            roll = raw if roll is None else roll + _turn(roll, raw)
+            rolls[j] = roll
         self._turns[i] = (shares, turns)
+        self._rolls[i] = (shares, rolls)
         return shares, turns
+
+    def rolls(self, i: int, tracks: Tracks) -> tuple[np.ndarray, np.ndarray]:
+        """Shares (K,) through the blend into shot ``i`` by pace and how far
+        (degrees) the picture rolls about the line of sight from the one
+        shot's orientation to the other's there (``roll_change``), unwrapped
+        from the short way at the blend's start like ``turns``: the picture
+        keeps turning the way it began to. Made with ``turns``."""
+        if i not in self._rolls:
+            self.turns(i, tracks)
+        return self._rolls[i]
 
     def blend_view(
         self, i: int, t: float, s: float, tracks: Tracks, pace: float | None = None
@@ -1229,22 +1266,25 @@ class Director:
         at either end, and nothing where both shots already show them. The
         eye moves back at least as far as ``pulls`` says, so it starts and
         stops moving back smoothly."""
+        if pace is None:
+            pace = t if self.tempo.identity else self.tempo.pace(t)
         at_least = 0.0
         if self.shots[i].keep and 0 < s < 1:
             shares, pulls = self.pulls(i, tracks)
-            at_least = max(0.0, _hermite(s, shares, pulls))
+            at_least = max(0.0, _hermite(self._along(i, pace), shares, pulls))
         return self._blend_view(i, t, s, tracks, pace, at_least)
 
     def _blend_view(
-        self, i: int, t: float, s: float, tracks: Tracks, pace: float | None = None,
-        at_least: float = 0.0,
-    ) -> View:  # fmt: skip
-        pace = t if pace is None else pace
+        self, i: int, t: float, s: float, tracks: Tracks, pace: float, at_least: float = 0.0
+    ) -> View:
         cam_a, cam_b = self.shots[i - 1].camera, self.shots[i].camera
-        a, b = cam_a.view_at(t, pace, tracks), cam_b.view_at(t, pace, tracks)
+        video = self._video(pace)
+        a, b = cam_a.view_at(t, video, tracks), cam_b.view_at(t, video, tracks)
         e = ease(s)
-        near = float(np.interp(s, *self.turns(i, tracks)))
-        v = blend_views(a, b, e, near)
+        u = self._along(i, pace)
+        near = float(np.interp(u, *self.turns(i, tracks)))
+        roll = float(np.interp(u, *self.rolls(i, tracks)))
+        v = blend_views(a, b, e, near, roll)
         if self.shots[i].keep and 0 < s < 1:
             idx, w = self.kept(i, s, tracks)
             points = tracks.positions(idx, np.array([t]))[:, 0]
@@ -1264,8 +1304,9 @@ class Director:
         return v
 
     def pulls(self, i: int, tracks: Tracks) -> tuple[np.ndarray, np.ndarray]:
-        """Shares (K,) through the blend into shot ``i`` and how far (m) the
-        eye moves back there at least to keep the aircraft in view.
+        """Shares (K,) through the blend into shot ``i`` by pace (``_along``)
+        and how far (m) the eye moves back there at least to keep the
+        aircraft in view.
 
         Keeping moves the eye back only as far as needed, so on its own it
         starts and stops moving back abruptly, at full speed, where an
@@ -1273,26 +1314,22 @@ class Director:
         through the whole blend, raised to its running maximum and smoothed
         (``smooth_upper``) over ``KEEP_EASE`` of the blend and eased to 0 at
         the blend's ends, so it eases in before it is needed and out after.
-        A function of time alone, worked out once per blend."""
+        A function of time alone, worked out once per blend, sampled as
+        ``turns`` is."""
         hit = self._pulls.get(i)
         if hit is not None:
             return hit
-        shot = self.shots[i]
-        tm = self.tempo
         shares = np.linspace(0.0, 1.0, max(2, round(1.0 / KEEP_STEP)) + 1)
         need = np.zeros(len(shares))
-        for j, s in enumerate(shares[1:-1], start=1):
-            if shot.clock == "video":
-                pace = tm.pace(shot.start, "left") + s * shot.blend * tm.speed
-                t = float(tm.flight(pace))
-            else:
-                t = shot.start + s * shot.blend
-                pace = t if tm.identity else float(tm.pace(t))
-            a = self.shots[i - 1].camera.view_at(t, pace, tracks)
-            b = self.shots[i].camera.view_at(t, pace, tracks)
-            near = float(np.interp(s, *self.turns(i, tracks)))
-            plain = blend_views(a, b, ease(float(s)), near)
-            kept = self._blend_view(i, t, float(s), tracks, pace)
+        for j, u in enumerate(shares[1:-1], start=1):
+            t, pace, s = self._sample(i, float(u))
+            video = self._video(pace)
+            a = self.shots[i - 1].camera.view_at(t, video, tracks)
+            b = self.shots[i].camera.view_at(t, video, tracks)
+            near = float(np.interp(float(u), *self.turns(i, tracks)))
+            roll = float(np.interp(float(u), *self.rolls(i, tracks)))
+            plain = blend_views(a, b, ease(s), near, roll)
+            kept = self._blend_view(i, t, s, tracks, pace)
             need[j] = float(np.linalg.norm(kept.eye - plain.eye))
         n = max(1, round(KEEP_EASE / KEEP_STEP / 2))
         padded = np.concatenate([np.zeros(2 * n), need, np.zeros(2 * n)])
@@ -1318,7 +1355,7 @@ class Director:
         i = self.active(t)
         share = self.blending(t, pace)
         if share is None:
-            v = self.shots[i].camera.view_at(t, pace, tracks)
+            v = self.shots[i].camera.view_at(t, self._video(pace), tracks)
         else:
             v = self.blend_view(i, t, share, tracks, pace)
         if self.tempo.identity:
