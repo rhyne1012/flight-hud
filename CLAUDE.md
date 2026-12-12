@@ -27,6 +27,9 @@
   The four GIFs of release 0.4.0 stay in `docs/images/` although the README
   no longer shows them: the 0.4.0 page on PyPI links to them on `main`.
   Remove them once a later release's page has replaced it.
+  The description PyPI shows is fixed at each release and links to pictures
+  on `main`: do not rename or remove a picture a released README shows
+  without releasing again.
   Anchor logs (`tests/anchors/`, approved by the user on 2026-12-11) are the
   only flight logs in the repository: a few tens of seconds cut with
   `scripts/make_anchor.py`, which keeps no latitude, longitude, GPS or home
